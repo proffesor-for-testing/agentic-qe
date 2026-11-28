@@ -14,6 +14,7 @@ import { join, resolve } from 'path';
 import { existsSync } from 'fs';
 import { ICommandHandler, CLIContext } from './interfaces.js';
 import type { HypergraphEngine } from '../../integrations/ruvector/hypergraph-engine.js';
+import { requireInitializedProject } from '../helpers/require-initialized.js';
 
 // ============================================================================
 // Hypergraph Handler
@@ -81,6 +82,8 @@ export class HypergraphHandler implements ICommandHandler {
   // --------------------------------------------------------------------------
 
   private async executeStats(options: { db?: string }): Promise<void> {
+    // #1498: queries only; never create a store in an uninitialized project.
+    if (!requireInitializedProject()) return;
     if (!await this.ensureInitialized()) return;
 
     const { engine, close } = await this.openEngine(options.db);
@@ -121,6 +124,8 @@ export class HypergraphHandler implements ICommandHandler {
   }
 
   private async executeUntested(options: { db?: string; limit: string }): Promise<void> {
+    // #1498: queries only; never create a store in an uninitialized project.
+    if (!requireInitializedProject()) return;
     if (!await this.ensureInitialized()) return;
 
     const { engine, close } = await this.openEngine(options.db);
@@ -153,6 +158,8 @@ export class HypergraphHandler implements ICommandHandler {
   }
 
   private async executeImpacted(files: string[], options: { db?: string }): Promise<void> {
+    // #1498: queries only; never create a store in an uninitialized project.
+    if (!requireInitializedProject()) return;
     if (!await this.ensureInitialized()) return;
 
     // Resolve relative paths to absolute so they match hypergraph entries
@@ -180,6 +187,8 @@ export class HypergraphHandler implements ICommandHandler {
   }
 
   private async executeGaps(options: { db?: string; maxCoverage: string; limit: string }): Promise<void> {
+    // #1498: queries only; never create a store in an uninitialized project.
+    if (!requireInitializedProject()) return;
     if (!await this.ensureInitialized()) return;
 
     const { engine, close } = await this.openEngine(options.db);

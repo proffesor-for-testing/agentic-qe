@@ -48,6 +48,60 @@ export function isProjectInitialized(projectRoot: string): boolean {
     || hasEvidenceStore(projectRoot);
 }
 
+function readText(filePath: string): string | null {
+  try {
+    return fs.readFileSync(filePath, 'utf-8');
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The `memory.backend` that `aqe init` recorded in config.yaml (#1498), or
+ * null when config.yaml has no such entry (written before it was recorded).
+ */
+export function recordedMemoryBackend(projectRoot: string): string | null {
+  const yaml = readText(path.join(projectRoot, PROJECT_STORE_DIR, 'config.yaml'));
+  const match = yaml?.match(/^memory:[ \t]*\r?\n(?:[ \t]*#.*\r?\n)*[ \t]+backend:[ \t]*"?([\w-]+)"?/m);
+  return match ? match[1] : null;
+}
+
+/**
+ * Whether the project was set up with `aqe init --no-database`, so commands
+ * run outside the MCP server's env must stay in-memory too. config.yaml
+ * records the choice; for a project initialized before it did, the
+ * `AQE_MEMORY_BACKEND=memory` that init put in `.claude/settings.json`
+ * counts, as long as there is no memory.db.
+ */
+export function isDatabaseFreeProject(projectRoot: string): boolean {
+  const recorded = recordedMemoryBackend(projectRoot);
+  if (recorded) return recorded === 'memory';
+  if (!isNonEmptyFile(path.join(projectRoot, PROJECT_STORE_DIR, 'config.yaml'))) return false;
+  if (hasEvidenceStore(projectRoot)) return false;
+  const settings = readText(path.join(projectRoot, '.claude', 'settings.json'));
+  if (!settings) return false;
+  try {
+    const parsed = JSON.parse(settings) as { env?: Record<string, unknown> };
+    return parsed?.env?.AQE_MEMORY_BACKEND === 'memory';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Run this process in-memory when the project is database-free and no
+ * backend was chosen explicitly (AQE_MEMORY_BACKEND unset), with background
+ * workers off unless set, as the env `aqe init --no-database` writes for the
+ * MCP server (#533). Returns whether it switched.
+ */
+export function applyDatabaseFreeProject(projectRoot: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.AQE_MEMORY_BACKEND) return false;
+  if (!isDatabaseFreeProject(projectRoot)) return false;
+  env.AQE_MEMORY_BACKEND = 'memory';
+  env.AQE_WORKERS_ENABLED ??= 'false';
+  return true;
+}
+
 /**
  * For a project that is not initialized but has a `.agentic-qe` at its
  * resolved root, a line naming that directory: in a monorepo the root can be

@@ -12,6 +12,7 @@ import { extname, join } from 'node:path';
 import { InMemoryBackend } from './memory-backend';
 import { HybridMemoryBackend, HybridBackendConfig, SQLiteConfig } from './hybrid-backend';
 import { MEMORY_CONSTANTS, DATABASE_POOL_CONSTANTS } from './constants.js';
+import { findProjectRoot } from './project-root.js';
 
 // ============================================================================
 // Module Constants
@@ -20,8 +21,12 @@ import { MEMORY_CONSTANTS, DATABASE_POOL_CONSTANTS } from './constants.js';
 /** Default cleanup interval for development mode (1 minute) */
 const DEV_CLEANUP_INTERVAL_MS = MEMORY_CONSTANTS.CLEANUP_INTERVAL_MS;
 
-/** Default database path for unified storage */
-const DEFAULT_MEMORY_DB_PATH = '.agentic-qe/memory.db';
+/**
+ * Default database path for unified storage: the project root's store, not a
+ * cwd-relative one (#1498), so a command run from a subdirectory cannot start
+ * a second store there.
+ */
+const defaultMemoryDbPath = (): string => join(findProjectRoot(), '.agentic-qe', 'memory.db');
 
 // ============================================================================
 // Factory Types
@@ -130,7 +135,7 @@ export async function createMemoryBackend(
       // AgentDB now maps to HybridMemoryBackend which has HNSW built-in
       // This maintains backward compatibility while using unified storage
       backend = new HybridMemoryBackend({
-        sqlite: { path: config.agentdb?.path ?? DEFAULT_MEMORY_DB_PATH },
+        sqlite: { path: config.agentdb?.path ?? defaultMemoryDbPath() },
         enableFallback: true,
       });
       break;
@@ -172,7 +177,7 @@ export async function createDefaultMemoryBackend(
   const storagePath = process.env.AQE_MEMORY_PATH;
   // Settings installers supply a database filename. Preserve legacy directory
   // overrides, but never append memory.db to an existing file or a DB filename.
-  const databasePath = !storagePath ? DEFAULT_MEMORY_DB_PATH
+  const databasePath = !storagePath ? defaultMemoryDbPath()
     : storagePath === ':memory:' ? storagePath
     : existsSync(storagePath)
       ? (statSync(storagePath).isDirectory() ? join(storagePath, 'memory.db') : storagePath)

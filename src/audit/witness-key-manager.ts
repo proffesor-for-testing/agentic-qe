@@ -296,7 +296,12 @@ let _defaultInstance: WitnessKeyManager | null = null;
  */
 export function getDefaultWitnessKeyManager(): WitnessKeyManager {
   if (!_defaultInstance) {
-    const keyDir = join(findProjectRoot(), '.agentic-qe', 'witness-keys');
+    // #1498: a database-free install (AQE_MEMORY_BACKEND=memory) writes
+    // nothing under .agentic-qe/; its witness chain is in-memory too, so an
+    // ephemeral key verifies everything that chain will ever hold.
+    const keyDir = process.env.AQE_MEMORY_BACKEND === 'memory'
+      ? undefined
+      : join(findProjectRoot(), '.agentic-qe', 'witness-keys');
     _defaultInstance = new WitnessKeyManager({ keyDir });
   }
   return _defaultInstance;

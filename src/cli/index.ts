@@ -169,17 +169,8 @@ async function ensureInitializedStrict(): Promise<boolean> {
   // For diagnostic commands: check if project was explicitly initialized.
   // #1490: a real store (config.yaml or a non-empty memory.db), not merely
   // the `.agentic-qe` directory, which other tools can leave behind.
-  const { findProjectRoot } = await import('../kernel/project-root.js');
-  const { isProjectInitialized, describeUninitializedStore } = await import('../kernel/project-store.js');
-  const projectRoot = findProjectRoot();
-  if (!isProjectInitialized(projectRoot)) {
-    console.error(chalk.red('\nError: AQE system not initialized in this directory.'));
-    const leftover = describeUninitializedStore(projectRoot);
-    if (leftover) console.error(chalk.yellow(leftover));
-    console.log(chalk.yellow('Run `aqe init` first to set up this project.\n'));
-    process.exitCode = 1;
-    return false;
-  }
+  const { requireInitializedProject } = await import('./helpers/require-initialized.js');
+  if (!requireInitializedProject({ strict: true })) return false;
 
   return ensureInitialized();
 }
@@ -524,6 +515,16 @@ async function main(): Promise<void> {
       await cleanupAndExit(1);
       return;
     }
+  }
+  // #1498: a project set up with `aqe init --no-database` stays database-free
+  // for every command, not only inside the MCP server's env. `aqe init` picks
+  // its own backend (a re-init without the flag switches back to SQLite).
+  if (commandArgs[0] !== 'init') {
+    const [{ findProjectRoot }, { applyDatabaseFreeProject }] = await Promise.all([
+      import('../kernel/project-root.js'),
+      import('../kernel/project-store.js'),
+    ]);
+    applyDatabaseFreeProject(findProjectRoot());
   }
   if (!learningSnapshot) {
     const { bootstrapTokenTracking } = await import('../init/token-bootstrap.js');

@@ -14,6 +14,7 @@ import {
   describeCronSchedule,
 } from '../utils/workflow-parser.js';
 import { parseJsonOption } from '../helpers/safe-json.js';
+import { requireInitializedProject } from '../helpers/require-initialized.js';
 import { createScheduleEntry } from '../scheduler/index.js';
 import { CLIContext, formatDuration, ScheduledWorkflow } from '../handlers/interfaces.js';
 
@@ -265,6 +266,8 @@ export function createWorkflowCommand(
     .option('-a, --active', 'Show only active executions')
     .option('--all', 'Show all workflows (registered + scheduled + active)')
     .action(async (options) => {
+      // #1498: read-only; never create a store in an uninitialized project.
+      if (!requireInitializedProject()) return;
       if (!await ensureInitialized()) return;
 
       try {
@@ -466,6 +469,7 @@ export function createWorkflowCommand(
     .description('Get workflow execution status')
     .option('-v, --verbose', 'Show detailed step results')
     .action(async (executionId: string, options) => {
+      if (!requireInitializedProject()) return;
       if (!await ensureInitialized()) return;
 
       try {
@@ -546,6 +550,7 @@ export function createWorkflowCommand(
     .command('cancel <executionId>')
     .description('Cancel a running workflow')
     .action(async (executionId: string) => {
+      if (!requireInitializedProject()) return;
       if (!await ensureInitialized()) return;
 
       try {

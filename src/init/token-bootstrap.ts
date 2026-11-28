@@ -12,10 +12,10 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { initializeTokenOptimizer, TokenOptimizerService } from '../optimization/token-optimizer-service.js';
 import { TokenMetricsCollector } from '../learning/token-tracker.js';
-import { createDefaultMemoryBackend } from '../kernel/memory-factory.js';
+import { createDefaultMemoryBackend, createMemoryBackend } from '../kernel/memory-factory.js';
 import type { MemoryBackend } from '../kernel/interfaces.js';
 import { findProjectRoot } from '../kernel/project-root.js';
-import { isInProjectStore } from '../kernel/project-store.js';
+import { hasEvidenceStore, isInProjectStore } from '../kernel/project-store.js';
 
 // ============================================================================
 // Configuration
@@ -101,7 +101,14 @@ export async function bootstrapTokenTracking(
   // Initialize memory backend for pattern storage
   if (cfg.enableOptimization) {
     try {
-      const result = await createDefaultMemoryBackend(true);
+      // #1498: a persistent AQE_MEMORY_BACKEND (sqlite/hybrid) would build
+      // <root>/.agentic-qe/memory.db on startup of every command. Without an
+      // existing store (or an explicit AQE_MEMORY_PATH) the optimizer's
+      // pattern cache stays in memory for this process.
+      const persistentOk = Boolean(process.env.AQE_MEMORY_PATH) || hasEvidenceStore(findProjectRoot());
+      const result = persistentOk
+        ? await createDefaultMemoryBackend(true)
+        : await createMemoryBackend({ type: 'memory' }, true);
       memoryBackend = result.backend;
 
       // Initialize TokenOptimizerService

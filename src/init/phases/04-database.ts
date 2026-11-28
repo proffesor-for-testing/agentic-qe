@@ -44,7 +44,7 @@ export class DatabasePhase extends BasePhase<DatabaseResult> {
 
   /**
    * Database-free mode (`--no-database` / memoryBackend: 'memory'): skip the
-   * SQLite database entirely. Nothing is written under .agentic-qe/.
+   * SQLite database entirely: no memory.db (config.yaml is still written).
    */
   async shouldRun(context: InitContext): Promise<boolean> {
     return context.options.memoryBackend !== 'memory';

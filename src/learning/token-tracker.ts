@@ -32,7 +32,8 @@
  */
 
 import { randomUUID } from 'crypto';
-import { getUnifiedMemory, type UnifiedMemoryManager } from '../kernel/unified-memory.js';
+import { statSync } from 'fs';
+import { getUnifiedMemory, getDefaultDbPath, UnifiedMemoryManager } from '../kernel/unified-memory.js';
 import { toErrorMessage } from '../shared/error-utils.js';
 import { safeJsonParse } from '../shared/safe-json.js';
 import { createLogger } from '../logging/logger-factory.js';
@@ -838,6 +839,13 @@ class TokenMetricsCollectorImpl {
    */
   async initializeDb(): Promise<void> {
     try {
+      // #1498: never create the project store just to read or record token
+      // metrics (`aqe token-usage` in a project that was never initialized
+      // built a memory.db). Stay memory-only until a store exists.
+      if (!TokenMetricsCollectorImpl.storeAvailable()) {
+        this.db = null;
+        return;
+      }
       this.db = getUnifiedMemory();
       if (!this.db.isInitialized()) await this.db.initialize();
       await this.loadFromKv();
@@ -850,7 +858,25 @@ class TokenMetricsCollectorImpl {
   /**
    * Persist current state snapshot to kv_store
    */
+  /**
+   * Whether kv_store persistence can be used without creating a store: the
+   * shared memory is already open, is the database-free in-memory one, or
+   * the project's memory.db already exists.
+   */
+  private static storeAvailable(): boolean {
+    if (UnifiedMemoryManager.peekInitialized()) return true;
+    if (process.env.AQE_MEMORY_BACKEND === 'memory') return true;
+    try {
+      const stat = statSync(getDefaultDbPath());
+      return stat.isFile() && stat.size > 0;
+    } catch {
+      return false;
+    }
+  }
+
   private async persistToKv(): Promise<void> {
+    // Attach once something that owns the store (a fleet, init) has opened it.
+    if (!this.db && UnifiedMemoryManager.peekInitialized()) await this.initializeDb();
     if (!this.db) return;
 
     const snapshot: PersistedTokenData = {
