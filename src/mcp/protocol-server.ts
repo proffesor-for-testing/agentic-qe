@@ -17,6 +17,7 @@ import {
 import { ToolRegistry, createToolRegistry } from './tool-registry';
 import { ToolDefinition } from './types';
 import { resolveToolAnnotations } from './tool-annotations';
+import { gateToolCall } from './lazy-fleet-init.js';
 import { MiddlewareChain, type ToolCallContext, type ToolMiddleware } from './middleware/middleware-chain';
 import { createMicrocompactMiddleware } from './middleware/microcompact';
 import { SessionStore } from './services/session-store';
@@ -621,6 +622,13 @@ export class MCPProtocolServer {
         JSON_RPC_ERRORS.METHOD_NOT_FOUND,
         `Unknown tool: ${name}`,
       );
+    }
+
+    // #1498: in a project that was never initialized, a read-only tool says so
+    // and a tool that writes first sets the fleet (and store) up.
+    const gate = await gateToolCall(name);
+    if (!gate.proceed) {
+      return { content: [{ type: 'text', text: JSON.stringify(gate.result, null, 2) }], isError: true };
     }
 
     // ADR-039: Track tool invocation with performance monitoring

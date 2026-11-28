@@ -25,7 +25,7 @@ import { bootstrapTokenTracking, shutdownTokenTracking } from '../init/token-boo
 import { closeLiveAuditSessions, killLiveAuditSessionsSync } from '../integrations/browser/agent-browser/audit-sessions.js';
 import { initializeExperienceCapture, stopCleanupTimer } from '../learning/experience-capture-middleware.js';
 import { createInfraHealingOrchestratorSync, ShellCommandRunner } from '../strange-loop/infra-healing/index.js';
-import { setInfraHealingOrchestrator, handleFleetInit } from './handlers/index.js';
+import { setInfraHealingOrchestrator, handleFleetInit, isFleetInitialized } from './handlers/index.js';
 import { parallelPrefetch } from '../boot/parallel-prefetch.js';
 import { initFeatureFlagsFromEnv } from '../integrations/ruvector/feature-flags.js';
 import { resetSharedRvfAdapter } from '../integrations/ruvector/shared-rvf-adapter.js';
@@ -35,6 +35,7 @@ import { INTERACTIVE_LOCK_WAIT_MS, isLockedMessage, retryOnceWhenLocked, setLock
 import { setDefaultFileReaderHardlinks } from '../shared/io/file-reader.js';
 import { getBackgroundWorkersState, startBackgroundWorkers } from './background-workers.js';
 import { deferStoreStartup } from './store-startup.js';
+import { enableLazyFleetInit } from './lazy-fleet-init.js';
 import { findProjectRoot } from '../kernel/project-root.js';
 import { applyDatabaseFreeProject, isProjectInitialized } from '../kernel/project-store.js';
 import {
@@ -271,11 +272,38 @@ async function main(): Promise<void> {
       originalStderrWrite('[MCP] Database-free mode: in-memory backend (full feature parity)\n');
     }
     // #1498: in a project that was never initialized, start without creating
-    // .agentic-qe/. Everything that opens the store waits for fleet_init.
+    // .agentic-qe/. Everything that opens the store waits for the first
+    // tool that writes (lazy fleet init) or an explicit fleet_init.
     const deferStore = !memOnly && !isProjectInitialized(projectRoot);
     if (deferStore) {
-      originalStderrWrite('[MCP] Project not initialized: no store until fleet_init (or run `aqe init`)\n');
+      originalStderrWrite('[MCP] Project not initialized: no store until a tool writes, fleet_init, or `aqe init`\n');
     }
+
+    // Startup's fleet auto-init; in an uninitialized project the first tool
+    // that writes runs it instead (#1498).
+    const autoInitFleet = async () => {
+      // #1356: a memory.db locked past the busy_timeout fails the
+      // (queued, non-blocking) startup migrations; try once more so the
+      // fleet still comes up once the other process lets go.
+      const fleetResult = await retryOnceWhenLocked(
+        () => handleFleetInit({
+          topology: 'hierarchical',
+          maxAgents: 15,
+          // handleFleetInit forces the in-memory kernel backend when
+          // AQE_MEMORY_BACKEND=memory, so 'hybrid' here is self-correcting.
+          memoryBackend: 'hybrid',
+          lazyLoading: true,
+        }),
+        (result) => !result.success && isLockedMessage(result.error),
+        () => originalStderrWrite('[MCP] Fleet auto-init found memory.db locked; retrying once\n'),
+      );
+      if (fleetResult.success) {
+        originalStderrWrite(`[MCP] Fleet ready: ${fleetResult.data?.fleetId}\n`);
+      } else {
+        originalStderrWrite(`[MCP] WARNING: Fleet auto-init failed: ${fleetResult.error}\n`);
+      }
+      return fleetResult;
+    };
 
     originalStderrWrite('[MCP] Initializing subsystems in parallel...\n');
     const prefetchResult = await parallelPrefetch([
@@ -350,26 +378,7 @@ async function main(): Promise<void> {
         name: 'fleet-init',
         fn: async () => {
           if (deferStore) return;
-          // #1356: a memory.db locked past the busy_timeout fails the
-          // (queued, non-blocking) startup migrations; try once more so the
-          // fleet still comes up once the other process lets go.
-          const fleetResult = await retryOnceWhenLocked(
-            () => handleFleetInit({
-              topology: 'hierarchical',
-              maxAgents: 15,
-              // handleFleetInit forces the in-memory kernel backend when
-              // AQE_MEMORY_BACKEND=memory, so 'hybrid' here is self-correcting.
-              memoryBackend: 'hybrid',
-              lazyLoading: true,
-            }),
-            (result) => !result.success && isLockedMessage(result.error),
-            () => originalStderrWrite('[MCP] Fleet auto-init found memory.db locked; retrying once\n'),
-          );
-          if (fleetResult.success) {
-            originalStderrWrite(`[MCP] Fleet ready: ${fleetResult.data?.fleetId}\n`);
-          } else {
-            originalStderrWrite(`[MCP] WARNING: Fleet auto-init failed: ${fleetResult.error}\n`);
-          }
+          await autoInitFleet();
         },
       },
     ]);
@@ -430,6 +439,8 @@ async function main(): Promise<void> {
         await initializeExperienceCapture();
         await startStoreSubsystems();
       });
+      // The first write tool runs the fleet init (and so the held startup).
+      enableLazyFleetInit(autoInitFleet, isFleetInitialized);
     } else {
       await startStoreSubsystems();
     }
