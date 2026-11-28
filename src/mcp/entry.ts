@@ -34,6 +34,9 @@ import { claimProcessLifecycle, closeRegisteredStores } from '../kernel/process-
 import { INTERACTIVE_LOCK_WAIT_MS, isLockedMessage, retryOnceWhenLocked, setLockWaitCap } from '../shared/sqlite-lock-wait.js';
 import { setDefaultFileReaderHardlinks } from '../shared/io/file-reader.js';
 import { getBackgroundWorkersState, startBackgroundWorkers } from './background-workers.js';
+import { deferStoreStartup } from './store-startup.js';
+import { findProjectRoot } from '../kernel/project-root.js';
+import { applyDatabaseFreeProject, isProjectInitialized } from '../kernel/project-store.js';
 import {
   DAEMON_HEARTBEAT_ENV, DAEMON_LOG_MAX_SIZE_ENV, DAEMON_LOG_PATH_ENV, DAEMON_MODE_ENV,
   createDaemonLogRotator, detectStdinKind, parseDaemonHeartbeatMs, parseDaemonLogMaxBytes,
@@ -259,9 +262,19 @@ async function main(): Promise<void> {
     // results) is gated to run in-memory and write nothing under .agentic-qe/.
     // This keeps full functional parity (health, domains, memory delete,
     // cross-phase stats) while remaining database-free.
+    // #1498: a `--no-database` project stays in-memory even when the server
+    // was registered without its env (e.g. a user-scope MCP entry).
+    const projectRoot = findProjectRoot();
+    applyDatabaseFreeProject(projectRoot);
     const memOnly = process.env.AQE_MEMORY_BACKEND === 'memory';
     if (memOnly) {
       originalStderrWrite('[MCP] Database-free mode: in-memory backend (full feature parity)\n');
+    }
+    // #1498: in a project that was never initialized, start without creating
+    // .agentic-qe/. Everything that opens the store waits for fleet_init.
+    const deferStore = !memOnly && !isProjectInitialized(projectRoot);
+    if (deferStore) {
+      originalStderrWrite('[MCP] Project not initialized: no store until fleet_init (or run `aqe init`)\n');
     }
 
     originalStderrWrite('[MCP] Initializing subsystems in parallel...\n');
@@ -284,6 +297,7 @@ async function main(): Promise<void> {
         // :memory: DB, so this is safe and keeps full functional parity.
         name: 'experience-capture',
         fn: async () => {
+          if (deferStore) return;
           await initializeExperienceCapture();
         },
       },
@@ -335,6 +349,7 @@ async function main(): Promise<void> {
         // fleet boots normally without touching .agentic-qe/.
         name: 'fleet-init',
         fn: async () => {
+          if (deferStore) return;
           // #1356: a memory.db locked past the busy_timeout fails the
           // (queued, non-blocking) startup migrations; try once more so the
           // fleet still comes up once the other process lets go.
@@ -375,38 +390,49 @@ async function main(): Promise<void> {
     });
     originalStderrWrite('[MCP] Ready\n');
 
-    // Eagerly initialize CrossPhaseHooks so kv_store / qcsd-memory rows
-    // actually grow under sustained queen-event-handlers traffic. The lazy
-    // singleton in hooks/cross-phase-hooks.ts is created on first use, but
-    // its initialize() (config-load + memory wiring) only runs when
-    // explicitly called. Doing it here means hook events fire through a
-    // fully-initialized executor from the first MCP request.
-    try {
-      const { getCrossPhaseHookExecutor } = await import('../hooks/cross-phase-hooks.js');
-      await getCrossPhaseHookExecutor().initialize();
-      originalStderrWrite('[MCP] CrossPhaseHooks initialized (eager init via patch 010)\n');
-    } catch (cpErr) {
-      originalStderrWrite(`[MCP] WARNING: CrossPhaseHooks eager init failed: ${cpErr instanceof Error ? cpErr.message : 'unknown'}\n`);
-    }
-
-    // Pre-warm ReasoningBankService so HNSW A is populated before the first
-    // task_orchestrate arrives. Fire-and-forget: getReasoningBankService()
-    // builds the singleton + EnhancedReasoningBankAdapter.initialize() +
-    // HNSW A index population. Without this, the first task_orchestrate pays
-    // the cold-start cost and routing falls through to context-only matches.
-    void (async () => {
+    // Subsystems that open the store: now, or on the first fleet_init (#1498).
+    const startStoreSubsystems = async (): Promise<void> => {
+      // Eagerly initialize CrossPhaseHooks so kv_store / qcsd-memory rows
+      // actually grow under sustained queen-event-handlers traffic. The lazy
+      // singleton in hooks/cross-phase-hooks.ts is created on first use, but
+      // its initialize() (config-load + memory wiring) only runs when
+      // explicitly called. Doing it here means hook events fire through a
+      // fully-initialized executor from the first MCP request.
       try {
-        const { getReasoningBankService } = await import('./services/reasoning-bank-service.js');
-        await getReasoningBankService();
-        originalStderrWrite('[MCP] ReasoningBank prewarmed\n');
-      } catch (rbErr) {
-        originalStderrWrite(`[MCP] WARNING: ReasoningBank prewarm failed: ${rbErr instanceof Error ? rbErr.message : 'unknown'}\n`);
+        const { getCrossPhaseHookExecutor } = await import('../hooks/cross-phase-hooks.js');
+        await getCrossPhaseHookExecutor().initialize();
+        originalStderrWrite('[MCP] CrossPhaseHooks initialized (eager init via patch 010)\n');
+      } catch (cpErr) {
+        originalStderrWrite(`[MCP] WARNING: CrossPhaseHooks eager init failed: ${cpErr instanceof Error ? cpErr.message : 'unknown'}\n`);
       }
-    })();
 
-    // IMP-10: Start background workers (heartbeat scheduler, etc.) and the
-    // QualityDaemon. #1061: AQE_WORKERS_ENABLED=false skips both.
-    await startBackgroundWorkers(originalStderrWrite);
+      // Pre-warm ReasoningBankService so HNSW A is populated before the first
+      // task_orchestrate arrives. Fire-and-forget: getReasoningBankService()
+      // builds the singleton + EnhancedReasoningBankAdapter.initialize() +
+      // HNSW A index population. Without this, the first task_orchestrate pays
+      // the cold-start cost and routing falls through to context-only matches.
+      void (async () => {
+        try {
+          const { getReasoningBankService } = await import('./services/reasoning-bank-service.js');
+          await getReasoningBankService();
+          originalStderrWrite('[MCP] ReasoningBank prewarmed\n');
+        } catch (rbErr) {
+          originalStderrWrite(`[MCP] WARNING: ReasoningBank prewarm failed: ${rbErr instanceof Error ? rbErr.message : 'unknown'}\n`);
+        }
+      })();
+
+      // IMP-10: Start background workers (heartbeat scheduler, etc.) and the
+      // QualityDaemon. #1061: AQE_WORKERS_ENABLED=false skips both.
+      await startBackgroundWorkers(originalStderrWrite);
+    };
+    if (deferStore) {
+      deferStoreStartup(async () => {
+        await initializeExperienceCapture();
+        await startStoreSubsystems();
+      });
+    } else {
+      await startStoreSubsystems();
+    }
 
     if (stdinGuard.warning) originalStderrWrite(stdinGuard.warning);
     for (const warning of daemonWarnings) originalStderrWrite(warning);

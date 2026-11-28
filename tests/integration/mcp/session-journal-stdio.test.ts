@@ -15,7 +15,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { existsSync, mkdtempSync, realpathSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -35,6 +35,10 @@ interface Server {
 
 function startServer(mode: FaultMode): Server {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'aqe-journal-stdio-')));
+  // An initialized project: in one that is not, the journal stays buffered
+  // until fleet_init creates the store (#1498).
+  mkdirSync(join(root, '.agentic-qe'));
+  writeFileSync(join(root, '.agentic-qe', 'config.yaml'), 'version: "3"\n');
   const env: NodeJS.ProcessEnv = { ...process.env, AQE_JOURNAL_FAULT_ROOT: root, AQE_PROJECT_ROOT: root, AQE_HTTP_PORT: '0',
     AQE_SESSION_CACHE: 'off', AQE_LOOP_DETECTION_ENABLED: 'false', AQE_LLM_ROUTER_DISABLED: '1', AQE_SESSION_DURABILITY: 'true' };
   delete env.AQE_MEMORY_BACKEND;

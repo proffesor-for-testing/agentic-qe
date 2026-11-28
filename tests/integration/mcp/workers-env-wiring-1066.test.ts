@@ -11,7 +11,7 @@
  * Every child gets its own temporary project root, so no real store is used.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -30,6 +30,10 @@ const runs: Run[] = [];
 
 function start(args: string[], env: Record<string, string>): Run {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'aqe-1066-')));
+  // An initialized project: in one that is not, the MCP server holds its
+  // workers back until fleet_init (#1498).
+  mkdirSync(join(root, '.agentic-qe'));
+  writeFileSync(join(root, '.agentic-qe', 'config.yaml'), 'version: "3"\n');
   const childEnv: NodeJS.ProcessEnv = {
     ...process.env,
     AQE_PROJECT_ROOT: root,

@@ -19,6 +19,7 @@ import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { findProjectRoot } from '../../kernel/project-root.js';
+import { isProjectInitialized } from '../../kernel/project-store.js';
 import { SessionWriteBuffer, encodeEntry } from './session-write-buffer.js';
 
 // ============================================================================
@@ -100,6 +101,13 @@ export class SessionStore {
   // Database-free mode (#534): keep session bookkeeping in memory but never
   // write .agentic-qe/sessions/*.jsonl to disk.
   private readonly persistDisabled: boolean = process.env.AQE_MEMORY_BACKEND === 'memory';
+  /**
+   * #1498: the project whose store holds the default session directory. Until
+   * that project is initialized, entries stay buffered (within the buffer's
+   * caps) so a tool call does not create `.agentic-qe/`; the first append
+   * after `fleet_init` or `aqe init` writes them all. Null for an explicit dir.
+   */
+  private pendingStoreRoot: string | null = null;
 
   constructor(sessionDir?: string, options: SessionStoreOptions = {}) {
     this.maxBufferedEntries = positiveLimit('maxBufferedEntries', options.maxBufferedEntries, DEFAULT_MAX_BUFFERED_ENTRIES);
@@ -109,6 +117,7 @@ export class SessionStore {
     // on the first MCP tool call, which later runs then adopted as the
     // nearest project store. Anchor the default at the project root.
     this.sessionDir = sessionDir ?? path.join(findProjectRoot(), DEFAULT_SESSION_DIR);
+    if (sessionDir === undefined) this.pendingStoreRoot = findProjectRoot();
   }
 
   /**
@@ -162,7 +171,10 @@ export class SessionStore {
     if (!this.persistDisabled) {
       const line = encodeEntry(fullEntry);
 
-      if (!this.fileCreated) {
+      if (!this.fileCreated && !this.storeReady()) {
+        // No project store yet: keep the line until there is one.
+        this.writeBuffer.push(fullEntry, line);
+      } else if (!this.fileCreated) {
         // First write: synchronous for write-ahead guarantee
         this.ensureDirectory();
         this.writeBuffer.push(fullEntry, line);
@@ -269,6 +281,13 @@ export class SessionStore {
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }
+  }
+
+  private storeReady(): boolean {
+    if (this.pendingStoreRoot === null) return true;
+    if (!isProjectInitialized(this.pendingStoreRoot)) return false;
+    this.pendingStoreRoot = null;
+    return true;
   }
 
   private accept(entry: SessionEntry): void {
