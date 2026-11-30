@@ -32,6 +32,7 @@ import {
   type InitContext,
 } from './phase-interface.js';
 import type { AQEInitConfig } from '../types.js';
+import { aqePreTaskHookGroup, aqeToolOutcomeHooks } from '../aqe-tool-outcome-hooks.js';
 
 /** settings.json fields that change on every run without a real change (#778). */
 const SETTINGS_VOLATILE_FIELDS = [['aqe', 'initialized']] as const;
@@ -759,54 +760,11 @@ if (process.argv.includes('--json')) process.stdout.write(JSON.stringify(result)
           ],
         },
         // Task routing
-        {
-          matcher: '^(Task|Agent)$',
-          hooks: [
-            {
-              type: 'command',
-              command: 'node "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/aqe-hook.cjs" pre-task --description "$TOOL_INPUT_prompt" --json',
-              timeout: 5,
-              continueOnError: true,
-            },
-          ],
-        },
+        aqePreTaskHookGroup(),
       ],
 
-      PostToolUse: [
-        {
-          matcher: '^(Write|Edit|MultiEdit)$',
-          hooks: [
-            {
-              type: 'command',
-              command: 'node "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/aqe-hook.cjs" post-edit --file "$TOOL_INPUT_file_path" --json',
-              timeout: 5,
-              continueOnError: true,
-            },
-          ],
-        },
-        {
-          matcher: '^Bash$',
-          hooks: [
-            {
-              type: 'command',
-              command: 'node "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/aqe-hook.cjs" post-command --command "$TOOL_INPUT_command" --json',
-              timeout: 5,
-              continueOnError: true,
-            },
-          ],
-        },
-        {
-          matcher: '^(Task|Agent)$',
-          hooks: [
-            {
-              type: 'command',
-              command: 'node "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/aqe-hook.cjs" post-task --task-id "$TOOL_RESULT_agent_id" --agent "$TOOL_INPUT_subagent_type" --description "$TOOL_INPUT_prompt" --json',
-              timeout: 5,
-              continueOnError: true,
-            },
-          ],
-        },
-      ],
+      // #1507: PostToolUse + PostToolUseFailure, outcome from the hook payload
+      ...aqeToolOutcomeHooks(),
 
       UserPromptSubmit: [
         {

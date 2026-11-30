@@ -25,6 +25,7 @@ import {
 } from './settings-merge.js';
 
 import type { AQEInitConfig } from './types.js';
+import { aqePreTaskHookGroup, aqeToolOutcomeHooks } from './aqe-tool-outcome-hooks.js';
 import { RUFLO_PINNED_SPEC } from '../shared/pinned-tools.js';
 
 // ============================================================================
@@ -98,53 +99,10 @@ export async function configureHooks(projectRoot: string, config: AQEInitConfig)
           },
         ],
       },
-      {
-        matcher: '^Task$',
-        hooks: [
-          {
-            type: 'command',
-            command: 'node "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/aqe-hook.cjs" pre-task --description "$TOOL_INPUT_prompt" --json',
-            timeout: 5,
-            continueOnError: true,
-          },
-        ],
-      },
+      aqePreTaskHookGroup(),
     ],
-    PostToolUse: [
-      {
-        matcher: '^(Write|Edit|MultiEdit)$',
-        hooks: [
-          {
-            type: 'command',
-            command: 'node "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/aqe-hook.cjs" post-edit --file "$TOOL_INPUT_file_path" --json',
-            timeout: 5,
-            continueOnError: true,
-          },
-        ],
-      },
-      {
-        matcher: '^Bash$',
-        hooks: [
-          {
-            type: 'command',
-            command: 'node "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/aqe-hook.cjs" post-command --command "$TOOL_INPUT_command" --json',
-            timeout: 5,
-            continueOnError: true,
-          },
-        ],
-      },
-      {
-        matcher: '^Task$',
-        hooks: [
-          {
-            type: 'command',
-            command: 'node "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/aqe-hook.cjs" post-task --task-id "$TOOL_RESULT_agent_id" --agent "$TOOL_INPUT_subagent_type" --description "$TOOL_INPUT_prompt" --json',
-            timeout: 5,
-            continueOnError: true,
-          },
-        ],
-      },
-    ],
+    // #1507: PostToolUse + PostToolUseFailure, outcome from the hook payload
+    ...aqeToolOutcomeHooks(),
     UserPromptSubmit: [
       {
         hooks: [
