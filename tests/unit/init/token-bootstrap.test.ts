@@ -38,10 +38,19 @@ vi.mock('../../../src/kernel/memory-factory.js', () => ({
   createMemoryBackend: vi.fn(),
 }));
 
+// #1498: a persistent backend is opened only when the project already has a
+// store (or AQE_MEMORY_PATH names one). Control that explicitly so the result
+// doesn't depend on the developer's shell or the checkout's .agentic-qe.
+vi.mock('../../../src/kernel/project-store.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/kernel/project-store.js')>()),
+  hasEvidenceStore: vi.fn().mockReturnValue(true),
+}));
+
 import * as fs from 'fs';
 import { initializeTokenOptimizer } from '../../../src/optimization/token-optimizer-service.js';
 import { TokenMetricsCollector } from '../../../src/learning/token-tracker.js';
-import { createDefaultMemoryBackend } from '../../../src/kernel/memory-factory.js';
+import { createDefaultMemoryBackend, createMemoryBackend } from '../../../src/kernel/memory-factory.js';
+import { hasEvidenceStore } from '../../../src/kernel/project-store.js';
 import {
   bootstrapTokenTracking,
   shutdownTokenTracking,
@@ -65,9 +74,12 @@ describe('Token Bootstrap', () => {
       backend: { dispose: vi.fn().mockResolvedValue(undefined) },
     } as any);
     vi.mocked(initializeTokenOptimizer).mockResolvedValue(undefined as any);
+    vi.stubEnv('AQE_MEMORY_PATH', '');
+    vi.mocked(hasEvidenceStore).mockReturnValue(true);
   });
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
     // Always clean up module-level state by shutting down
     // This resets the module-level `initialized` flag
     try {
@@ -78,6 +90,19 @@ describe('Token Bootstrap', () => {
   });
 
   describe('bootstrapTokenTracking', () => {
+    it('should keep the pattern cache in memory when the project has no store (#1498)', async () => {
+      vi.mocked(hasEvidenceStore).mockReturnValue(false);
+      vi.mocked(createMemoryBackend).mockResolvedValue({
+        backend: { dispose: vi.fn().mockResolvedValue(undefined) },
+      } as any);
+
+      await bootstrapTokenTracking({ enableOptimization: true });
+
+      expect(createDefaultMemoryBackend).not.toHaveBeenCalled();
+      expect(createMemoryBackend).toHaveBeenCalledWith({ type: 'memory' }, true);
+      expect(initializeTokenOptimizer).toHaveBeenCalled();
+    });
+
     it('should initialize successfully with default config', async () => {
       await bootstrapTokenTracking();
       expect(isTokenTrackingInitialized()).toBe(true);
