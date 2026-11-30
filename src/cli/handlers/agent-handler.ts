@@ -13,6 +13,7 @@ import {
 } from './interfaces.js';
 import { DomainName } from '../../shared/types/index.js';
 import { createTimedSpinner } from '../utils/progress.js';
+import { requireInitializedProject } from '../helpers/require-initialized.js';
 
 // ============================================================================
 // Agent Handler
@@ -61,6 +62,8 @@ export class AgentHandler implements ICommandHandler {
   }
 
   private async executeList(options: ListOptions, context: CLIContext): Promise<void> {
+    // #1498: listing must not create a store in an uninitialized project.
+    if (!requireInitializedProject()) return;
     if (!await this.ensureInitialized()) return;
 
     try {

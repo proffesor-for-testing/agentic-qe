@@ -73,7 +73,10 @@ globalThis.Date = class extends RealDate {
     const fixture = mkdtempSync(join(tmpdir(), 'aqe-cli-backup-'));
     fixtures.push(fixture);
     const source = join(fixture, 'source');
-    const initialized = cli(source, ['info'], fixture);
+    // Startup builds a store for AQE_MEMORY_BACKEND=sqlite only at an explicit
+    // AQE_MEMORY_PATH or where one exists, not as a side effect (#1498).
+    const initialized = cli(source, ['info'], fixture, [],
+      { AQE_MEMORY_PATH: join(source, '.agentic-qe', 'memory.db') });
     expect(initialized.status, initialized.stderr).toBe(0);
     const sourcePath = join(source, '.agentic-qe/memory.db');
     const writer = open(sourcePath);

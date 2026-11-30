@@ -204,7 +204,10 @@ export class QEKernelImpl implements QEKernel {
     // Ensure data directory exists. Skipped in database-free mode so the
     // project's .agentic-qe/ is never created (the memory branch below uses a
     // throwaway temp DB outside the project).
-    if (this._config.memoryBackend !== 'memory' && !fs.existsSync(dataDir)) {
+    // #1498: AQE_MEMORY_BACKEND=memory keeps the unified store in memory too
+    // (UnifiedMemory uses :memory:), so the CLI's 'sqlite' kernel needs no dir.
+    const databaseFree = this._config.memoryBackend === 'memory' || process.env.AQE_MEMORY_BACKEND === 'memory';
+    if (!databaseFree && !fs.existsSync(dataDir)) {
       fs.mkdirSync(dataDir, { recursive: true });
     }
 

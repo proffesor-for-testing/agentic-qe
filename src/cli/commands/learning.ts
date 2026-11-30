@@ -32,6 +32,7 @@ import {
   type GrowthRate,
 } from '../../learning/regret-tracker.js';
 import { openDatabase } from '../../shared/safe-db.js';
+import { requireInitializedProject } from '../helpers/require-initialized.js';
 import { backupLearningDatabase, restoreLearningDatabase } from './learning-snapshot.js';
 import { registerPruneCommand } from './learning-prune.js';
 import { curationCountsAt, formatCurationCounts, registerUnmarkCommand } from './learning-curation.js';
@@ -266,6 +267,8 @@ function registerStatsCommand(learning: Command): void {
     .option('--json', 'Output as JSON')
     .option('--detailed', 'Show detailed breakdown')
     .action(async (options) => {
+      // #1498: opening the learning system creates a store; stats only read one.
+      if (!requireInitializedProject({ json: options.json })) return;
       try {
         const reasoningBank = await initializeLearningSystem();
         const stats = await reasoningBank.getStats();
@@ -778,6 +781,7 @@ function registerDashboardCommand(learning: Command): void {
     .option('--json', 'Output as JSON')
     .option('--save-snapshot', 'Save a daily metrics snapshot')
     .action(async (options) => {
+      if (!requireInitializedProject({ json: options.json })) return;
       try {
         const projectRoot = findProjectRoot();
         const tracker = createLearningMetricsTracker(projectRoot);
@@ -1188,6 +1192,9 @@ function registerDreamCommand(learning: Command): void {
     .option('--json', 'Output as JSON')
     .action(async (options) => {
       try {
+        // #1498: --status/--history/--insights only read past cycles.
+        if ((options.status || options.history || options.insights)
+          && !requireInitializedProject({ json: options.json })) return;
         const { createDreamEngine } = await import('../../learning/dream/index.js');
 
         if (options.status) {

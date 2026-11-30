@@ -21,6 +21,7 @@ import { FleetProgressManager, createTimedSpinner } from '../utils/progress.js';
 import { registerFleetRunCommand } from './fleet-run.js';
 import type { QEKernel } from '../../kernel/interfaces.js';
 import { type OutputFormat, writeOutput, toJSON } from '../utils/ci-output.js';
+import { requireInitializedProject } from '../helpers/require-initialized.js';
 
 export function createFleetCommand(
   context: CLIContext,
@@ -288,6 +289,8 @@ export function createFleetCommand(
     .option('-F, --format <format>', 'Output format (text|json)', 'text')
     .option('-o, --output <path>', 'Write output to file')
     .action(async (options) => {
+      // #1498: read-only; `aqe fleet init` is the command that sets up a store.
+      if (!requireInitializedProject({ json: options.format === 'json' })) return;
       if (!await ensureInitialized()) return;
 
       try {

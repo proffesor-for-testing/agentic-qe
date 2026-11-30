@@ -47,7 +47,7 @@ export class InitHandler implements ICommandHandler {
       .option('-d, --domains <domains>', 'Comma-separated list of domains to enable', 'all')
       .option('-m, --max-agents <number>', 'Maximum concurrent agents', '15')
       .option('--memory <backend>', 'Memory backend (sqlite|agentdb|hybrid|memory). "memory" = database-free, in-memory only.', 'hybrid')
-      .option('--no-database', 'Database-free install: alias for `--memory memory`. Skips the SQLite database phase and runs any MCP server in-memory — nothing is written to .agentic-qe/.')
+      .option('--no-database', 'Database-free install: alias for `--memory memory`. Skips the SQLite database phase; the MCP server and later aqe commands run in-memory. .agentic-qe/ holds only config.yaml and claude-flow-integration.json, no memory.db.')
       .option('--no-statusline', 'Do not install AQE\'s Claude Code status line; remove an existing AQE-owned status line while preserving custom ones')
       .option('--lazy', 'Enable lazy loading of domains')
       .option('--wizard', 'Run interactive setup wizard')

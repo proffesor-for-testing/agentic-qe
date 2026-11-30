@@ -107,6 +107,9 @@ function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'aqe-mcp-shutdown-'));
   mkdirSync(join(root, 'home'));
   mkdirSync(join(root, '.agentic-qe'));
+  // An initialized project: in one that is not, the server opens no store
+  // until fleet_init (#1498).
+  writeFileSync(join(root, '.agentic-qe', 'config.yaml'), 'version: "3"\n');
   writeFileSync(join(root, 'package.json'), '{"name":"shutdown-fixture","private":true}');
   return root;
 }

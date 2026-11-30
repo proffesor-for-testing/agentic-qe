@@ -12,6 +12,7 @@ import {
   getStatusColor,
 } from './interfaces.js';
 import { DomainName, ALL_DOMAINS } from '../../shared/types/index.js';
+import { requireInitializedProject } from '../helpers/require-initialized.js';
 
 // ============================================================================
 // Domain Handler
@@ -55,6 +56,8 @@ export class DomainHandler implements ICommandHandler {
   }
 
   private async executeList(context: CLIContext): Promise<void> {
+    // #1498: read-only; never create a store in an uninitialized project.
+    if (!requireInitializedProject()) return;
     if (!await this.ensureInitialized()) return;
 
     try {
@@ -80,6 +83,7 @@ export class DomainHandler implements ICommandHandler {
   }
 
   private async executeHealth(domain: string, context: CLIContext): Promise<void> {
+    if (!requireInitializedProject()) return;
     if (!await this.ensureInitialized()) return;
 
     try {
