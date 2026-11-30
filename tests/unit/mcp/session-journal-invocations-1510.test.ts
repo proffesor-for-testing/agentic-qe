@@ -14,16 +14,14 @@ import { getSessionCache, resetSessionCache } from '../../../src/optimization/se
 import { summarizeInvocations } from '../../../src/mcp/services/session-invocations';
 import type { SessionEntry } from '../../../src/mcp/services/session-store';
 
-const ENV_KEYS = ['AQE_PROJECT_ROOT', 'AQE_SESSION_CACHE', 'AQE_LOOP_DETECTION_ENABLED', 'AQE_SESSION_DURABILITY',
-  'AQE_MEMORY_BACKEND', 'AQE_COMPACTION_DISABLED', 'AQE_MICROCOMPACT'] as const;
+type EnvKey = 'AQE_SESSION_DURABILITY' | 'AQE_LOOP_DETECTION_ENABLED' | 'AQE_COMPACTION_DISABLED' | 'AQE_MICROCOMPACT';
 const EXECUTION_ERROR = { content: [{ type: 'text', text: JSON.stringify({ success: false, code: 'tool_execution_error', error: 'Tool execution failed' }) }], isError: true };
 
 let root: string;
-let saved: Record<string, string | undefined>;
 let servers: MCPProtocolServer[];
 
-function createServer(env: Partial<Record<(typeof ENV_KEYS)[number], string>> = {}): MCPProtocolServer {
-  Object.assign(process.env, env);
+function createServer(env: Partial<Record<EnvKey, string>> = {}): MCPProtocolServer {
+  for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
   const server = new MCPProtocolServer();
   servers.push(server);
   return server;
@@ -48,13 +46,17 @@ const call = (server: MCPProtocolServer, name: string, args: Record<string, unkn
   server['handleToolsCall']({ name, arguments: args });
 
 beforeEach(() => {
-  saved = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key]]));
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'aqe-journal-1510-')));
-  process.env.AQE_PROJECT_ROOT = root;
-  process.env.AQE_SESSION_CACHE = 'on';
-  process.env.AQE_LOOP_DETECTION_ENABLED = 'false';
-  delete process.env.AQE_SESSION_DURABILITY;
-  delete process.env.AQE_MEMORY_BACKEND;
+  // Pin every env input the server reads on these paths; the developer shell
+  // exports AQE_* settings that CI does not.
+  vi.stubEnv('AQE_PROJECT_ROOT', root);
+  vi.stubEnv('AQE_MEMORY_PATH', path.join(root, '.agentic-qe', 'memory.db'));
+  vi.stubEnv('AQE_SESSION_CACHE', 'on');
+  vi.stubEnv('AQE_LOOP_DETECTION_ENABLED', 'false');
+  vi.stubEnv('AQE_SESSION_DURABILITY', undefined);
+  vi.stubEnv('AQE_MEMORY_BACKEND', undefined);
+  vi.stubEnv('AQE_COMPACTION_DISABLED', undefined);
+  vi.stubEnv('AQE_MICROCOMPACT', undefined);
   resetSessionCache();
   getSessionCache({ persistToDb: false });
   servers = [];
@@ -64,10 +66,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   for (const server of servers) await server.stop();
   resetSessionCache();
-  for (const key of ENV_KEYS) {
-    if (saved[key] === undefined) delete process.env[key];
-    else process.env[key] = saved[key];
-  }
+  vi.unstubAllEnvs();
   fs.rmSync(root, { recursive: true, force: true });
 });
 

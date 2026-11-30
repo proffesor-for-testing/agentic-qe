@@ -3,7 +3,7 @@
  * and v2 journals written by the real store + recorder read back through
  * session-resume.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -95,8 +95,16 @@ describe('summarizeInvocations', () => {
 
 describe('v2 journal through SessionStore and session-resume', () => {
   let dir: string;
-  beforeEach(() => { dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'aqe-invocations-'))); });
-  afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
+  beforeEach(() => {
+    dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'aqe-invocations-')));
+    // The store skips disk writes in database-free mode; the recorder honours the kill switch.
+    vi.stubEnv('AQE_MEMORY_BACKEND', undefined);
+    vi.stubEnv('AQE_SESSION_DURABILITY', undefined);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
 
   function journal(write: (recorder: SessionInvocationRecorder) => void): string {
     const store = new SessionStore(dir);

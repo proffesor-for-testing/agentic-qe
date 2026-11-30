@@ -24,8 +24,8 @@ function createContext(overrides?: Partial<ToolCallContext>): ToolCallContext & 
 const appended = (store: ReturnType<typeof createMockStore>) => store.append.mock.calls.map(call => call[0]);
 
 describe('SessionInvocationRecorder (#1510)', () => {
-  beforeEach(() => { delete process.env.AQE_SESSION_DURABILITY; });
-  afterEach(() => { delete process.env.AQE_SESSION_DURABILITY; });
+  beforeEach(() => { vi.stubEnv('AQE_SESSION_DURABILITY', undefined); });
+  afterEach(() => { vi.unstubAllEnvs(); });
 
   it('writes a versioned start record carrying the invocation ID', () => {
     const store = createMockStore();
@@ -124,7 +124,7 @@ describe('SessionInvocationRecorder (#1510)', () => {
   });
 
   it('is a no-op when AQE_SESSION_DURABILITY=false', () => {
-    process.env.AQE_SESSION_DURABILITY = 'false';
+    vi.stubEnv('AQE_SESSION_DURABILITY', 'false');
     const store = createMockStore();
     const recorder = new SessionInvocationRecorder(store as any);
 
@@ -135,7 +135,8 @@ describe('SessionInvocationRecorder (#1510)', () => {
 });
 
 describe('createSessionDurabilityMiddleware', () => {
-  beforeEach(() => { delete process.env.AQE_SESSION_DURABILITY; });
+  beforeEach(() => { vi.stubEnv('AQE_SESSION_DURABILITY', undefined); });
+  afterEach(() => { vi.unstubAllEnvs(); });
 
   it('is a priority-50 pre-hook with no post or error hook', () => {
     const mw = createSessionDurabilityMiddleware(new SessionInvocationRecorder(createMockStore() as any));

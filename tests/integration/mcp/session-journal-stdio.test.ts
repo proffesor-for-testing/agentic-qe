@@ -52,6 +52,9 @@ function startServer(mode: FaultMode, options: StartOptions = {}): Server {
   const env: NodeJS.ProcessEnv = { ...process.env, AQE_JOURNAL_FAULT_ROOT: root, AQE_PROJECT_ROOT: root, AQE_HTTP_PORT: '0',
     AQE_SESSION_CACHE: 'off', AQE_LOOP_DETECTION_ENABLED: 'false', AQE_LLM_ROUTER_DISABLED: '1', AQE_SESSION_DURABILITY: 'true' };
   delete env.AQE_MEMORY_BACKEND;
+  // Developer shells export AQE_* settings CI does not; keep the child on its own root.
+  delete env.AQE_MEMORY_PATH;
+  delete env.AQE_V3_REASONING_BANK;
   Object.assign(env, options.env);
   if (mode !== 'none') env.AQE_JOURNAL_FAULT_MODE = mode;
   const preload = [...(mode === 'none' ? [] : ['--require', fixture]), ...(options.freezeClock ? ['--require', frozenClock] : [])];
