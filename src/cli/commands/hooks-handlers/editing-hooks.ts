@@ -22,7 +22,7 @@ import {
   readStdinJsonEvent,
   extractFilePathFromEvent,
 } from './hooks-shared.js';
-import { resolveObservedHookOutcome } from '../../../routing/routing-outcomes-migration.js';
+import { parseHookPayload, payloadInputString, resolveHookOutcome } from './hook-payload.js';
 import {
   HOOK_OBSERVED_OUTCOME_BASIS,
   OBSERVED_HOOK_EDIT_SOURCE,
@@ -104,32 +104,38 @@ export function registerEditingHooks(hooks: Command): void {
     .option('--success', 'Deprecated and ignored: installed hooks passed it after every edit. Use --outcome (#1501)')
     .option('--failure', 'Deprecated and ignored: use --outcome failure (#1501)')
     .option('--pattern-id <id>', 'Pattern ID that was applied')
+    .option('--from-hook-payload', 'Read the Claude Code hook event on stdin: the file, and the outcome where it is observable (#1507)')
     .option('--json', 'Output as JSON')
     .action(async (options) => {
       try {
-        // #1501 (as #1481/#1493 for post-task): the installed PostToolUse
-        // hook ran `post-edit ... --success` after every edit, whatever
-        // happened, so neither --success nor --failure is an observed result.
-        // Only --outcome is; without it no learning stream records anything.
-        const observed = resolveObservedHookOutcome(options);
-        const success: boolean | null = observed === null ? null : observed === 'success';
-
-        // Generate synthetic patternId from file path if none provided.
-        //
         // `--file` falls back to the Claude Code hook event JSON on stdin.
         // PostToolUse events carry `tool_input.file_path` (and older shapes use
         // `toolInput.file_path`) — without this fallback, $TOOL_INPUT_file_path
         // expansion silently produces `--file ""` and every captured experience
-        // ends up tagged `edit: ` with no file path (#453).
+        // ends up tagged `edit: ` with no file path (#453). stdin is read
+        // once, for both uses.
         let filePath = options.file || '';
-        if (!filePath.trim()) {
+        let rawEvent = '';
+        if (options.fromHookPayload || !filePath.trim()) {
           try {
-            const rawEvent = await readStdinJsonEvent();
-            filePath = extractFilePathFromEvent(rawEvent);
+            rawEvent = (await readStdinJsonEvent()) || '';
           } catch {
             // best-effort — never crash the hook host
           }
         }
+        if (!filePath.trim()) filePath = extractFilePathFromEvent(rawEvent);
+        const payload = options.fromHookPayload ? parseHookPayload(rawEvent) : null;
+        if (!filePath.trim()) filePath = payloadInputString(payload, 'notebook_path');
+
+        // #1501 (as #1481/#1493 for post-task): the installed PostToolUse
+        // hook ran `post-edit ... --success` after every edit, whatever
+        // happened, so neither --success nor --failure is an observed result.
+        // Only --outcome is, or (#1507) what the hook payload observably
+        // reports; without either no learning stream records anything.
+        const { observed, basis: outcomeBasis } = resolveHookOutcome(options, payload);
+        const success: boolean | null = observed === null ? null : observed === 'success';
+
+        // Generate synthetic patternId from file path if none provided.
         const fileName = filePath.split('/').pop() || 'unknown';
         const isTestFile = /\.(test|spec)\.(ts|js|tsx|jsx)$/.test(fileName);
         const domain = isTestFile ? 'test-generation' : 'code-intelligence';
@@ -147,13 +153,14 @@ export function registerEditingHooks(hooks: Command): void {
             // null when no result was observed (#1501)
             editSuccess: success,
             outcomeObserved: success !== null,
+            outcomeBasis,
             patternsLearned,
             dreamTriggered: false,
             dreamReason: 'deferred-to-kernel',
           });
         } else if (success === null) {
           printSuccess(`Edit outcome not observed for ${filePath || '(unknown file)'}: nothing recorded`);
-          console.log(chalk.dim('  Pass --outcome success|failure to record one'));
+          console.log(chalk.dim('  Pass --outcome success|failure (or --from-hook-payload) to record one'));
         } else {
           printSuccess(`Recorded edit outcome for ${filePath || '(unknown file)'}`);
           if (patternsLearned) {

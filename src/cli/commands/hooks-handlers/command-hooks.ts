@@ -21,13 +21,14 @@ import {
   printJson,
   printSuccess,
   printError,
+  readStdinJsonEvent,
 } from './hooks-shared.js';
+import { parseHookPayload, payloadInputString, resolveHookOutcome } from './hook-payload.js';
 import {
   ToolLoopGuardrail,
   createProjectToolLoopGuardrail,
   type ToolLoopCheck,
 } from './tool-loop-guardrail.js';
-import { resolveObservedHookOutcome } from '../../../routing/routing-outcomes-migration.js';
 import {
   HOOK_OBSERVED_OUTCOME_BASIS,
   OBSERVED_HOOK_COMMAND_SOURCE,
@@ -354,18 +355,21 @@ export function registerCommandHooks(hooks: Command): void {
     .option('--outcome <result>', 'Observed command result: success | failure. Only this records a command outcome for learning (#1501)')
     .option('--success [bool]', 'Deprecated and ignored: installed hooks passed a constant "true". Use --outcome (#1501)')
     .option('--exit-code <code>', 'Command exit code (reported only; pass --outcome to record a result)')
+    .option('--from-hook-payload', 'Read the Claude Code hook event on stdin: the command, and the outcome where it is observable (#1507)')
     .option('--json', 'Output as JSON')
     .action(async (options) => {
       try {
         // #1501 (as #1481/#1493 for post-task): the installed PostToolUse
         // hook ran `post-command ... --success true` after every command and
         // --success defaulted to true, so it is no observed result. Only
-        // --outcome is; without it no learning stream records anything.
-        const observed = resolveObservedHookOutcome(options);
+        // --outcome is, or (#1507) what the hook payload observably reports;
+        // without either no learning stream records anything.
+        const payload = options.fromHookPayload ? parseHookPayload(await readStdinJsonEvent()) : null;
+        const { observed, basis: outcomeBasis } = resolveHookOutcome(options, payload);
         const success: boolean | null = observed === null ? null : observed === 'success';
         const parsedExit = options.exitCode !== undefined ? parseInt(options.exitCode, 10) : NaN;
         const exitCode = Number.isFinite(parsedExit) ? parsedExit : (success === null ? null : (success ? 0 : 1));
-        const command = (options.command || '').substring(0, 200);
+        const command = (options.command || payloadInputString(payload, 'command')).substring(0, 200);
 
         // Determine if this is a test/build/lint command for richer learning
         const isTestCmd = /\b(test|vitest|jest|pytest|mocha)\b/i.test(command);
@@ -457,6 +461,7 @@ export function registerCommandHooks(hooks: Command): void {
             // null when no result was observed (#1501)
             commandSuccess: success,
             outcomeObserved: success !== null,
+            outcomeBasis,
             exitCode,
             patternsLearned,
             experienceRecorded,

@@ -29,8 +29,8 @@ import {
 import {
   ensureRoutingOutcomesAdr095Columns,
   OBSERVED_ROUTING_OUTCOME_SQL,
-  resolveObservedHookOutcome,
 } from '../../../routing/routing-outcomes-migration.js';
+import { parseHookPayload, payloadInputString, resolveHookOutcome, type HookPayload } from './hook-payload.js';
 import { deriveTaskType } from '../../../learning/agent-routing.js';
 import { detectQEDomains } from '../../../learning/qe-patterns.js';
 import { parseNestingProvenance } from './nesting-provenance.js';
@@ -61,15 +61,30 @@ function hashDescription(description: string): string {
 }
 
 /**
- * kv_store key of the task-bridge entry pre-task writes for a description,
- * and post-task reads back for the same description (#1501). Both hooks get
- * the Task prompt as `--description`. Null without a description: pre-task
- * then writes no entry.
+ * kv_store key of the task-bridge entry pre-task writes for a task, and
+ * post-task reads back for the same task.
+ *
+ * #1507: keyed by the Claude Code `tool_use_id` when the hook payload has
+ * one (PreToolUse and PostToolUse of one Task/Agent call share it), so two
+ * parallel tasks with the same prompt each get their own entry. Otherwise
+ * by a hash of the description (#1501); both hooks get the Task prompt as
+ * `--description`. Null without a description: pre-task then writes no
+ * entry.
  */
-export function taskBridgeKey(description: unknown): string | null {
+export function taskBridgeKey(description: unknown, toolUseId?: string | null): string | null {
   if (description === undefined || description === null) return null;
   const text = String(description);
-  return text ? `task:${hashDescription(text)}` : null;
+  if (!text) return null;
+  return toolUseId ? `task:use:${toolUseId}` : `task:${hashDescription(text)}`;
+}
+
+/** Read the hook event on stdin once; '' when there is none. Never throws. */
+async function readHookEvent(): Promise<string> {
+  try {
+    return (await readStdinJsonEvent()) || '';
+  } catch {
+    return '';
+  }
 }
 
 /**
@@ -120,9 +135,14 @@ export function registerTaskHooks(hooks: Command): void {
     .description('Get context and guidance before spawning a Task agent')
     .option('--task-id <id>', 'Task identifier')
     .option('-d, --description <desc>', 'Task description')
+    .option('--from-hook-payload', 'Read the Claude Code hook event on stdin: the prompt and tool_use_id (#1507)')
     .option('--json', 'Output as JSON')
     .action(async (options) => {
       try {
+        // #1507: the payload's tool_use_id keys this task's bridge entry.
+        const payload = options.fromHookPayload ? parseHookPayload(await readHookEvent()) : null;
+        if (!options.description) options.description = payloadInputString(payload, 'prompt') || undefined;
+        const toolUseId = payload?.toolUseId ?? null;
         const { reasoningBank } = await getHooksSystem();
 
         // Route the task to get agent recommendation
@@ -227,7 +247,7 @@ export function registerTaskHooks(hooks: Command): void {
                 0,
                 Math.min(10, Math.round(Math.min(description.length / 200, 1) * 10)),
               );
-              bridgeKey = taskBridgeKey(description);
+              bridgeKey = taskBridgeKey(description, toolUseId);
               const payload = JSON.stringify({
                 selectedPatternIds,
                 agent: routing?.recommendedAgent ?? null,
@@ -335,6 +355,7 @@ export function registerTaskHooks(hooks: Command): void {
             lowConfidence,
             // Bridge identifier so post-task can correlate (debug aid)
             bridgeKey,
+            toolUseId,
             // Nagual cross-project context
             nagualPatterns: nagualPatterns.map((p) => ({
               id: p.id,
@@ -385,13 +406,23 @@ export function registerTaskHooks(hooks: Command): void {
     .option('-d, --description <desc>', 'Task description — fallback Q-state source when pre-task bridge is absent (issue #499)')
     .option('--parent-agent-id <id>', 'Agent that spawned this task (ADR-101 nesting provenance)')
     .option('--depth <n>', 'Nesting depth of this task, 0 = top-level (ADR-101)')
+    .option('--from-hook-payload', 'Read the Claude Code hook event on stdin: prompt, agent, tool_use_id, and an observable failure (#1507)')
     .option('--json', 'Output as JSON')
     .action(async (options) => {
       try {
+        // stdin is read once: for the payload (#1507) and the agent fallback.
+        const needsAgent = !options.agent || !String(options.agent).trim();
+        const rawEvent = options.fromHookPayload || needsAgent ? await readHookEvent() : '';
+        const payload: HookPayload | null = options.fromHookPayload ? parseHookPayload(rawEvent) : null;
+        if (!options.description) options.description = payloadInputString(payload, 'prompt') || undefined;
+        const bridgeKey = taskBridgeKey(options.description, payload?.toolUseId);
+
         // #1481: the installed PostToolUse hook passed a constant
         // `--success true`. Routing outcomes (the routing_outcomes sentinel
-        // and the hook-router Q-value) record only an --outcome result.
-        const observed = resolveObservedHookOutcome(options);
+        // and the hook-router Q-value) record only an --outcome result, or
+        // (#1507) an observable failure in the hook payload. A Task/Agent
+        // payload never shows success (see hook-payload.ts).
+        const { observed, basis: outcomeBasis } = resolveHookOutcome(options, payload);
         // #1493: the same holds for every other learning stream post-task
         // feeds (QEAgentCompletion handlers, ReasoningBank pattern outcomes,
         // captured_experiences and the experience pipeline). `--success` is
@@ -406,9 +437,8 @@ export function registerTaskHooks(hooks: Command): void {
         // `agent` collapses to 'unknown' below and every Q-value lands in
         // the same bucket, so the router can never learn per-agent
         // differentiation (rl_q_values stuck near-empty vs. routing_outcomes).
-        if (!options.agent || !String(options.agent).trim()) {
+        if (needsAgent) {
           try {
-            const rawEvent = await readStdinJsonEvent();
             const eventAgent = extractAgentFromEvent(rawEvent);
             if (eventAgent) options.agent = eventAgent;
           } catch {
@@ -437,7 +467,7 @@ export function registerTaskHooks(hooks: Command): void {
             // #1493: no result was observed, so there is no outcome to learn
             // from. Only retire this task's pre-task bridge entry, so a later
             // observed post-task cannot pick up its pattern selection.
-            await discardTaskBridge(taskBridgeKey(options.description));
+            await discardTaskBridge(bridgeKey);
           } else {
             // Initialize system (creates ReasoningBank and HookRegistry)
             const { hookRegistry, reasoningBank } = await getHooksSystem();
@@ -492,8 +522,8 @@ export function registerTaskHooks(hooks: Command): void {
                 success,
                 parentAgentId: provenance.parentAgentId,
                 depth: provenance.depth,
-                // #1501: this task's bridge entry, not the newest one
-                bridgeKey: taskBridgeKey(options.description),
+                // #1501/#1507: this task's bridge entry, not the newest one
+                bridgeKey,
               });
 
               // Issue #460: when --agent arrives empty (Claude Code does not
@@ -583,6 +613,8 @@ export function registerTaskHooks(hooks: Command): void {
             taskSuccess: success,
             routingOutcomeObserved: observed !== null,
             outcomeObserved: observed !== null,
+            outcomeBasis,
+            bridgeKey,
             patternsLearned,
             dreamTriggered: false,
             dreamReason: 'deferred-to-kernel',
