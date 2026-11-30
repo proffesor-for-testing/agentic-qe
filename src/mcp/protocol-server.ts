@@ -21,7 +21,11 @@ import { gateToolCall } from './lazy-fleet-init.js';
 import { MiddlewareChain, type ToolCallContext, type ToolMiddleware } from './middleware/middleware-chain';
 import { createMicrocompactMiddleware } from './middleware/microcompact';
 import { SessionStore } from './services/session-store';
-import { createSessionDurabilityMiddleware } from './services/session-durability-middleware';
+import { randomUUID } from 'crypto';
+import {
+  SessionInvocationRecorder,
+  createSessionDurabilityMiddleware,
+} from './services/session-durability-middleware';
 import { withRetry } from '../shared/retry-engine';
 import { CompactionPipeline } from '../context/compaction';
 import { createLLMCompactCaller } from '../context/compaction/llm-caller-adapter';
@@ -258,6 +262,7 @@ export class MCPProtocolServer {
 
   // IMP-04: Session durability store
   private readonly sessionStore: SessionStore;
+  private readonly invocationRecorder: SessionInvocationRecorder;
 
   // IMP-08: 4-tier context compaction pipeline
   private readonly compactionPipeline: CompactionPipeline;
@@ -292,7 +297,8 @@ export class MCPProtocolServer {
     // IMP-04: Initialize session store and register durability middleware
     this.sessionStore = new SessionStore();
     this.sessionStore.startSession();
-    this.middlewareChain.register(createSessionDurabilityMiddleware(this.sessionStore));
+    this.invocationRecorder = new SessionInvocationRecorder(this.sessionStore);
+    this.middlewareChain.register(createSessionDurabilityMiddleware(this.invocationRecorder));
 
     // IMP-01: Register microcompact middleware for stale result eviction
     // Extract the engine so it can be shared with IMP-08's Tier 1
@@ -637,8 +643,10 @@ export class MCPProtocolServer {
     let cacheable: boolean | undefined;
     let invalidatesCache = false;
 
-    // Emit AG-UI progress event for tool start
-    const stepId = `${name}-${Date.now()}`;
+    // Emit AG-UI progress event for tool start. #1510: name plus wall-clock
+    // milliseconds collided for overlapping same-name calls; the suffix is
+    // random and deliberately not the journal's invocation ID.
+    const stepId = `${name}-${randomUUID()}`;
     this.eventAdapter.adapt({
       type: 'progress',
       percent: 0,
@@ -680,8 +688,16 @@ export class MCPProtocolServer {
       }
     }
 
+    // #1510: the call is admitted. Calls refused above (unknown tool, loop
+    // block) get no invocation ID and are not journaled. The ID correlates the
+    // journal's start and terminal records only; it is not in the response.
+    const invocationId = randomUUID();
+    ctx.invocationId = invocationId;
+    // Set before JSON.stringify so a throw there is journaled as a serialization failure.
+    let serializing = false;
+
     try {
-      // IMP-00: Execute pre-tool-call middleware
+      // IMP-00: Execute pre-tool-call middleware (journals the start record)
       const processedCtx = await this.middlewareChain.executePreHooks(ctx);
 
       // Issue #473: Session-cache lookup for read-only tools.
@@ -710,10 +726,18 @@ export class MCPProtocolServer {
             : null;
           const hit = cacheFingerprint ? cache.get(cacheFingerprint) : null;
           if (hit) {
-            // Cache hit — return the stored result without running the handler.
+            // Cache hit — return the stored result without running the handler
+            // or the handler-only post-hooks.
             const cachedText = JSON.stringify(hit.result, null, 2);
             if (typeof cachedText !== 'string') throw new Error('Missing cached tool result');
             const cachedSuccess = !this.isFailedToolResult(hit.result);
+            const cachedResponse: ToolCallResponse = {
+              content: [{
+                type: 'text',
+                text: loopSteeringPrefix ? loopSteeringPrefix + cachedText : cachedText,
+              }],
+              ...(cachedSuccess ? {} : { isError: true }),
+            };
             this.eventAdapter.adapt({
               success: cachedSuccess,
               data: hit.result,
@@ -725,13 +749,8 @@ export class MCPProtocolServer {
               },
             } as AQEToolResult);
             success = cachedSuccess;
-            return {
-              content: [{
-                type: 'text',
-                text: loopSteeringPrefix ? loopSteeringPrefix + cachedText : cachedText,
-              }],
-              ...(cachedSuccess ? {} : { isError: true }),
-            };
+            this.invocationRecorder.settle(invocationId, { disposition: 'cache-served', result: hit.result });
+            return cachedResponse;
           }
         } catch {
           // Cache failure must never break tool execution.
@@ -744,8 +763,10 @@ export class MCPProtocolServer {
       // IMP-00: Execute post-tool-result middleware
       const processedResult = await this.middlewareChain.executePostHooks(processedCtx, result);
       if (processedResult === null) throw new Error('Missing tool result');
+      serializing = true;
       const resultText = JSON.stringify(processedResult, null, 2);
       if (typeof resultText !== 'string') throw new Error('Missing tool result');
+      serializing = false;
       const resultSucceeded = !this.isFailedToolResult(processedResult);
 
       // Issue #473: Store successful results for future cache hits.
@@ -776,7 +797,7 @@ export class MCPProtocolServer {
       } as AQEToolResult);
 
       success = resultSucceeded;
-      return {
+      const response: ToolCallResponse = {
         content: [
           {
             type: 'text',
@@ -785,6 +806,11 @@ export class MCPProtocolServer {
         ],
         ...(resultSucceeded ? {} : { isError: true }),
       };
+      this.invocationRecorder.settle(invocationId, {
+        disposition: resultSucceeded ? 'completed' : 'failed',
+        result: processedResult,
+      });
+      return response;
     } catch (err) {
       // Preserve the diagnostic for operators without exposing it in the MCP
       // response or AG-UI event. Stderr keeps stdio protocol output valid.
@@ -807,6 +833,11 @@ export class MCPProtocolServer {
 
       // IMP-00: Execute error middleware
       await this.middlewareChain.executeErrorHooks(ctx, error);
+      this.invocationRecorder.settle(invocationId, {
+        disposition: 'error',
+        error,
+        errorKind: serializing ? 'serialization' : 'thrown',
+      });
 
       // Emit AG-UI result event for tool failure
       this.eventAdapter.adapt({

@@ -26,6 +26,26 @@ import { SessionWriteBuffer, encodeEntry } from './session-write-buffer.js';
 // Types
 // ============================================================================
 
+/**
+ * Journal record version. Version 1 (no `schemaVersion` field) is the legacy
+ * format without invocation identity: it stays readable as uncorrelated
+ * history. Version 2 adds an opaque, server-generated `invocationId` shared by
+ * the start (`tool_call`) and terminal (`tool_result` / `error`) records of one
+ * admitted tool call, plus the terminal `disposition` (#1510).
+ */
+export const SESSION_ENTRY_SCHEMA_VERSION = 2;
+
+/** How one admitted tool call ended, as classified at the MCP response boundary. */
+export type InvocationDisposition =
+  /** The handler ran and the response reports success. */
+  | 'completed'
+  /** The response was served from the session cache; the handler did not run. */
+  | 'cache-served'
+  /** The handler ran and returned a domain-declared failure (`isError` response). */
+  | 'failed'
+  /** The handler or a middleware threw, or the result could not be serialized. */
+  | 'error';
+
 export interface SessionEntry {
   uuid: string;
   parentUuid: string | null;
@@ -36,6 +56,12 @@ export interface SessionEntry {
   result?: unknown;
   state: 'idle' | 'running' | 'requires_action';
   tokenEstimate?: number;
+  /** Absent on legacy (version 1) records. */
+  schemaVersion?: number;
+  /** Journal-local correlation ID; never part of the MCP response. */
+  invocationId?: string;
+  /** Present on terminal records only. */
+  disposition?: InvocationDisposition;
 }
 
 export interface SessionMetadata {

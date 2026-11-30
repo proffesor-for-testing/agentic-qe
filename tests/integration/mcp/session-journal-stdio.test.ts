@@ -23,6 +23,7 @@ import { resumeSession } from '../../../src/mcp/services/session-resume';
 
 const bundle = process.env.AQE_JOURNAL_TEST_BUNDLE ?? resolve('dist/mcp/bundle.js');
 const fixture = resolve('tests/fixtures/session-write-fault.cjs');
+const frozenClock = resolve('tests/fixtures/frozen-clock.cjs');
 type FaultMode = 'none' | 'partial' | 'persistent';
 
 interface Server {
@@ -30,10 +31,19 @@ interface Server {
   child: ChildProcessWithoutNullStreams;
   stderr: () => string;
   request: (method: string, params: Record<string, unknown>) => Promise<any>;
+  /** Write several tools/call requests in one stdin chunk. */
+  burst: (calls: Array<Record<string, unknown>>) => { ids: number[]; responses: Array<Promise<any>> };
+  /** JSON-RPC response ids in the order they arrived. */
+  arrivals: () => number[];
   dispose: () => Promise<void>;
 }
 
-function startServer(mode: FaultMode): Server {
+interface StartOptions {
+  env?: NodeJS.ProcessEnv;
+  freezeClock?: boolean;
+}
+
+function startServer(mode: FaultMode, options: StartOptions = {}): Server {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'aqe-journal-stdio-')));
   // An initialized project: in one that is not, the journal stays buffered
   // until fleet_init creates the store (#1498).
@@ -42,17 +52,23 @@ function startServer(mode: FaultMode): Server {
   const env: NodeJS.ProcessEnv = { ...process.env, AQE_JOURNAL_FAULT_ROOT: root, AQE_PROJECT_ROOT: root, AQE_HTTP_PORT: '0',
     AQE_SESSION_CACHE: 'off', AQE_LOOP_DETECTION_ENABLED: 'false', AQE_LLM_ROUTER_DISABLED: '1', AQE_SESSION_DURABILITY: 'true' };
   delete env.AQE_MEMORY_BACKEND;
+  // Developer shells export AQE_* settings CI does not; keep the child on its own root.
+  delete env.AQE_MEMORY_PATH;
+  delete env.AQE_V3_REASONING_BANK;
+  Object.assign(env, options.env);
   if (mode !== 'none') env.AQE_JOURNAL_FAULT_MODE = mode;
-  const preload = mode === 'none' ? [] : ['--require', fixture];
+  const preload = [...(mode === 'none' ? [] : ['--require', fixture]), ...(options.freezeClock ? ['--require', frozenClock] : [])];
   const child = spawn(process.execPath, [...preload, bundle], { cwd: root, env, stdio: 'pipe' });
   let stderr = '';
   child.stderr.on('data', bytes => { stderr += bytes.toString(); });
   let nextId = 0;
   const pending = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   const reader = createInterface({ input: child.stdout });
+  const arrivals: number[] = [];
   reader.on('line', line => {
     let value: any;
     try { value = JSON.parse(line); } catch { return; }
+    if (typeof value.id === 'number') arrivals.push(value.id);
     const waiter = pending.get(value.id);
     if (!waiter) return;
     clearTimeout(waiter.timer); pending.delete(value.id); waiter.resolve(value);
@@ -67,6 +83,17 @@ function startServer(mode: FaultMode): Server {
     pending.set(id, { resolve: resolvePromise, reject, timer });
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
   });
+  const burst = (calls: Array<Record<string, unknown>>) => {
+    const ids: number[] = [];
+    const responses = calls.map(params => new Promise<any>((resolvePromise, reject) => {
+      const id = ++nextId;
+      ids.push(id);
+      const timer = setTimeout(() => { pending.delete(id); reject(new Error(`MCP timeout burst: ${stderr.slice(-2000)}`)); }, 10000);
+      pending.set(id, { resolve: resolvePromise, reject, timer });
+    }));
+    child.stdin.write(ids.map((id, i) => JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: calls[i] })).join('\n') + '\n');
+    return { ids, responses };
+  };
   const dispose = async () => {
     if (child.exitCode === null && child.signalCode === null) {
       const exited = new Promise(resolvePromise => child.once('exit', resolvePromise));
@@ -77,7 +104,7 @@ function startServer(mode: FaultMode): Server {
     for (const waiter of pending.values()) clearTimeout(waiter.timer);
     rmSync(root, { recursive: true, force: true });
   };
-  return { root, child, stderr: () => stderr, request, dispose };
+  return { root, child, stderr: () => stderr, request, burst, arrivals: () => [...arrivals], dispose };
 }
 
 async function initialize(server: Server): Promise<void> {
@@ -163,4 +190,116 @@ describe.skipIf(!existsSync(bundle) && !process.env.CI)('session journal over bu
       await server.dispose();
     }
   }, 20000);
+  describe('invocation identity (#1510)', () => {
+    const cacheOn = { AQE_SESSION_CACHE: 'on' };
+    const yaml = (name: string) => `id: ${name}\nname: ${name}\nsteps:\n  - id: s1\n    name: Step\n    domain: test-generation\n    action: generate\n`;
+    const validate = (args: Record<string, unknown>) => ({ name: 'pipeline_validate', arguments: args });
+
+    async function shutdownAndReadJournal(server: Server): Promise<{ rows: any[]; path: string; directory: string }> {
+      const exited = new Promise<void>(resolvePromise => server.child.once('exit', () => resolvePromise()));
+      await server.request('shutdown', {});
+      await Promise.race([exited, new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Owned MCP shutdown timeout')), 5000).unref())]);
+      expect(server.child.exitCode).toBe(0);
+      const directory = join(server.root, '.agentic-qe', 'sessions');
+      const files = readdirSync(directory);
+      expect(files).toHaveLength(1);
+      const path = join(directory, files[0]);
+      return { rows: readFileSync(path, 'utf8').trim().split('\n').map(line => JSON.parse(line)), path, directory };
+    }
+
+    /** Start/terminal pairs keyed by invocation ID, in start order. */
+    function pairs(rows: any[]) {
+      const byId = new Map<string, { start?: number; end?: number; disposition?: string; endState?: string; toolName?: string }>();
+      rows.forEach((row, position) => {
+        expect(row.schemaVersion).toBe(2);
+        expect(typeof row.invocationId).toBe('string');
+        const pair = byId.get(row.invocationId) ?? {};
+        if (row.type === 'tool_call') { expect(pair.start).toBeUndefined(); pair.start = position; pair.toolName = row.toolName; }
+        else { expect(pair.end).toBeUndefined(); pair.end = position; pair.disposition = row.disposition; pair.endState = row.state; }
+        byId.set(row.invocationId, pair);
+      });
+      for (const pair of byId.values()) expect(pair.start).toBeLessThan(pair.end!);
+      return [...byId.values()];
+    }
+
+    it('journals a warm cacheable call and its cache-served repeat as two complete pairs; the handler runs once', async () => {
+      const server = startServer('none', { env: cacheOn });
+      try {
+        await initialize(server);
+        const warm = await server.request('tools/call', validate({ yaml: yaml('warm') }));
+        const cached = await server.request('tools/call', validate({ yaml: yaml('warm') }));
+        expect(warm.error).toBeUndefined();
+        expect(JSON.parse(warm.result.content[0].text)).toMatchObject({ success: true, data: { valid: true, name: 'warm' } });
+        // Unchanged MCP content: the cache-served response is the handler's response.
+        expect(cached.result).toEqual(warm.result);
+
+        // Cross-check with the server's own counters: one miss (the handler
+        // ran), one hit, and the handler-only post-hooks ran for one call.
+        const stats = JSON.parse((await server.request('tools/call', { name: 'session_cache_stats', arguments: {} })).result.content[0].text).data;
+        expect(stats).toMatchObject({ hits: 1, misses: 1, size: 1 });
+        expect(stats.compaction.conversationMessages).toBe(2);
+
+        const { rows, path, directory } = await shutdownAndReadJournal(server);
+        const [first, second, statsCall] = pairs(rows);
+        expect(rows).toHaveLength(6);
+        expect([first.disposition, second.disposition, statsCall.disposition]).toEqual(['completed', 'cache-served', 'completed']);
+        expect(rows[3].result).toEqual(JSON.parse(cached.result.content[0].text));
+        expect(JSON.stringify(cached)).not.toContain(rows[2].invocationId);
+        const resumed = resumeSession(path, { sessionRoot: directory, allowLegacyUnverified: true });
+        expect(resumed.canResume).toBe(true);
+        expect(resumed.invocations).toMatchObject({ state: 'idle', pending: [], diagnostics: [], counts: { completed: 2, 'cache-served': 1 } });
+      } finally {
+        await server.dispose();
+      }
+    }, 20000);
+
+    it('settles overlapping same-name calls out of order under a frozen clock without an early idle', async () => {
+      const server = startServer('none', { env: cacheOn, freezeClock: true });
+      try {
+        await initialize(server);
+        await server.request('tools/call', validate({ yaml: yaml('warm') }));
+
+        // The first call of each burst runs the handler; the second is a cache
+        // hit with fewer steps and settles first. First fails, then completes.
+        const outcomes: Array<{ first: any; second: any; order: number[] }> = [];
+        for (const firstArgs of [{}, { yaml: yaml('fresh') }]) {
+          const before = server.arrivals().length;
+          const { ids, responses } = server.burst([validate(firstArgs), validate({ yaml: yaml('warm') })]);
+          const [first, second] = await Promise.all(responses);
+          outcomes.push({ first, second, order: server.arrivals().slice(before).map(id => ids.indexOf(id)) });
+        }
+        // Identical arguments on a concurrency-safe tool: both run the handler.
+        const same = server.burst([validate({ yaml: yaml('twin') }), validate({ yaml: yaml('twin') })]);
+        const [twinA, twinB] = await Promise.all(same.responses);
+
+        expect(outcomes.map(o => o.order)).toEqual([[1, 0], [1, 0]]);
+        expect(outcomes[0].first.result.isError).toBe(true);
+        expect(JSON.parse(outcomes[0].first.result.content[0].text)).toMatchObject({ success: false });
+        expect(JSON.parse(outcomes[1].first.result.content[0].text).data.name).toBe('fresh');
+        for (const { second } of outcomes) expect(JSON.parse(second.result.content[0].text).data.name).toBe('warm');
+        expect(twinA.result).toEqual(twinB.result);
+
+        const { rows } = await shutdownAndReadJournal(server);
+        expect(new Set(rows.map(row => row.timestamp)).size).toBe(1); // the clock really was frozen
+        const all = pairs(rows);
+        expect(all).toHaveLength(7);
+        expect(new Set(rows.map(row => row.invocationId)).size).toBe(7);
+        const [, failFirst, failSecond, okFirst, okSecond, twin1, twin2] = all;
+        expect([failFirst.disposition, failSecond.disposition]).toEqual(['failed', 'cache-served']);
+        expect([okFirst.disposition, okSecond.disposition]).toEqual(['completed', 'cache-served']);
+        expect([twin1.disposition, twin2.disposition]).toEqual(['completed', 'completed']);
+        for (const [a, b] of [[failFirst, failSecond], [okFirst, okSecond]]) {
+          // The second settled first, while the first was still pending.
+          expect(b.end).toBeLessThan(a.end!);
+          expect(b.endState).toBe('running');
+          expect(a.endState).toBe('idle');
+        }
+        // No idle until the pending set is empty.
+        const terminals = [twin1, twin2].sort((x, y) => x.end! - y.end!);
+        expect(terminals.map(t => t.endState)).toEqual(['running', 'idle']);
+      } finally {
+        await server.dispose();
+      }
+    }, 30000);
+  });
 });
