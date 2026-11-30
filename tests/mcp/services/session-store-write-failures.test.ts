@@ -4,7 +4,10 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { SessionStore, type SessionEntry, type SessionEntryInput } from '../../../src/mcp/services/session-store';
-import { createSessionDurabilityMiddleware } from '../../../src/mcp/services/session-durability-middleware';
+import {
+  SessionInvocationRecorder,
+  createSessionDurabilityMiddleware,
+} from '../../../src/mcp/services/session-durability-middleware';
 
 let directory: string;
 let stores: SessionStore[];
@@ -63,8 +66,8 @@ describe('SessionStore write exception safety', () => {
     const blocked = path.join(directory, 'blocked');
     fs.writeFileSync(blocked, 'owned obstruction');
     const value = store(blocked);
-    const middleware = createSessionDurabilityMiddleware(value);
-    const context = { toolName: 'owned_tool', params: {}, timestamp: 123, metadata: {} };
+    const middleware = createSessionDurabilityMiddleware(new SessionInvocationRecorder(value));
+    const context = { toolName: 'owned_tool', params: {}, timestamp: 123, metadata: {}, invocationId: 'owned-invocation' };
     const initial = value.getMetadata();
     await expect(middleware.preToolCall!(context)).rejects.toThrow();
     expect(value.getMetadata()).toEqual(initial);

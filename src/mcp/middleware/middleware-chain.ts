@@ -18,6 +18,11 @@ export interface ToolCallContext {
   params: Record<string, unknown>;
   timestamp: number;
   sessionId?: string;
+  /**
+   * Opaque, server-generated ID of one admitted tool call (#1510). It
+   * correlates journal records only and never appears in the MCP response.
+   */
+  invocationId?: string;
   metadata: Record<string, unknown>;
 }
 
