@@ -47,6 +47,10 @@ const call = (server: MCPProtocolServer, name: string, args: Record<string, unkn
 
 beforeEach(() => {
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'aqe-journal-1510-')));
+  // An initialized project: since #1498 the session journal is written only
+  // once the project has the config.yaml that `aqe init` creates.
+  fs.mkdirSync(path.join(root, '.agentic-qe'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.agentic-qe', 'config.yaml'), 'version: "3"\n');
   // Pin every env input the server reads on these paths; the developer shell
   // exports AQE_* settings that CI does not.
   vi.stubEnv('AQE_PROJECT_ROOT', root);
