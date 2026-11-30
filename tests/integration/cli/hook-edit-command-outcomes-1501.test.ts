@@ -107,8 +107,9 @@ describe('post-edit / post-command with the built CLI (#1501)', { timeout: 300_0
 
   it('installs post-edit and post-command hooks without a constant --success', () => {
     const settings = readFileSync(join(projectDir, '.claude', 'settings.json'), 'utf-8');
-    expect(settings).toMatch(/post-edit --file \\"\$TOOL_INPUT_file_path\\" --json/);
-    expect(settings).toMatch(/post-command --command \\"\$TOOL_INPUT_command\\" --json/);
+    // #1507: the outcome now comes from the hook payload on stdin
+    expect(settings).toMatch(/post-edit --file \\"\$TOOL_INPUT_file_path\\" --from-hook-payload --json/);
+    expect(settings).toMatch(/post-command --command \\"\$TOOL_INPUT_command\\" --from-hook-payload --json/);
     expect(settings).not.toMatch(/post-(edit|command)[^"]*--success/);
   });
 
