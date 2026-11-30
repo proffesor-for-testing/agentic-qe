@@ -27,7 +27,9 @@ let homeDir: string;
 
 function env(): NodeJS.ProcessEnv {
   const e: NodeJS.ProcessEnv = { ...process.env, HOME: homeDir };
-  for (const key of ENV_DROP) delete e[key];
+  // Hermetic: no AQE_* setting from the caller's shell (e.g. AQE_MEMORY_PATH)
+  // may point the CLI at another store; it uses the temp project's.
+  for (const key of Object.keys(e)) if (ENV_DROP.includes(key) || key.startsWith('AQE_')) delete e[key];
   return e;
 }
 
