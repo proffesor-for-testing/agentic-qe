@@ -34,10 +34,10 @@ steps:
     prompt: |
       Agent-Driven Mutation Testing
   - name: run-history
-    description: "After each mutation test run, append results to `run-history.json` in this skill directory:"
-    tools: ["bash", "read"]
+    description: "After each mutation test run, append results to the project's run history, `.agentic-qe/run-history/mutation-testing.json` (the snippet creates it on the first run):"
+    tools: ["bash", "read", "mcp:agentic-qe:*"]
     prompt: |
-      After each mutation test run, append results to `run-history.json` in this skill directory:
+      After each mutation test run, append results to the project's run history, `.agentic-qe/run-history/mutation-testing.json` (the snippet creates it on the first run):
   - name: skill-composition
     description: "- **Before mutation testing** → Run `/qe-test-generation` to ensure tests exist - **After mutation results** → Use `/qe-coverage-analysis` to prioritize improvement areas - **Quality gate** → Feed results into `/qe-quality-assessment` for ship/no-ship decision"
     tools: ["bash", "read"]

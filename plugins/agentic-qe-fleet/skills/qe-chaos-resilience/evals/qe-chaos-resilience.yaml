@@ -6,8 +6,8 @@
 # Tests fault injection, load testing, stress testing, resilience validation,
 # circuit breaker testing, and SLA validation capabilities.
 #
-# Schema: .claude/skills/.validation/schemas/skill-eval.schema.json
-# Validator: .claude/skills/qe-chaos-resilience/scripts/validate-config.json
+# Schema: node_modules/agentic-qe/assets/skills/.validation/schemas/skill-eval.schema.json
+# Validator: scripts/validate-config.json (in this skill directory)
 #
 # Coverage:
 # - Fault Injection (latency, packet loss, CPU stress, memory pressure)

@@ -3,8 +3,10 @@
  * Used by tests/unit/packaging/shipped-skill-links-1457.test.ts; see that file for
  * what it checks. Also runnable against a real install:
  *   npx tsx tests/unit/packaging/helpers/skill-link-check.ts <projectRoot> [tree...]
- * or against a plugin directory (plugin-only install, #1494):
- *   npx tsx tests/unit/packaging/helpers/skill-link-check.ts --no-project-paths <pluginDir> skills agents commands
+ * or against a plugin directory (plugin-only install, #1494/#1506):
+ *   npx tsx tests/unit/packaging/helpers/skill-link-check.ts <pluginDir> skills agents commands
+ * There the plugin directory stands in for the project: a plugin-only install has no
+ * `.claude/skills`, `.claude/helpers`, ... beside it, so any such path is reported.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
@@ -29,6 +31,8 @@ const LOCAL = /`((?:steps|schemas|scripts|templates|resources|references)\/[\w./
 const PROJECT_PATH = /(?<![\w~/$.-])(?:\.claude\/(?:skills|agents|helpers|guidance)|\.kiro|\.opencode)\/[\w.-]+(?:\/[\w.-]+)*/g;
 const SCRIPT = /(?<![\w./-])scripts\/[\w.-]+\.(?:js|cjs|mjs|ts|sh|py)(?!\w)/g;
 const PKG_PATH = /node_modules\/agentic-qe\/([\w./-]+[\w])/g;
+/** `${CLAUDE_PLUGIN_ROOT}/...`: Claude Code replaces the placeholder with the plugin directory (#1506). */
+const PLUGIN_ROOT_PATH = /\$\{CLAUDE_PLUGIN_ROOT\}\/([\w./-]+[\w])/g;
 /** Files skills write at run time (their absence after install is expected). */
 const RUNTIME_OUTPUT = /\/run-history\.json$/;
 
@@ -172,6 +176,9 @@ export function findBrokenReferences(
           const ok = (owner && existsSync(join(owner, ref))) || existsSync(join(dirname(file), ref))
             || (projectPaths && existsSync(join(projectRoot, ref)));
           if (!ok) broken.push(`${at}: script ${ref}`);
+        }
+        for (const m of line.matchAll(PLUGIN_ROOT_PATH)) {
+          if (!existsSync(join(projectRoot, m[1]))) broken.push(`${at}: plugin path ${m[1]}`);
         }
         for (const m of line.matchAll(PKG_PATH)) {
           const ref = m[1];

@@ -1,6 +1,6 @@
 # =============================================================================
 # Mutation Testing Skill Evaluation Test Suite v1.0.0
-# Path: .claude/skills/mutation-testing/evals/mutation-testing.yaml
+# Path: evals/mutation-testing.yaml (in the mutation-testing skill directory)
 # =============================================================================
 #
 # This evaluation suite validates mutation testing skill behavior through:
@@ -9,7 +9,7 @@
 # 3. Semantic validation of mutation analysis quality
 # 4. AQE MCP integration for shared learning
 #
-# Schema: .claude/skills/.validation/schemas/skill-eval.schema.json
+# Schema: node_modules/agentic-qe/assets/skills/.validation/schemas/skill-eval.schema.json
 # =============================================================================
 
 skill: mutation-testing

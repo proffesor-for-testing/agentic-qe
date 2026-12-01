@@ -238,16 +238,18 @@ quality_check:
 
 ## Run History
 
-After each quality assessment, append results to `run-history.json` in this skill directory:
+After each quality assessment, append results to the project's run history, `.agentic-qe/run-history/qe-quality-assessment.json` (the snippet creates it on the first run):
 ```bash
 node -e "
 const fs = require('fs');
-const h = JSON.parse(fs.readFileSync('.claude/skills/qe-quality-assessment/run-history.json'));
+const f = '.agentic-qe/run-history/qe-quality-assessment.json';
+fs.mkdirSync(require('path').dirname(f), {recursive: true});
+const h = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : {runs: []};
 h.runs.push({date: new Date().toISOString().split('T')[0], gate_result: 'PASS_OR_FAIL', failed_checks: []});
-fs.writeFileSync('.claude/skills/qe-quality-assessment/run-history.json', JSON.stringify(h, null, 2));
+fs.writeFileSync(f, JSON.stringify(h, null, 2));
 "
 ```
-Read `run-history.json` before each run — alert if quality gate failed 3 of last 5 runs.
+Read `.agentic-qe/run-history/qe-quality-assessment.json` before each run — alert if quality gate failed 3 of last 5 runs. Older installs kept this history in `run-history.json` inside the skill's own folder; if that file lists runs, copy them into the new file once.
 
 ## Skill Composition
 

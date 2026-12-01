@@ -6,8 +6,8 @@
 # Tests quality gates, metrics aggregation, trend analysis, deployment
 # readiness evaluation, and quality scoring.
 #
-# Schema: .claude/skills/.validation/schemas/skill-eval.schema.json
-# Validator: .claude/skills/qe-quality-assessment/scripts/validate-config.json
+# Schema: node_modules/agentic-qe/assets/skills/.validation/schemas/skill-eval.schema.json
+# Validator: scripts/validate-config.json (in this skill directory)
 #
 # Coverage:
 # - Code quality metrics (complexity, maintainability, duplication)

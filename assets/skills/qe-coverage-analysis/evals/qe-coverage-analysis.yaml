@@ -6,8 +6,8 @@
 # Tests O(log n) sublinear gap detection, risk-weighted analysis, differential
 # coverage, test prioritization, and coverage trend analysis.
 #
-# Schema: .claude/skills/.validation/schemas/skill-eval.schema.json
-# Validator: .claude/skills/qe-coverage-analysis/scripts/validate-config.json
+# Schema: node_modules/agentic-qe/assets/skills/.validation/schemas/skill-eval.schema.json
+# Validator: scripts/validate-config.json (in this skill directory)
 #
 # Coverage:
 # - Sublinear gap detection (O(log n) complexity)

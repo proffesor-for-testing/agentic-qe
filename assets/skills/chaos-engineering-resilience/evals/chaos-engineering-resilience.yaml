@@ -6,8 +6,8 @@
 # per ADR-056. Tests fault injection, steady-state validation, blast radius
 # control, recovery time measurement, and resilience scoring.
 #
-# Schema: .claude/skills/.validation/schemas/skill-eval.schema.json
-# Validator: .claude/skills/chaos-engineering-resilience/scripts/validate-config.json
+# Schema: node_modules/agentic-qe/assets/skills/.validation/schemas/skill-eval.schema.json
+# Validator: scripts/validate-config.json (in this skill directory)
 #
 # Coverage:
 # - Network chaos (latency, packet loss, partition)
