@@ -243,16 +243,18 @@ const mutationFleet = await FleetManager.coordinate({
 
 ## Run History
 
-After each mutation test run, append results to `run-history.json` in this skill directory:
+After each mutation test run, append results to the project's run history, `.agentic-qe/run-history/mutation-testing.json` (the snippet creates it on the first run):
 ```bash
 node -e "
 const fs = require('fs');
-const h = JSON.parse(fs.readFileSync('.claude/skills/mutation-testing/run-history.json'));
+const f = '.agentic-qe/run-history/mutation-testing.json';
+fs.mkdirSync(require('path').dirname(f), {recursive: true});
+const h = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : {runs: []};
 h.runs.push({date: new Date().toISOString().split('T')[0], mutation_score_pct: SCORE, killed: KILLED, survived: SURVIVED});
-fs.writeFileSync('.claude/skills/mutation-testing/run-history.json', JSON.stringify(h, null, 2));
+fs.writeFileSync(f, JSON.stringify(h, null, 2));
 "
 ```
-Read `run-history.json` before each run to track score improvements over time.
+Read `.agentic-qe/run-history/mutation-testing.json` before each run to track score improvements over time. Older installs kept this history in `run-history.json` inside the skill's own folder; if that file lists runs, copy them into the new file once.
 
 ## Skill Composition
 

@@ -6,8 +6,10 @@
  *
  * Copies `plugins/agentic-qe-fleet` on its own into a scratch directory (as Claude Code
  * does when it installs a plugin) and runs the #1457 checker over it. Project paths
- * (`.claude/...`) are not checked here: they point into the user's project, not the
- * plugin directory.
+ * (`.claude/...`) are checked too (#1506): a plugin-only install has no `.claude/skills`
+ * or `.claude/helpers`, so a skill or agent that points there sends the user to a file
+ * that does not exist. Only paths inside the plugin (`${CLAUDE_PLUGIN_ROOT}/...`, links
+ * relative to the file) and the agentic-qe package resolve.
  */
 import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -38,8 +40,34 @@ describe('plugin-only install has no broken links (#1494)', () => {
     expect(walk(join(pluginRoot, 'commands')).length).toBeGreaterThan(5);
   });
 
-  it('every relative link in the plugin resolves inside the plugin', () => {
-    expect(findBrokenReferences(pluginRoot, TREES, { projectPaths: false })).toEqual([]);
+  it('every relative link and path in the plugin resolves inside the plugin (#1506)', () => {
+    expect(findBrokenReferences(pluginRoot, TREES)).toEqual([]);
+  });
+
+  it('reports project paths and missing plugin-root paths a plugin-only install lacks (#1506)', () => {
+    const rel = 'agents/probe-1506.md';
+    writeFileSync(
+      join(pluginRoot, rel),
+      [
+        'node .claude/helpers/v3/advisor-call.cjs --agent x',
+        "fs.readFileSync('.claude/skills/mutation-testing/run-history.json')",
+        '# Schema: .claude/skills/.validation/schemas/skill-eval.schema.json',
+        'node "${CLAUDE_PLUGIN_ROOT}/helpers/advisor-call.cjs" --agent x',
+        'node "${CLAUDE_PLUGIN_ROOT}/helpers/missing-1506.cjs"',
+        '# Schema: node_modules/agentic-qe/assets/skills/.validation/schemas/skill-eval.schema.json',
+      ].join('\n'),
+    );
+    try {
+      const found = findBrokenReferences(pluginRoot, ['agents']).filter((f) => f.includes('probe-1506'));
+      expect(found).toEqual([
+        `${rel}:1: path .claude/helpers/v3/advisor-call.cjs`,
+        `${rel}:2: path .claude/skills/mutation-testing`,
+        `${rel}:3: path .claude/skills/.validation/schemas/skill-eval.schema.json`,
+        `${rel}:5: plugin path helpers/missing-1506.cjs`,
+      ]);
+    } finally {
+      rmSync(join(pluginRoot, rel), { force: true });
+    }
   });
 
   it('reports a link to a skill the plugin does not ship, and a link out of the plugin', () => {

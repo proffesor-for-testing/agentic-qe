@@ -10,14 +10,16 @@
  *   4. Picks the best available provider/model
  *   5. Calls `aqe llm advise` with the resolved settings
  *
- * Usage from agent definitions:
- *   node "$(dirname "$(which aqe)")/../lib/helpers/advisor-call.cjs" \
+ * Usage from agent definitions (`aqe init` installs it to .claude/helpers/v3/;
+ * the agentic-qe-fleet Claude Code plugin ships it as helpers/advisor-call.cjs):
+ *   node .claude/helpers/v3/advisor-call.cjs \
  *     --agent <agent-name> \
  *     --task "<task description>" \
  *     --context "<what the executor has found so far>"
  *
- * Or simpler (when aqe is installed):
- *   aqe advisor call --agent <name> --task "<desc>" --context "<ctx>"
+ * When `aqe` is not on PATH (e.g. a plugin-only install), it runs the
+ * agentic-qe package through npx. Never `npx aqe`: that name resolves to an
+ * unrelated npm package, not agentic-qe (#1506).
  *
  * Exits 0 with JSON on success, 1-6 with error JSON on failure.
  */
@@ -208,12 +210,13 @@ let aqeBin = 'aqe';
 try {
   execFileSync('which', ['aqe'], { encoding: 'utf-8' });
 } catch {
-  // aqe not on PATH — try npx
+  // aqe not on PATH — run the agentic-qe package through npx. The package name
+  // must be explicit: `npx aqe` would fetch an unrelated package named "aqe".
   aqeBin = 'npx';
 }
 
 const cliArgs = aqeBin === 'npx'
-  ? ['aqe', 'llm', 'advise']
+  ? ['-y', '--allow-scripts=better-sqlite3,hnswlib-node', 'agentic-qe', 'llm', 'advise']
   : ['llm', 'advise'];
 
 cliArgs.push(

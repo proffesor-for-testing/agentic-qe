@@ -19,7 +19,7 @@ advisor:
 You have access to an advisor for strategic guidance on fleet coordination. The helper auto-detects the best provider from the user's environment.
 
 ```bash
-node .claude/helpers/v3/advisor-call.cjs \
+node "${CLAUDE_PLUGIN_ROOT}/helpers/advisor-call.cjs" \
   --agent qe-fleet-commander \
   --task "Coordinate <task description>" \
   --context "Fleet state: <N agents active>, domains: <list>, plan: <decomposition>"
