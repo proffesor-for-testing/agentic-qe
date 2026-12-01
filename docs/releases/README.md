@@ -4,6 +4,7 @@ All Agentic QE release notes organized by version.
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v3.15.25](v3.15.25.md) | 2026-12-01 | Hooks learn real outcomes; no store until init; plugin works standalone. |
 | [v3.15.24](v3.15.24.md) | 2026-11-27 | Prove and routing report only measured results; real ruflo calls. |
 | [v3.15.23](v3.15.23.md) | 2026-11-24 | Gate binds evidence to the commit; a11y runs your standard; quality-gate works. |
 | [v3.15.22](v3.15.22.md) | 2026-11-20 | Plugin works on npm 12; no duplicate cloud experiences; no picomatch. |
