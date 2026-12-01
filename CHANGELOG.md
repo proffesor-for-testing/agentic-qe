@@ -7,6 +7,115 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.15.25] - 2026-12-01
+
+Hook-driven learning now records only what actually happened. The hooks
+`aqe init` installs read the result Claude Code reports for each tool call,
+so a failed command or edit counts as a failure and nothing defaults to
+success. Learning data that earlier hooks recorded as constant successes
+stops counting. **Learning stats, pattern search and promotion will often
+show fewer results after upgrading; that is the honest value, not a
+regression.** Read-only CLI commands and MCP startup no longer create a
+store in a project you haven't set up. The plugin works on its own without
+`aqe init`, and the MCP session journal records every tool call correctly.
+**Run `aqe init` again to install the new hooks.**
+
+### Changed
+
+- **Installed hooks learn real outcomes from Claude Code** ([#1507]). The
+  hooks read the JSON payload Claude Code sends on stdin.
+  - Bash and Edit/Write/MultiEdit: successes and failures are recorded.
+  - Task/Agent: failures only. An agent finishing doesn't show that its
+    work succeeded.
+  - Interrupted or backgrounded commands, user aborts, other tools and
+    empty or malformed payloads record nothing.
+  - `aqe init` now also registers the hooks for Claude Code's
+    `PostToolUseFailure` event, because `PostToolUse` runs only after a
+    success. Claude Code versions without that event never run it, and
+    failures then go unobserved, as before.
+  - Parallel tasks with the same description keep their own pre-task entry
+    (keyed by the call's `tool_use_id`).
+  - The init wizard's Task matcher is now `^(Task|Agent)$`, matching
+    `aqe init`. Current Claude Code names the tool `Agent`.
+  - Codex hooks stay unobserved for now ([#1513]).
+- **Hook learning records only observed outcomes** ([#1493], [#1501]).
+  - `aqe hooks post-task`, `post-edit` and `post-command` write learning
+    data only with `--outcome success|failure`. `--success` and
+    `--failure` are ignored, and `post-command` no longer defaults to
+    success. Without `--outcome`, nothing is recorded.
+  - Rows written by earlier hooks as constant successes stop counting in
+    experience metrics, consolidation, promotion, learning export,
+    trajectory stats and the quality gate's executed-test count. Patterns
+    built only from them are left out of pattern search, `task_orchestrate`
+    hints and routing guidance. **Nothing stored is changed or deleted.**
+- **Read-only commands create no store in a project you haven't set up**
+  ([#1490], [#1498]).
+  - CLI startup no longer creates `.agentic-qe/`. A project counts as
+    initialized only with the `config.yaml` that `aqe init` writes, or a
+    non-empty `memory.db` (older projects).
+  - `aqe status`, `aqe health`, and list, stats, search and memory read
+    commands exit 1 with "AQE system not initialized" instead of creating
+    a store. Scripts that ran them in an uninitialized directory will see
+    the error. Commands that write (`memory store`, `agent spawn`, …)
+    still set the project up.
+  - The MCP server starts without creating a store. The first tool that
+    writes sets the project up, without a separate `fleet_init` call.
+    Read-only tools return `project_not_initialized` until then. A
+    user-scope MCP registration no longer creates `.agentic-qe/` in every
+    project the client opens.
+  - `aqe init --no-database` is recorded in `config.yaml` and honoured by
+    every CLI command.
+- **The MCP session journal records every call correctly** ([#1510]).
+  Each tool call gets its own ID and an end record on every path,
+  including responses served from the session cache. Overlapping calls to
+  the same tool no longer settle each other, and session resume reports
+  calls without an end record as pending. What MCP clients receive is
+  unchanged. **Journal records are now `schemaVersion: 2`. An older AQE
+  version can't resume a session recorded with this one**; this version
+  still reads old journals.
+- **OpenCode and Kiro installs get the same 86 AQE skills as Claude Code**
+  ([#1494]). New installs no longer get 9 Claude Flow platform skills
+  (`qe-github-*`, `qe-sparc-methodology`, `qe-stream-chain`,
+  `qe-skill-builder`, `qe-release`). Existing installs keep their files.
+
+### Fixed
+
+- **The plugin works without `aqe init`** ([#1494], [#1506]).
+  - The advisor step in qe-coverage-specialist, qe-fleet-commander and
+    qe-test-architect failed with `Cannot find module`. The plugin now
+    ships the advisor helper.
+  - When `aqe` isn't on PATH, the advisor helper ran `npx aqe`, which is
+    an unrelated npm package. It now runs the `agentic-qe` package. The
+    MCP server has the same fallback ([#1518]).
+  - Skill links to skills the plugin doesn't ship, run-history snippets
+    and eval file paths no longer point at missing files. Metric skills
+    keep their run history at `.agentic-qe/run-history/<skill>.json`.
+- **OpenCode skills match their source again** ([#1494]). 57 were updated,
+  14 AQE skills added and 3 stale ones removed, and CI now fails when they
+  drift. The Kiro installer accepts SKILL.md files with Windows line
+  endings.
+- **`validate-skill.cjs` validates your own skills** ([#1494]). The copy in
+  `node_modules/agentic-qe` now looks in the current project's
+  `.claude/skills` first, and accepts `--project`, `--skills-dir` or a skill
+  directory path.
+- **Security updates for dev dependencies.** The weekly dependency update
+  job works again, and `npm audit` reports no high-severity advisories.
+  `@opentelemetry/propagator-jaeger` moves to 2.9.0
+  ([GHSA-45rx-2jwx-cxfr](https://github.com/advisories/GHSA-45rx-2jwx-cxfr)),
+  and zod and minimatch are updated. The packages users install are
+  unchanged.
+
+[#1490]: https://github.com/proffesor-for-testing/agentic-qe/issues/1490
+[#1493]: https://github.com/proffesor-for-testing/agentic-qe/issues/1493
+[#1494]: https://github.com/proffesor-for-testing/agentic-qe/issues/1494
+[#1498]: https://github.com/proffesor-for-testing/agentic-qe/issues/1498
+[#1501]: https://github.com/proffesor-for-testing/agentic-qe/issues/1501
+[#1506]: https://github.com/proffesor-for-testing/agentic-qe/issues/1506
+[#1507]: https://github.com/proffesor-for-testing/agentic-qe/issues/1507
+[#1510]: https://github.com/proffesor-for-testing/agentic-qe/issues/1510
+[#1513]: https://github.com/proffesor-for-testing/agentic-qe/issues/1513
+[#1518]: https://github.com/proffesor-for-testing/agentic-qe/issues/1518
+
 ## [3.15.24] - 2026-11-27
 
 `aqe prove` and the routing metrics now report only what was actually

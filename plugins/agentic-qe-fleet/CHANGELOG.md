@@ -2,6 +2,12 @@
 
 Newest first. One `## <version> — <date>` heading per version, then `feat:`, `fix:`, `breaking:` and `chore:` bullets. Since 3.15.0 the plugin version tracks the `agentic-qe` npm package version (see [ADR-0001](docs/adrs/0001-agentic-qe-fleet-contract.md)). Built from git history.
 
+## 3.15.25 — 2026-12-01
+
+- fix: the advisor step in qe-coverage-specialist, qe-fleet-commander and qe-test-architect works in a plugin-only install. The plugin ships `helpers/advisor-call.cjs`, called through `${CLAUDE_PLUGIN_ROOT}`, and its npx fallback runs `agentic-qe` instead of the unrelated `aqe` package (#1506).
+- fix: skills, agents and commands no longer link to skills or `.claude/` files the plugin doesn't ship; run history lives at `.agentic-qe/run-history/<skill>.json`, and CI checks every link from a plugin-only install (#1494, #1506).
+- chore: MCP server pin and mod version move to `agentic-qe@3.15.25` (hooks learn real outcomes from the Claude Code payload, no store created before `aqe init`, MCP session journal fixes; see the root CHANGELOG).
+
 ## 3.15.24 — 2026-11-27
 
 - chore: MCP server pin and mod version move to `agentic-qe@3.15.24` (`aqe prove` and routing metrics report only measured results, Claude Flow bridges call real ruflo commands, shipped skill links fixed, published types check with `skipLibCheck: false`; see the root CHANGELOG).
