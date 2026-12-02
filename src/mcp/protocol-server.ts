@@ -136,6 +136,7 @@ import { formatErrorForLog } from '../logging/redaction.js';
 import { BEHAVIOR_EXAMPLE_ITEM_SCHEMA } from '../domains/test-generation/services/behavior-example-validation.js';
 import { SAVE_RESULTS_HINT, saveResultsParameter } from './handlers/save-results-option';
 import { requestOwnedShutdown } from '../kernel/process-lifecycle.js';
+import { extractFirstJsonBlock, parseCliJsonError, resolveOwnCliInvocation } from './own-cli-invocation.js';
 
 /**
  * Read-only status tools a client polls while work runs. Repeating one is
@@ -1871,16 +1872,11 @@ export class MCPProtocolServer {
           if (p.provider) cliArgs.push('--provider', p.provider);
           if (p.model) cliArgs.push('--model', p.model);
 
-          // Resolve aqe binary with fallback to npx (MCP server may not have aqe on PATH)
-          let aqeBin = 'aqe';
-          try {
-            await execFileAsync('which', ['aqe'], { encoding: 'utf-8' });
-          } catch {
-            aqeBin = 'npx';
-            cliArgs.unshift('aqe');
-          }
+          // #1518: run this server's own CLI (its bundled dist/cli/bundle.js, or
+          // npx agentic-qe@<own version>). Never `npx aqe`: an unrelated package.
+          const cli = resolveOwnCliInvocation(cliArgs, { version: _pkg.version });
 
-          const { stdout: result } = await execFileAsync(aqeBin, cliArgs, {
+          const { stdout: result } = await execFileAsync(cli.command, cli.args, {
             encoding: 'utf-8',
             timeout: 60000,
             maxBuffer: 1024 * 1024,
@@ -1889,23 +1885,13 @@ export class MCPProtocolServer {
 
           try { unlinkSync(transcriptPath); } catch { /* best-effort cleanup */ }
 
-          const lines = result.split('\n');
-          let jsonStr = '';
-          let depth = 0;
-          let inJson = false;
-          for (const line of lines) {
-            const t = line.trim();
-            if (!inJson && t.startsWith('{')) inJson = true;
-            if (inJson) {
-              jsonStr += line + '\n';
-              depth += (t.match(/{/g) || []).length;
-              depth -= (t.match(/}/g) || []).length;
-              if (depth <= 0) break;
-            }
-          }
-          return JSON.parse(jsonStr || '{}');
+          return JSON.parse(extractFirstJsonBlock(result) || '{}');
         } catch (err) {
           try { unlinkSync(transcriptPath); } catch { /* best-effort cleanup */ }
+          // MCP-CLI parity (#1518): a failing CLI prints its own JSON error
+          // (e.g. no provider configured); return that, not the wrapper message.
+          const cliError = parseCliJsonError(err);
+          if (cliError) return cliError;
           return { error: (err as Error).message?.slice(0, 300) ?? 'Unknown error' };
         }
       },
