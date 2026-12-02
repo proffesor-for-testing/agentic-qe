@@ -103,6 +103,8 @@ describe('advisor_consult runs its own CLI, never `npx aqe` (#1518)', () => {
     }
     for (const c of state.calls) {
       expect(c.command).not.toBe('aqe');
+      // PATH is not consulted: a different global aqe must not answer for this server.
+      expect(c.command).not.toBe('which');
       if (c.command === 'npx') expect(c.args).not.toContain('aqe');
     }
   });
