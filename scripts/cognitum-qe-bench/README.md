@@ -82,18 +82,53 @@ server-side subscription cap — defense in depth.
 
 ## Output
 
-Per-task tables (pass%, $/task, $/quality, escalation%, latency) + the Pareto
-pick, then a machine-readable payload after `===BENCH_JSON===` and a
-`schemaVersion: cognitum-qe.v1` run-record written to
+Per-task tables (scored/qualified, pass%, $/task, $/quality, escalation%,
+latency) + the Pareto pick, then a machine-readable payload after
+`===BENCH_JSON===` and a `schemaVersion: cognitum-qe.v2` run-record written to
 `docs/benchmarks/runs/`. The schema mirrors ruflo's `docs/benchmarks/` shape so
 runs drop straight into that analysis.
+
+Every v2 record carries its evidence (#1522):
+
+- `benchmarkRevision` (git HEAD) and, per task, `fixture.hash` plus a content
+  hash per sample (fixture + reference suite + mutants + witnesses).
+- `counts`: `assigned = qualified + excluded + controls`. Excluded fixtures and
+  equivalent controls spend **zero model calls** and are listed with a reason.
+- Per policy: `qualified = scored + unavailable`, with `unavailableReasons`
+  (`model_call_failed`, `runner_error`, `timeout`, `not_attempted:budget_cap`,
+  ...). Costs of every attempted call are kept. A policy with zero scored rows
+  has `quality: "unavailable"` and `passRate: null` — never 0 or 1.
+- `paretoPick` compares policies on the **shared scored support** only;
+  `status` is `inconclusive` (and each incomplete pair is marked) whenever a
+  policy is missing a qualified sample.
+
+`lib/report.mjs` `readReport()` still reads archived `cognitum-qe.v1` records,
+flagged `legacy: true`: their fixtures were not qualified and their
+unavailable outcomes cannot be recovered.
+
+## Mutation oracles: qualification and outcomes (#1522)
+
+Before any model call, `lib/qualify.mjs` executes each curated mutation fixture:
+the reference suite must be non-empty and pass, and every scored mutant needs a
+reviewed **witness** (a one-assertion test of a documented behaviour) that
+passes on the reference and fails on the mutant. Intentional equivalent mutants
+are tagged `equivalent: true` and kept as controls with an `agreement` test.
+
+All untrusted test code runs through `lib/execute.mjs`, which reports where a
+child stopped. A mutant is **killed** only when a valid test, executed against
+it, fails (an assertion, or an exception inside the test body). Malformed
+mutants and setup errors (`invalid_fixture`), suites that crash outside a test
+or lose their results (`runner_error`), and `timeout` earn no credit. An empty
+suite is never a pass. A generated suite that is malformed on the known-good
+reference is scored as the model's failure (`invalid_suite`); a grader-side
+fault on the reference makes the row unavailable instead.
 
 ## Tasks (v1)
 
 | Task | Oracle | Provenance |
 |------|--------|-----------|
-| test-generation | run generated test vs correct + seeded mutant | execution (strongest) |
-| mutation-adequacy | predict kill/survive; gold derived by running the suite | execution |
+| test-generation | mutation score of the generated suite over witnessed mutants | execution (strongest) |
+| mutation-adequacy | predict kill/survive; gold derived by running the qualified suite | execution |
 | security-triage | labeled: exploitable / false-positive / needs-review | labeled |
 | pr-severity | labeled: blocker / major / minor | labeled |
 | flaky-diagnosis | labeled: timing / order / env / network / randomness | labeled |

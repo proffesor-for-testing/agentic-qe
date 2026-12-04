@@ -4,10 +4,7 @@
 // oracle returns { pass: 0|1, detail } and declares its provenance tier
 // (ADR-121: oracle:test-exec > judge:llm > proxy:structural) so the run-record
 // is honest about HOW each number was earned.
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { runSuite, RUN_STATUS, testKey } from './execute.mjs';
 
 export const PROVENANCE = {
   execution: 'oracle:test-exec',
@@ -21,164 +18,144 @@ export const PROVENANCE = {
 // it is graded the way real mutation testing does, not by a single-mutant coin
 // flip:
 //   1. Give the model the IMPLEMENTATION and ask for a thorough suite.
-//   2. Run EACH test independently (instrumented harness) — one over-specified
-//      assertion is DROPPED, never fatal to the suite (the flaw that zeroed the
-//      frontier tier before). "Valid tests" = those that pass on the reference.
-//   3. mutationScore = fraction of a DIVERSE, non-equivalent mutant SET that is
-//      killed by >=1 valid test. Continuous 0..1; pass >= 0.6 (Stryker low band).
+//   2. Run EACH test independently (instrumented harness, lib/execute.mjs) — one
+//      over-specified assertion is DROPPED, never fatal to the suite. "Valid
+//      tests" = those that pass on the reference.
+//   3. mutationScore = killed / qualified mutants. Mutants arrive PRE-QUALIFIED
+//      (lib/qualify.mjs: each one loads and a reviewed witness distinguishes it
+//      from the reference), so the denominator is fixed before any model call.
 //   4. Report validity (valid/total) so "1 good test + noise" is visible.
-// This rewards thoroughness (more discriminating tests -> higher score) instead
-// of punishing it.
-export function gradeByMutationScore({ testCode, correctImpl, mutants, harness, bar = 0.6 }) {
+//
+// #1522 — outcomes are preserved, never collapsed. A mutant is KILLED only when a
+// valid test, EXECUTED against the mutant, fails (assertion or exception inside
+// the test body). A mutant that fails to load, a suite that throws outside any
+// test, a timeout or a runner fault is recorded under its own disposition and
+// earns NO credit. An empty suite is never a pass. Grader-side infrastructure
+// faults on the reference make the row UNAVAILABLE (scored:false) instead of 0.
+export const MUTANT_DISPOSITION = Object.freeze({
+  killed: 'killed',
+  survived: 'survived',
+  invalidFixture: 'invalid_fixture',
+  runnerError: 'runner_error',
+  timeout: 'timeout',
+});
+
+// Row-level outcomes. scored:true outcomes count toward quality (the model's own
+// output decided them); scored:false outcomes are unavailable evidence.
+export const ROW_OUTCOME = Object.freeze({
+  scored: 'scored',               // suite ran on the reference; mutation score computed
+  noCode: 'no_code',              // model emitted no test code (instruction failure)
+  invalidSuite: 'invalid_suite',  // generated suite malformed / crashed on the known-good fixture
+  emptySuite: 'empty_suite',      // generated suite declared zero tests
+  noValidTests: 'no_valid_tests', // every test failed on the reference
+  invalidFixture: 'invalid_fixture', // the fixture itself failed (should be caught by qualification)
+  runnerError: 'runner_error',
+  timeout: 'timeout',
+});
+
+export function gradeByMutationScore({ testCode, correctImpl, mutants, bar = 0.6, timeoutMs }) {
+  const base = { provenance: PROVENANCE.execution, mutants: mutants.length };
   const code = extractCode(testCode);
   // emitted = the model produced runnable-looking test code at all. Kept separate
   // from mutation score so an instruction-following failure (no code) is not
   // conflated with a test-quality failure (weak tests).
-  if (!code) return { pass: 0, score: 0, validity: 0, emitted: false, detail: 'no test code found in output (emission failure)', provenance: PROVENANCE.execution };
+  if (!code) return { ...base, pass: 0, score: 0, validity: 0, emitted: false, scored: true, outcome: ROW_OUTCOME.noCode, killed: 0, detail: 'no test code found in output (emission failure)' };
+  if (!mutants.length) return { ...base, pass: 0, score: null, validity: null, emitted: true, scored: false, outcome: ROW_OUTCOME.invalidFixture, killed: 0, detail: 'no qualified mutants for this fixture' };
 
   let runCode = code;
-  let onCorrect = runInstrumented(correctImpl, runCode, harness);
-  if (onCorrect.error && runCode.lastIndexOf('});') > 0) {
+  let onRef = runSuite({ impl: correctImpl, tests: runCode, timeoutMs });
+  if (onRef.status === RUN_STATUS.suiteSyntax && runCode.lastIndexOf('});') > 0) {
     // Truncated mid-statement (a verbose model exceeded the token budget): trim to
-    // the last COMPLETE test block so the parseable prefix still scores, instead
-    // of zeroing an otherwise-good suite. Retry once.
+    // the last COMPLETE test block so the parseable prefix still scores. Retry once.
     runCode = runCode.slice(0, runCode.lastIndexOf('});') + 3);
-    onCorrect = runInstrumented(correctImpl, runCode, harness);
+    onRef = runSuite({ impl: correctImpl, tests: runCode, timeoutMs });
   }
-  if (onCorrect.error) return { pass: 0, score: 0, validity: 0, emitted: true, detail: `suite un-runnable on reference impl: ${onCorrect.error}`, provenance: PROVENANCE.execution };
-  const total = onCorrect.results.length;
-  if (total === 0) return { pass: 0, score: 0, validity: 0, emitted: true, detail: 'no test cases detected', provenance: PROVENANCE.execution };
+  const refFail = referenceFailure(onRef);
+  if (refFail) return { ...base, pass: 0, score: refFail.scored ? 0 : null, validity: refFail.scored ? 0 : null, emitted: true, killed: 0, ...refFail };
 
-  // Valid tests = those that PASS on the reference impl (dropped, not fatal).
-  const validNames = new Set(onCorrect.results.filter((r) => r.ok).map((r) => r.name));
-  const validity = validNames.size / total;
-  if (validNames.size === 0) return { pass: 0, score: 0, validity: 0, emitted: true, detail: `all ${total} tests failed on the reference impl (invalid suite)`, provenance: PROVENANCE.execution };
+  const total = onRef.results.length;
+  if (total === 0) return { ...base, pass: 0, score: 0, validity: 0, emitted: true, scored: true, outcome: ROW_OUTCOME.emptySuite, killed: 0, detail: 'suite declared no test cases (an empty suite is never a pass)' };
+  const validKeys = new Set(onRef.results.map((r, i) => [testKey(r, i), r]).filter(([, r]) => r.outcome === 'pass').map(([k]) => k));
+  const validity = validKeys.size / total;
+  if (validKeys.size === 0) return { ...base, pass: 0, score: 0, validity: 0, emitted: true, scored: true, outcome: ROW_OUTCOME.noValidTests, killed: 0, detail: `all ${total} tests failed on the reference impl (invalid suite)` };
 
-  // A mutant is KILLED if some VALID test (passed on correct) fails on it.
-  let killed = 0;
-  const survivors = [];
-  for (const m of mutants) {
-    const onMutant = runInstrumented(m.impl, runCode, harness);
-    // If the whole suite errors on the mutant, that counts as killed (the mutation
-    // broke execution for a valid test). Otherwise check per-test.
-    const caught = onMutant.error
-      ? true
-      : onMutant.results.some((r) => validNames.has(r.name) && !r.ok);
-    if (caught) killed += 1; else survivors.push(m.op || m.id || 'mutant');
-  }
-  const score = mutants.length ? killed / mutants.length : 0;
+  const mutantOutcomes = mutants.map((m) => ({ id: m.id || m.op || 'mutant', ...classifyMutantRun(runSuite({ impl: m.impl, tests: runCode, timeoutMs }), validKeys) }));
+  const counts = countDispositions(mutantOutcomes);
+  const killed = counts.killed;
+  const score = killed / mutants.length; // conservative: undecided mutants earn no credit
+  const notKilled = mutantOutcomes.filter((m) => m.disposition !== MUTANT_DISPOSITION.killed).map((m) => `${m.id}(${m.disposition})`);
   return {
-    pass: score >= bar ? 1 : 0,
-    score, validity, emitted: true, killed, mutants: mutants.length,
-    detail: `mutation score ${killed}/${mutants.length}=${score.toFixed(2)}, validity ${validNames.size}/${total}${survivors.length ? `, survived: ${survivors.join(',')}` : ''}`,
-    provenance: PROVENANCE.execution,
+    ...base, pass: score >= bar ? 1 : 0, score, validity, emitted: true, killed,
+    scored: true, outcome: ROW_OUTCOME.scored, mutantOutcomes, dispositionCounts: counts,
+    detail: `mutation score ${killed}/${mutants.length}=${score.toFixed(2)}, validity ${validKeys.size}/${total}${notKilled.length ? `, not killed: ${notKilled.join(',')}` : ''}`,
   };
 }
 
-// Run a test file with per-test result capture: each test/it records pass/fail
-// independently (a throwing test does not abort the others). Returns
-// { results:[{name, ok}] } or { error } if the file itself won't execute.
-function runInstrumented(implCode, testCode, harness) {
-  const dir = mkdtempSync(join(tmpdir(), 'qe-mut-'));
-  const file = join(dir, 'case.mjs');
-  const src = `${harness || INSTRUMENTED_HARNESS}\n${implCode}\n${testCode}\nconsole.log('__RESULTS__'+JSON.stringify(__R));\n`;
-  try {
-    writeFileSync(file, src);
-    const out = execFileSync(process.execPath, [file], { stdio: 'pipe', timeout: 8000 }).toString();
-    const line = out.split('\n').find((l) => l.startsWith('__RESULTS__'));
-    if (!line) return { error: 'no results emitted' };
-    return { results: JSON.parse(line.slice('__RESULTS__'.length)) };
-  } catch (e) {
-    if (e.code === 'ETIMEDOUT') return { error: 'timeout' };
-    return { error: (e.stderr?.toString?.() || e.message || 'exec error').slice(0, 160) };
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
+// Reference run of a GENERATED suite on a known-good (qualified) fixture.
+function referenceFailure(run) {
+  switch (run.status) {
+    case RUN_STATUS.completed: return null;
+    case RUN_STATUS.suiteSyntax:
+    case RUN_STATUS.suiteError:
+      return { scored: true, outcome: ROW_OUTCOME.invalidSuite, detail: `generated suite unusable on the reference impl (${run.status}): ${run.detail}` };
+    case RUN_STATUS.implSyntax:
+    case RUN_STATUS.implSetupError:
+      return { scored: false, outcome: ROW_OUTCOME.invalidFixture, detail: `reference impl failed to load (${run.status}): ${run.detail}` };
+    case RUN_STATUS.timeout:
+      return { scored: false, outcome: ROW_OUTCOME.timeout, detail: 'reference run timed out' };
+    default:
+      return { scored: false, outcome: ROW_OUTCOME.runnerError, detail: `runner error on reference: ${run.detail}` };
   }
 }
 
-// Public: run a test suite against an implementation, returning {ran, passed}.
-// Used by mutation-adequacy to derive EXECUTION-backed ground truth (does the
-// suite actually kill this mutant?) rather than a hand-asserted label.
-export function runSuiteAgainst(implCode, suiteCode, harness) {
-  return runTest(suiteCode, implCode, harness);
-}
-
-function runTest(testBody, impl, harness) {
-  // A minimal zero-dependency assert harness: the generated test calls the
-  // function(s) the impl exports and throws on mismatch. We inline impl + test
-  // and a tiny expect() so no test runner install is needed.
-  const dir = mkdtempSync(join(tmpdir(), 'qe-bench-'));
-  const file = join(dir, 'case.mjs');
-  const src = `${harness || DEFAULT_HARNESS}\n${impl}\n${testBody}\n`;
-  try {
-    writeFileSync(file, src);
-    execFileSync(process.execPath, [file], { stdio: 'pipe', timeout: 8000 });
-    return { ran: true, passed: true };
-  } catch (e) {
-    // Non-zero exit = assertion threw = test failed (ran but not passed).
-    const stderr = (e.stderr?.toString?.() || e.message || '').slice(0, 300);
-    if (e.code === 'ETIMEDOUT') return { ran: false, error: 'timeout' };
-    // Distinguish "assertion failed" (ran) from "syntax/reference error" (didn't run).
-    const didRun = /AssertionError|Expected|Assertion/i.test(stderr) || e.status === 1;
-    return didRun ? { ran: true, passed: false } : { ran: false, error: stderr };
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
+/**
+ * Classify one mutant run. validKeys = tests that passed on the reference; when
+ * omitted every executed test must have passed on the reference (curated suites).
+ */
+export function classifyMutantRun(run, validKeys = null) {
+  switch (run.status) {
+    case RUN_STATUS.completed: {
+      const considered = run.results.map((r, i) => [testKey(r, i), r]).filter(([k]) => !validKeys || validKeys.has(k));
+      if (!considered.length) return { disposition: MUTANT_DISPOSITION.runnerError, evidence: null, detail: 'no valid test executed against the mutant' };
+      const hit = considered.find(([, r]) => r.outcome !== 'pass');
+      if (hit) return { disposition: MUTANT_DISPOSITION.killed, evidence: hit[1].outcome, detail: `test "${hit[1].name}" failed (${hit[1].outcome})` };
+      return { disposition: MUTANT_DISPOSITION.survived, evidence: null, detail: `${considered.length} valid test(s) passed` };
+    }
+    case RUN_STATUS.implSyntax:
+    case RUN_STATUS.implSetupError:
+      return { disposition: MUTANT_DISPOSITION.invalidFixture, evidence: null, detail: `mutant failed to load (${run.status}): ${run.detail}` };
+    case RUN_STATUS.timeout:
+      return { disposition: MUTANT_DISPOSITION.timeout, evidence: null, detail: 'mutant run timed out' };
+    default:
+      return { disposition: MUTANT_DISPOSITION.runnerError, evidence: null, detail: `${run.status}: ${run.detail}` };
   }
 }
 
-// Zero-dependency harness supporting the common styles a model might emit
-// (test/it/describe + expect matchers + a bare assert), so a correct test isn't
-// scored 0 merely for using describe/it or assert instead of test/expect.
-const DEFAULT_HARNESS = `
-function expect(actual){return{
-  toBe(e){if(actual!==e)throw new Error('AssertionError: expected '+e+' got '+actual)},
-  toEqual(e){if(JSON.stringify(actual)!==JSON.stringify(e))throw new Error('AssertionError: expected '+JSON.stringify(e)+' got '+JSON.stringify(actual))},
-  toThrow(){let t=false;try{actual()}catch{t=true}if(!t)throw new Error('AssertionError: expected throw')},
-  toBeTruthy(){if(!actual)throw new Error('AssertionError: expected truthy got '+actual)},
-  toBeFalsy(){if(actual)throw new Error('AssertionError: expected falsy got '+actual)},
-  toBeCloseTo(e){if(Math.abs(actual-e)>1e-6)throw new Error('AssertionError: expected ~'+e+' got '+actual)},
-  get not(){return {toBe(e){if(actual===e)throw new Error('AssertionError: expected not '+e)}}}
-}}
-function test(_n,fn){fn()}
-function it(_n,fn){fn()}
-function describe(_n,fn){fn()}
-function beforeEach(fn){fn&&fn()}
-function afterEach(fn){}
-function assert(c,m){if(!c)throw new Error('AssertionError: '+(m||'assert failed'))}
-assert.equal=function(a,b,m){if(a!==b)throw new Error('AssertionError: '+a+' !== '+b+(m?' '+m:''))};
-assert.strictEqual=assert.equal;
-assert.deepEqual=function(a,b){if(JSON.stringify(a)!==JSON.stringify(b))throw new Error('AssertionError: deepEqual')};
-assert.throws=function(fn){let t=false;try{fn()}catch{t=true}if(!t)throw new Error('AssertionError: expected throw')};
-assert.ok=function(c,m){if(!c)throw new Error('AssertionError: '+(m||'not ok'))};
-`;
+export function countDispositions(outcomes) {
+  const c = Object.fromEntries(Object.values(MUTANT_DISPOSITION).map((d) => [d, 0]));
+  for (const o of outcomes) c[o.disposition] += 1;
+  return c;
+}
 
-// Instrumented variant for mutation scoring: test/it record pass/fail into __R
-// independently (a throwing test does not abort the rest), so one bad assertion
-// drops one test instead of the whole suite. Same matchers as DEFAULT_HARNESS.
-const INSTRUMENTED_HARNESS = `
-const __R=[]; let __before=[];
-function __run(name,fn){ try{ for(const b of __before) b(); fn(); __R.push({name:String(name),ok:true}); }catch(e){ __R.push({name:String(name),ok:false}); } }
-function test(n,fn){__run(n,fn)}
-function it(n,fn){__run(n,fn)}
-function describe(_n,fn){ const s=__before.slice(); try{fn()}finally{__before=s;} }
-function beforeEach(fn){__before.push(fn)}
-function afterEach(){}
-function expect(actual){return{
-  toBe(e){if(actual!==e)throw new Error('AssertionError')},
-  toEqual(e){if(JSON.stringify(actual)!==JSON.stringify(e))throw new Error('AssertionError')},
-  toThrow(){let t=false;try{actual()}catch{t=true}if(!t)throw new Error('AssertionError')},
-  toBeTruthy(){if(!actual)throw new Error('AssertionError')},
-  toBeFalsy(){if(actual)throw new Error('AssertionError')},
-  toBeCloseTo(e){if(Math.abs(actual-e)>1e-6)throw new Error('AssertionError')},
-  get not(){return {toBe(e){if(actual===e)throw new Error('AssertionError')},toEqual(e){if(JSON.stringify(actual)===JSON.stringify(e))throw new Error('AssertionError')}}}
-}}
-function assert(c,m){if(!c)throw new Error('AssertionError')}
-assert.equal=function(a,b){if(a!==b)throw new Error('AssertionError')};
-assert.strictEqual=assert.equal;
-assert.deepEqual=function(a,b){if(JSON.stringify(a)!==JSON.stringify(b))throw new Error('AssertionError')};
-assert.throws=function(fn){let t=false;try{fn()}catch{t=true}if(!t)throw new Error('AssertionError')};
-assert.ok=function(c){if(!c)throw new Error('AssertionError')};
-`;
+/**
+ * Run a CURATED suite against an implementation and report the typed outcome
+ * (used by mutation-adequacy to derive execution-backed gold). Unlike the
+ * pre-#1522 version, an empty suite is never `passed`, and setup errors,
+ * malformed code, timeouts and runner faults are reported as such — never as a
+ * failed (= killing) suite.
+ * @returns {{ outcome: string, ran: boolean, passed: boolean, tests: number, detail: string, run: object }}
+ */
+export function runSuiteAgainst(implCode, suiteCode, opts) {
+  // The pre-#1522 third argument was a harness string (always null in-tree); it is ignored.
+  const timeoutMs = opts && typeof opts === 'object' ? opts.timeoutMs : undefined;
+  const run = runSuite({ impl: implCode, tests: suiteCode, timeoutMs });
+  if (run.status === RUN_STATUS.completed && run.results.length === 0) {
+    return { outcome: 'empty_suite', ran: false, passed: false, tests: 0, detail: 'suite declared no tests', run };
+  }
+  const c = classifyMutantRun(run);
+  const ran = run.status === RUN_STATUS.completed;
+  return { outcome: c.disposition, ran, passed: ran && c.disposition === MUTANT_DISPOSITION.survived, tests: run.results.length, detail: c.detail, run };
+}
 
 // --- Labeled oracle ---------------------------------------------------------
 // Exact-label or set-membership match against ground truth. Used where the QE
