@@ -6,6 +6,8 @@
  * 3. Runs the last-resort route for real: a quoted npx.cmd command line with shell:true.
  * 4. Proves the cmd.exe quoting keeps hostile-looking arguments literal through a
  *    .cmd shim that forwards %* (as npx.cmd does), and that unsafe ones are refused.
+ * 5. Runs advisor-call.cjs for real: it must start agentic-qe through npx-cli.js
+ *    (an invalid provider key makes the CLI itself fail, after it started).
  *
  * Usage: npx tsx scripts/windows-npx-fallback-smoke.ts <published agentic-qe version>
  */
@@ -13,6 +15,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { resolveOwnCliInvocation } from '../src/mcp/own-cli-invocation.js';
 import { windowsCmdLine } from '../src/shared/npm-cli-invocation.js';
@@ -80,6 +83,17 @@ async function main(): Promise<void> {
       try { windowsCmdLine(shim, [hostile]); } catch { refused = true; }
       check(`refuses ${JSON.stringify(hostile)}`, refused, refused ? 'refused' : 'accepted');
     }
+
+    // 5. The advisor helper agents call (ADR-092), with a task cmd.exe would mangle.
+    const helper = fileURLToPath(new URL('../assets/agents/v3/helpers/advisor-call.cjs', import.meta.url));
+    const helperRes = await run(process.execPath, [helper, '--agent', 'qe-test-architect', '--task', 'plan tests for "a & b" at 100%'], {
+      ...execOpts, env: { ...process.env, ANTHROPIC_API_KEY: 'invalid-key-1528', OPENROUTER_API_KEY: '' },
+    }).then((r) => ({ code: 0, stdout: r.stdout, stderr: r.stderr }), (e: { code?: number; stdout?: string; stderr?: string }) => ({
+      code: e.code ?? -1, stdout: e.stdout ?? '', stderr: e.stderr ?? '',
+    }));
+    const helperOut = `${helperRes.stdout}${helperRes.stderr}`.trim();
+    check('advisor-call.cjs starts agentic-qe through npx-cli.js (no spawn error, not exit 7)',
+      helperRes.code !== 7 && !/ENOENT|EINVAL|is not recognized/.test(helperOut), { code: helperRes.code, output: helperOut.slice(0, 600) });
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
