@@ -16,6 +16,7 @@ import type {
   LocatorResolutionMethod,
 } from './adaptive-locator-types';
 import { DEFAULT_ADAPTIVE_LOCATOR_CONFIG } from './adaptive-locator-types';
+import { toJsLiteral } from '@shared/security/js-literal.js';
 
 // ============================================================================
 // Fingerprint Capture Script (runs in browser context)
@@ -28,7 +29,7 @@ import { DEFAULT_ADAPTIVE_LOCATOR_CONFIG } from './adaptive-locator-types';
 function buildCaptureScript(cssSelector: string): string {
   return `
     (() => {
-      const el = document.querySelector(${JSON.stringify(cssSelector)});
+      const el = document.querySelector(${toJsLiteral(cssSelector)});
       if (!el) return null;
       const parent = el.parentElement;
       const siblings = parent ? parent.children : [];
@@ -406,7 +407,7 @@ export class AdaptiveLocatorService {
   ): Promise<LocatorResolutionResult | null> {
     if (!stored.textContent) return null;
 
-    const safeText = JSON.stringify(stored.textContent);
+    const safeText = toJsLiteral(stored.textContent);
     const script = `
       (() => {
         const target = ${safeText};
@@ -458,7 +459,7 @@ export class AdaptiveLocatorService {
     if (!ariaSelector) return null;
 
     try {
-      const checkScript = `!!document.querySelector(${JSON.stringify(ariaSelector)})`;
+      const checkScript = `!!document.querySelector(${toJsLiteral(ariaSelector)})`;
       const result = await client.evaluate<boolean>(checkScript);
       if (result.success && result.value) {
         return {

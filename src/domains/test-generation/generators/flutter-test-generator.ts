@@ -351,10 +351,11 @@ void main() {
 
     // Generate .mocks.dart import if using mockito
     if (mockClasses.length > 0) {
-      // Derive the .mocks.dart filename from importPath
-      const testFileName = importPath
-        .replace(/\.dart$/, '_test.mocks.dart')
-        .replace(/.*\//, '');
+      // Derive the .mocks.dart filename from importPath. The basename is cut at
+      // the last '/' with lastIndexOf: the former /.*\// backtracked
+      // quadratically on a long path without one (CodeQL js/polynomial-redos).
+      const mocksPath = importPath.replace(/\.dart$/, '_test.mocks.dart');
+      const testFileName = mocksPath.slice(mocksPath.lastIndexOf('/') + 1);
       imports += `import '${testFileName}';\n`;
     }
 
