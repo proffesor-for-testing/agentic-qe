@@ -35,6 +35,8 @@ vi.mock('../../../../src/kernel/unified-memory.js', async (importOriginal) => ({
 }));
 
 const fifoSupported = process.platform !== 'win32';
+/** Opens the FIFO named by argv[1] for writing after 6 s. No shell: the path is data. */
+const DELAYED_FIFO_WRITER = "setTimeout(() => require('node:fs').openSync(process.argv[1], 'w'), 6000)";
 
 const SUMMARY = JSON.stringify({
   total: { lines: { pct: 77 }, branches: { pct: 66 }, functions: { pct: 55 }, statements: { pct: 44 } },
@@ -101,7 +103,7 @@ describe.each(readers)('%s (#1337)', (_name, read) => {
     execFileSync('mkfifo', [summaryPath()]);
     // A delayed writer: a blocking open waits for it, so the elapsed time
     // tells a refused read from a blocked one, and the suite cannot hang.
-    const writer = spawn('sh', ['-c', 'sleep 6; exec 3>"$0"', summaryPath()], { stdio: 'ignore' });
+    const writer = spawn(process.execPath, ['-e', DELAYED_FIFO_WRITER, summaryPath()], { stdio: 'ignore' });
     try {
       const started = Date.now();
       expect(await read(root)).toBeNull();
