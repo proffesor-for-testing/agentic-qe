@@ -14,9 +14,9 @@ on:
     branches: [main]
     paths:
       - 'src/mcp/own-cli-invocation.ts'
+      - 'src/mcp/protocol-server.ts'
       - 'src/shared/npm-cli-invocation.ts'
       - 'assets/agents/v3/helpers/advisor-call.cjs'
-      - 'tests/unit/packaging/advisor-helper-win32-1528.test.ts'
       - 'scripts/windows-npx-fallback-smoke.ts'
       - 'tests/unit/mcp/*-1528.test.ts'
       - '.github/workflows/windows-npx-fallback.yml'

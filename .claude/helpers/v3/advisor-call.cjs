@@ -21,10 +21,20 @@
  * agentic-qe package through npx. Never `npx aqe`: that name resolves to an
  * unrelated npm package, not agentic-qe (#1506).
  *
- * On Windows it always runs npx through npm's npx-cli.js and this node binary,
- * never a .cmd shim (#1528).
+ * On Windows it always runs npx through npm's npx-cli.js next to this node
+ * binary, never a .cmd shim (#1528). So it ignores a global `aqe` and a
+ * separately upgraded global npm there.
  *
- * Exits 0 with JSON on success, 1-7 with error JSON on failure.
+ * Exits 0 with JSON on success. On failure it prints error JSON whose `source`
+ * says who failed:
+ *   - "advisor-call": this helper. Exit 1 (bad arguments), 4 (no provider),
+ *     6 (security agent without an allowed provider), 7 (Windows: npm's
+ *     npx-cli.js not found next to node), 124 (agentic-qe did not finish within
+ *     the timeout and was killed; `timed_out: true`), 125 (agentic-qe was
+ *     killed by a signal; `signal`).
+ *   - "aqe-cli": agentic-qe ran and failed; exit_code is its own exit status.
+ * The timeout is 60s, or AQE_ADVISOR_TIMEOUT_MS milliseconds when set.
+ * The older usage/provider errors (exit 1, 4, 6) predate `source` and omit it.
  */
 
 'use strict';
@@ -208,6 +218,22 @@ const transcript = {
 
 writeFileSync(transcriptPath, JSON.stringify(transcript));
 
+// Agent and model become CLI arguments, which on Windows npx passes through
+// cmd.exe; its escaping does not cover CR/LF (#1528). Same rule as the MCP
+// advisor_consult tool.
+const ADVISOR_ID = /^[A-Za-z0-9._:/@-]{1,128}$/;
+for (const [field, value] of [['agent', agentName], ['model', model]]) {
+  if (!ADVISOR_ID.test(String(value))) {
+    try { require('fs').unlinkSync(transcriptPath); } catch {}
+    console.error(JSON.stringify({
+      error: `advisor-call: ${field} must match ${ADVISOR_ID.source}`,
+      exit_code: 1,
+      source: 'advisor-call',
+    }));
+    process.exit(1);
+  }
+}
+
 // Find aqe binary. When aqe is not on PATH, run the agentic-qe package through
 // npx. The package name must be explicit: `npx aqe` would fetch an unrelated
 // package named "aqe".
@@ -216,15 +242,17 @@ let aqeBin = 'aqe';
 let cliArgs = ['llm', 'advise'];
 if (process.platform === 'win32') {
   // Windows (#1528): `which` does not exist, and `aqe`/`npx` are .cmd shims that
-  // execFileSync refuses to start without a shell (CVE-2024-27980). The task
-  // text below must not pass through cmd.exe, so run npm's npx-cli.js with
-  // this node instead.
+  // execFileSync refuses to start without a shell (CVE-2024-27980). Run npm's
+  // npx-cli.js with this node instead; no shell of our own. (npx still starts
+  // the package bin through cmd.exe, hence the argument check above and
+  // NoDefaultCurrentDirectoryInExePath below.)
   const npxCli = join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npx-cli.js');
   if (!existsSync(npxCli)) {
     try { require('fs').unlinkSync(transcriptPath); } catch {}
     console.error(JSON.stringify({
       error: `Cannot run agentic-qe on Windows: npm's npx-cli.js was not found next to ${process.execPath}. Reinstall Node.js with npm included.`,
       exit_code: 7,
+      source: 'advisor-call',
     }));
     process.exit(7);
   }
@@ -253,11 +281,16 @@ if (domainPrompt) {
   cliArgs.push('--advisor-prompt', domainPrompt);
 }
 
+// A first npx run installs agentic-qe, which can take longer than the default.
+const TIMEOUT_MS = Number(process.env.AQE_ADVISOR_TIMEOUT_MS) > 0 ? Number(process.env.AQE_ADVISOR_TIMEOUT_MS) : 60000;
+
 try {
   const result = execFileSync(aqeBin, cliArgs, {
     encoding: 'utf-8',
-    timeout: 60000,
-    env: process.env,
+    timeout: TIMEOUT_MS,
+    // Windows: cmd.exe (which npx uses for the package bin) must not run a
+    // same-named file from the user's project before PATH.
+    env: process.platform === 'win32' ? { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' } : process.env,
   });
 
   // Forward the JSON result, filtering out non-JSON lines (e.g., UnifiedMemory init)
@@ -288,12 +321,21 @@ try {
 
   process.exit(0);
 } catch (err) {
-  const exitCode = err.status || 1;
+  // A timeout or a signal leaves no exit status: report that, not a made-up 1.
+  const timedOut = err.code === 'ETIMEDOUT';
+  const killed = !timedOut && (err.status === null || err.status === undefined) && Boolean(err.signal);
+  const exitCode = timedOut ? 124 : killed ? 125 : (err.status || 1);
   const stderr = err.stderr || err.message || 'Unknown error';
+  let error = String(stderr).slice(0, 500);
+  if (timedOut) error = `agentic-qe did not finish within ${TIMEOUT_MS}ms and was killed (${err.signal || 'SIGTERM'})`;
+  if (killed) error = `agentic-qe was killed by ${err.signal} before it finished`;
 
   console.error(JSON.stringify({
-    error: stderr.slice(0, 500),
+    error,
     exit_code: exitCode,
+    source: timedOut || killed ? 'advisor-call' : 'aqe-cli',
+    ...(timedOut ? { timed_out: true } : {}),
+    ...(killed ? { signal: err.signal } : {}),
     provider: selectedProvider.name,
     model,
     agent: agentName,
