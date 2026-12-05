@@ -13,8 +13,16 @@
 // Reports are versioned. cognitum-qe.v1 run-records stay readable through
 // readReport() as LEGACY results whose unavailable/invalid outcomes cannot be
 // recovered from the original schema.
-export const SCHEMA_VERSION = 'cognitum-qe.v2';
+//
+// cognitum-qe.v3 (#1529) records `graders.mutation`: the test-generation grader
+// joins reference and mutant results by stable test identity and adds the
+// unmatched_registration / ambiguous_registration dispositions (no kill credit).
+// Row conservation and the qualified-mutant denominator are unchanged from v2.
+// v2 records stay readable, marked with the index+name join they were graded by.
+export const SCHEMA_VERSION = 'cognitum-qe.v3';
 export const LEGACY_SCHEMA_VERSIONS = Object.freeze(['cognitum-qe.v1']);
+export const PRIOR_SCHEMA_VERSIONS = Object.freeze(['cognitum-qe.v2']);
+export const INDEX_NAME_JOIN = 'index-name';
 
 export const UNAVAILABLE = Object.freeze({
   notAttemptedBudgetCap: 'not_attempted:budget_cap',
@@ -96,6 +104,12 @@ export function paretoPick(perPolicy, bar) {
 export function readReport(report) {
   const v = report?.schemaVersion;
   if (v === SCHEMA_VERSION) return { ...report, legacy: false };
+  if (PRIOR_SCHEMA_VERSIONS.includes(v)) {
+    return {
+      ...report, legacy: false, graders: { ...(report.graders || {}), mutation: INDEX_NAME_JOIN },
+      notes: [...(report.notes || []), `${v} record: test-generation kills were joined by registration index + display name, so a kill may come from a test body that never passed on the reference (#1529). Regrade the frozen completions before comparing with ${SCHEMA_VERSION}.`],
+    };
+  }
   if (!LEGACY_SCHEMA_VERSIONS.includes(v)) throw new Error(`unsupported cognitum-qe report schemaVersion: ${v}`);
   return {
     ...report,
