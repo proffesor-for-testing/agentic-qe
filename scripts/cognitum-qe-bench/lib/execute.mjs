@@ -24,6 +24,17 @@
 //   exception (the test body threw something else — e.g. the code under test
 //   raised). Both non-pass outcomes happened INSIDE an executed test, so they are
 //   behaviour evidence; setup errors and generic child exits never are.
+//
+// #1529 — every registration also carries its PROVENANCE so the grader can bind
+// a mutant result to the exact test case that passed on the reference:
+//   via   't' test/it · 'e' test.each/it.each row
+//   site  [line, column] of the registering call, RELATIVE to the test file
+//         (null when it is not a direct call in the test file: eval, Function,
+//         a stack the suite tampered with, ...)
+//   src   the callback source (Function.prototype.toString)
+//   args  test.each row as a type-tagged repr, or false when not capturable
+//   hooks the active beforeEach hooks as { site, src }
+// lib/identity.mjs decides whether that provenance identifies the case.
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -51,19 +62,62 @@ import { writeSync as __aqeWrite } from 'node:fs';
 class AssertionError extends Error { constructor(m){ super(m || 'assertion failed'); this.name = 'AssertionError'; } }
 const __R = []; const __P = []; let __before = [];
 const __kind = (e) => (e && (e.name === 'AssertionError' || e.code === 'ERR_ASSERTION')) ? 'assertion' : 'exception';
-function __run(name, fn) {
-  const slot = __R.length; __R.push({ name: String(name), outcome: 'pending' });
+// Provenance helpers bind the platform functions before any fixture or suite code runs.
+const __cst = Error.captureStackTrace, __apply = Reflect.apply, __fts = Function.prototype.toString;
+const __jstr = JSON.stringify, __isArr = Array.isArray, __proto = Object.getPrototypeOf, __keys = Object.keys;
+const __desc = Object.getOwnPropertyDescriptor, __syms = Object.getOwnPropertySymbols, __OP = Object.prototype;
+function __site(above) {
+  const P = Error.prepareStackTrace, L = Error.stackTraceLimit;
+  try {
+    Error.prepareStackTrace = (_e, cs) => cs; Error.stackTraceLimit = 1;
+    const o = {}; __cst(o, above); const c = __isArr(o.stack) ? o.stack[0] : null;
+    if (!c || c.isEval() || c.getFileName() !== import.meta.url) return null;
+    return [c.getLineNumber(), c.getColumnNumber()];
+  } catch { return null; } finally { try { Error.prepareStackTrace = P; Error.stackTraceLimit = L; } catch {} }
+}
+const __src = (fn) => { try { return typeof fn === 'function' ? __apply(__fts, fn, []) : null; } catch { return null; } };
+// Type-tagged repr of test.each data; null = not capturable (functions, class instances, accessors, cycles...).
+function __repr(v, d) {
+  if (d > 8) return null;
+  if (v === null) return 'null';
+  const t = typeof v;
+  if (t === 'number') return Object.is(v, -0) ? 'n:-0' : 'n:' + v;
+  if (t === 'string') return 's:' + __jstr(v);
+  if (t === 'boolean' || t === 'bigint') return t[0] + ':' + v;
+  if (t === 'undefined') return 'u';
+  if (t !== 'object' || __syms(v).length) return null;
+  const arr = __isArr(v);
+  if (!arr && __proto(v) !== __OP && __proto(v) !== null) return null;
+  const ks = arr ? null : __keys(v).sort(); const out = [];
+  if (arr) { for (let i = 0; i < v.length; i++) { if (!(i in v)) return null; const p = __repr(v[i], d + 1); if (p === null) return null; out.push(p); } }
+  else for (const k of ks) { const ds = __desc(v, k); if (!ds || !('value' in ds)) return null; const p = __repr(ds.value, d + 1); if (p === null) return null; out.push(__jstr(k) + ':' + p); }
+  return arr ? '[' + out.join(',') + ']' : '{' + out.join(',') + '}';
+}
+function __run(name, fn, prov) {
+  const slot = __R.length;
+  __R.push({ name: String(name), outcome: 'pending', ...prov, hooks: __before.map((h) => ({ site: h.site, src: h.src })) });
   let r;
-  try { for (const b of __before) b(); r = fn(); }
+  try { for (const b of __before) b.fn(); r = fn(); }
   catch (e) { __R[slot].outcome = __kind(e); return; }
   if (r && typeof r.then === 'function') {
     __P.push(Promise.resolve(r).then(() => { __R[slot].outcome = 'pass'; }, (e) => { __R[slot].outcome = __kind(e); }));
   } else { __R[slot].outcome = 'pass'; }
 }
-function test(n, fn) { __run(n, fn); }
-function it(n, fn) { __run(n, fn); }
+function test(n, fn) { __run(n, fn, { via: 't', site: __site(test), src: __src(fn) }); }
+function it(n, fn) { __run(n, fn, { via: 't', site: __site(it), src: __src(fn) }); }
+// Minimal test.each/it.each: array rows are spread, other rows passed as one argument.
+const __fmt = (n, a, k) => { let i = 0; return String(n).replace(/%[sdifjop#%]/g, (m) => (m === '%%' ? '%' : m === '%#' ? String(k) : (i < a.length ? String(a[i++]) : m))); };
+function __each(table) {
+  const rows = __isArr(table) ? table.slice() : [];
+  return function __eachReg(n, fn) {
+    const site = __site(__eachReg), src = __src(fn);
+    rows.forEach((row, k) => { const a = __isArr(row) ? row : [row]; const args = __repr(a, 0);
+      __run(__fmt(n, a, k), () => fn(...a), { via: 'e', site, src, args: args === null ? false : args }); });
+  };
+}
+test.each = __each; it.each = __each;
 function describe(_n, fn) { const s = __before.slice(); try { fn(); } finally { __before = s; } }
-function beforeEach(fn) { __before.push(fn); }
+function beforeEach(fn) { __before.push({ fn, site: __site(beforeEach), src: __src(fn) }); }
 function afterEach() {}
 const __fail = (m) => { throw new AssertionError(m); };
 const __eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -98,21 +152,24 @@ assert.ok = (c, m) => { if (!c) __fail(m); };
 export function runSuite({ impl, tests, timeoutMs = DEFAULT_TIMEOUT_MS }) {
   const dir = mkdtempSync(join(tmpdir(), 'qe-run-'));
   const file = join(dir, 'case.mjs');
-  const src = [
+  const head = [
     HARNESS,
     `__aqeWrite(1, '\\n${PHASE}impl\\n');`,
     String(impl ?? ''),
     `;__aqeWrite(1, '\\n${PHASE}tests\\n');`,
+    '',
+  ].join('\n');
+  const src = head + [
     String(tests ?? ''),
     `;__aqeWrite(1, '\\n${PHASE}settle\\n');`,
     'await Promise.all(__P);',
-    `__aqeWrite(1, '\\n${RESULTS}' + JSON.stringify(__R) + '\\n');`,
+    `__aqeWrite(1, '\\n${RESULTS}' + __jstr(__R) + '\\n');`,
     '',
   ].join('\n');
   try {
     writeFileSync(file, src);
-    const r = spawnSync(process.execPath, [file], { encoding: 'utf8', timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 });
-    return classifyChild(r, { impl, tests, dir });
+    const r = spawnSync(process.execPath, [file], { encoding: 'utf8', timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 });
+    return relativizeSites(classifyChild(r, { impl, tests, dir }), head.split('\n').length, String(tests ?? '').split('\n').length);
   } catch (e) {
     return outcome(RUN_STATUS.runnerError, `spawn failed: ${e?.message || e}`, null, null);
   } finally {
@@ -178,5 +235,18 @@ function outcome(status, detail, exitCode, signal) {
   return { status, results: [], detail, exitCode, signal };
 }
 
-/** Stable per-test identity: registration index + name (names may repeat). */
-export function testKey(r, i) { return `${i}:${r.name}`; }
+// Child sites are absolute lines of case.mjs, whose implementation part differs
+// between the reference and a mutant. Re-base them on the test file (line 1 =
+// first test-file line); a site outside the test file becomes null.
+function relativizeSites(run, firstTestLine, testLines) {
+  const rel = (site) => {
+    if (!Array.isArray(site)) return null;
+    const line = site[0] - firstTestLine + 1;
+    return line >= 1 && line <= testLines ? [line, site[1]] : null;
+  };
+  for (const t of run.results) {
+    t.site = rel(t.site);
+    t.hooks = Array.isArray(t.hooks) ? t.hooks.map((h) => ({ site: rel(h?.site), src: h?.src ?? null })) : [];
+  }
+  return run;
+}
