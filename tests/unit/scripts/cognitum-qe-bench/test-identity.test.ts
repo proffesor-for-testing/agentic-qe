@@ -137,13 +137,14 @@ for (const i of order) { if (i === 0) test('r', () => expect(total([1])).toBe(1)
 
   it('dynamic and tampered registrations fail closed', () => {
     const viaEval = grade(`eval("test('e', () => expect(total([])).toBe(0))");`);
-    expect(viaEval.identity.issues).toEqual({ [IDENTITY_ISSUE.noSite]: 1 });
+    // A suite that uses eval is not analysable at all.
+    expect(viaEval.identity.issues).toEqual({ [IDENTITY_ISSUE.analysisUnavailable]: 1 });
     expect(only(viaEval).disposition).toBe('ambiguous_registration');
     const wrapper = grade("function t(n, fn) { test(n, fn); }\nt('w', () => expect(total([])).toBe(0));");
     expect(wrapper.identity.issues).toEqual({ [IDENTITY_ISSUE.notInline]: 1 });
     const tamper = grade("Object.defineProperty(Error, 'prepareStackTrace', { value: () => [], writable: false });\ntest('e', () => expect(total([])).toBe(0));");
-    expect(tamper.identity.issues).toEqual({ [IDENTITY_ISSUE.noSite]: 1 });
-    expect(tamper.killed).toBe(0);
+    // Error.prepareStackTrace is frozen by the harness: tampering is a top-level error.
+    expect(tamper).toMatchObject({ outcome: 'invalid_suite', killed: 0 });
   });
 
   it('the qualified-mutant denominator never changes', () => {

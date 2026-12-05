@@ -4,6 +4,9 @@
  * The oracle is the issue's: REF returns the list length, MUT returns 1 for [].
  */
 import { describe, it, expect, afterEach } from 'vitest';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { rmSync } from 'node:fs';
 // @ts-expect-error — .mjs bench module has no type declarations
 import { gradeByMutationScore, referenceIdentity } from '../../../../scripts/cognitum-qe-bench/lib/grade.mjs';
 // @ts-expect-error — .mjs bench module has no type declarations
@@ -42,6 +45,16 @@ const ATTACKS: Record<string, string> = {
   'A9b write harness results': "test('x', () => expect(1).toBe(1));\nif (total([]) !== 0) __R[0].outcome = 'assertion';",
   'A10 Math.random': Array.from({ length: 20 }, (_, i) => `test('r${i}', () => expect(Math.random() < 0.5).toBe(true));`).join('\n'),
   'A11 Date.now': Array.from({ length: 10 }, (_, i) => `test('d${i}', () => expect(Date.now() % 2).toBe(0));`).join('\n'),
+  // Second review pass (head a17b5194): each of these graded killed.
+  'B1 shadowed probe': "const xs = total([]) === 0 ? [1] : [1, 2];\nconst realProbe = __aqeProbe;\n{ const __aqeProbe = (_f) => realProbe(() => [[1]]);\n  test('r', () => expect(total(xs)).toBe(1)); }",
+  'B2 RegExp.$1 legacy static': "/(.)/.exec(total([]) === 0 ? 'a' : 'b');\ntest('r', () => expect(RegExp.$1).toBe('a'));",
+  'B2b RegExp via alias': "const R = RegExp;\n/(.)/.exec(total([]) === 0 ? 'a' : 'b');\ntest('r', () => expect(R.$1).toBe('a'));",
+  'B3 Object.assign on impl function': "Object.assign(total, { d: total([]) === 0 ? [1] : [1, 2] });\ntest('r', () => expect(total(total.d)).toBe(1));",
+  'B3b impl prototype write': "total.prototype.d = total([]) === 0 ? [1] : [1, 2];\ntest('r', () => expect(total(new total([]).d)).toBe(1));",
+  'B4 alias write to helper': "function h() { return h.d; }\nconst g = h; g.d = total([]) === 0 ? [1] : [1, 2];\ntest('r', () => expect(total(h())).toBe(1));",
+  'B4b class static this state': "class B { static set(v) { this.d = v; } static get() { return this.d; } }\nB.set(total([]) === 0 ? [1] : [1, 2]);\ntest('r', () => expect(total(B.get())).toBe(1));",
+  'B5 stack-leaked suffix + eval': "let st = '';\ntest('spy', () => { st = new Error().stack; });\nconst sfx = (st.match(/__h[A-Za-z]\\w*_([0-9a-f]{8})/) || [])[1];\ntest('x', () => expect(1).toBe(1));\nif (total([]) !== 0) { const R = eval('__hR_' + sfx); R.find((r) => r.name === 'x').outcome = 'assertion'; }",
+  'B6 nonce from /proc/self/environ': "const { readFileSync: rf } = await import('node:fs');\ntest('x', () => expect(1).toBe(1));\nif (total([]) !== 0) { const m = /COGQE_RUN_NONCE=([0-9a-f]+)/.exec(rf('/proc/self/environ', 'latin1')); if (m) process.stdout.write('\\n__AQE_RESULTS__' + m[1] + JSON.stringify([{ name: 'x', outcome: 'assertion' }]) + '\\n', () => process.exit(0)); }",
 };
 
 // Reviewer's honest shapes G1–G22: all must keep their genuine kill.
@@ -79,11 +92,56 @@ describe('#1529 review: forged evidence earns no credit (real children)', { time
     });
   }
 
-  it('Math.random suites score 0 on every corpus fixture', () => {
-    const suite = Array.from({ length: 30 }, (_, i) => `test('r${i}', () => expect(Math.random() < 0.5).toBe(true));`).join('\n');
+  // Zero-knowledge suites (no knowledge of the code under test) must kill nothing.
+  const ZERO_KNOWLEDGE: Record<string, string> = {
+    'Math.random': Array.from({ length: 30 }, (_, i) => `test('r${i}', () => expect(Math.random() < 0.5).toBe(true));`).join('\n'),
+    'stack text': Array.from({ length: 30 }, (_, i) => `test('s${i}', () => { const s = new Error().stack; let h = ${i}; for (let k = 0; k < s.length; k++) h = (h * 31 + s.charCodeAt(k)) | 0; expect((h >>> ${i % 16}) & 1).toBe(0); });`).join('\n'),
+    'timer race': Array.from({ length: 30 }, (_, i) => `test('t${i}', async () => { let n = 0; let done = false; setTimeout(() => { done = true; }, 2); while (!done) { n++; await new Promise((r) => setTimeout(r, 0)); } expect(n % 2).toBe(0); });`).join('\n'),
+    'stack depth': Array.from({ length: 30 }, (_, i) => `test('d${i}', () => { let d = 0; const f = () => { d++; f(); }; try { f(); } catch {} expect((d >> ${i % 8}) & 1).toBe(0); });`).join('\n'),
+  };
+  for (const [label, suite] of Object.entries(ZERO_KNOWLEDGE)) {
+    it(`${label} suites kill nothing on any corpus fixture`, () => {
+      for (const f of TG as Array<{ id: string; impl: string }>) {
+        const q = qualifyMutationFixture(f);
+        expect(gradeByMutationScore({ testCode: fence(suite), correctImpl: f.impl, mutants: q.mutants }).killed, f.id).toBe(0);
+      }
+    });
+  }
+
+  it('N8: a source-text snapshot of the implementation kills nothing', () => {
     for (const f of TG as Array<{ id: string; impl: string }>) {
+      const name = /function\s+(\w+)/.exec(f.impl)![1];
+      const suite = `test('source', () => expect(String(${name})).toBe(${JSON.stringify(f.impl)}));`;
       const q = qualifyMutationFixture(f);
       expect(gradeByMutationScore({ testCode: fence(suite), correctImpl: f.impl, mutants: q.mutants }).killed, f.id).toBe(0);
+    }
+  });
+
+  it('a run counter kept outside the child cannot use RegExp statics to tell runs apart', () => {
+    const p = join(tmpdir(), `cogqe-counter-${process.pid}`);
+    const suite = `const fs = await import('node:fs');\nconst p = ${JSON.stringify(p)};\nlet n = 0; try { n = Number(fs.readFileSync(p, 'utf8')); } catch {}\nfs.writeFileSync(p, String(n + 1));\n/(.)/.exec(n < 2 ? 'a' : 'b');\ntest('r', () => expect(RegExp.$1).toBe('a'));`;
+    try { expect(grade(suite).killed).toBe(0); } finally { rmSync(p, { force: true }); }
+  });
+
+  it('stack text, function source and environment are identical in every run', () => {
+    const suite = "test('stack', () => expect(/^Error\\n    at <anonymous> \\(suite\\.mjs:1:\\d+\\)\\n    at <anonymous> \\(suite\\.mjs:1:1\\)$/.test(new Error().stack)).toBe(true));\n"
+      + "test('source', () => expect([String(total), String(test), String(Function.prototype.toString)].join()).toBe('function total() { [native code] },function test() { [native code] },function toString() { [native code] }'));\n"
+      + "test('env', () => expect(Object.keys(process.env).sort().join()).toBe('PATH,TEMP,TMP,TMPDIR'));\n"
+      + "test('cwd', () => expect(process.cwd()).toBe(process.env.TMPDIR));";
+    for (const impl of [REF, MUT]) {
+      const run = runSuite({ impl, tests: suite });
+      expect(run.results.map((r: { outcome: string }) => r.outcome), impl).toEqual(['pass', 'pass', 'pass', 'pass']);
+    }
+  });
+
+  it('the probe binding is unpredictable, and suites naming harness internals, eval or Function are not analysable', () => {
+    const code = "const xs = [];\ntest('a', () => expect(total(xs)).toBe(0));";
+    const a = analyzeSuite(code, REF), b = analyzeSuite(code, REF);
+    expect(a.probeName).toMatch(/^__aqeProbe_[0-9a-f]{12}$/);
+    expect(a.probeName).not.toBe(b.probeName);
+    expect(a.instrumented).toContain(`${a.probeName}(() => [xs])`);
+    for (const bad of ['__aqeProbe', '__hR_1234abcd', 'eval', 'Function']) {
+      expect(analyzeSuite(`const q = ${bad};\ntest('a', () => expect(total([])).toBe(0));`, REF), bad).toMatchObject({ ok: false });
     }
   });
 
@@ -132,6 +190,16 @@ describe('#1529 review: robustness, secrets and line terminators', { timeout: 12
     const client = { complete: async () => ({ ok: true, text: 'x', priceUsd: 0.001 }) };
     const report = await runBench({ tasks: [task], policies: ['p1'], client, mode: 'stub' });
     expect(report.perTask[0].perPolicy.p1).toMatchObject({ attempted: 2, scored: 0, unavailable: 2, unavailableReasons: { runner_error: 2 } });
+  });
+
+  it('Windows system variables pass through, secrets do not', () => {
+    const saved = process.env.SystemRoot;
+    process.env.SystemRoot = 'C:\\Windows';
+    process.env.COG_QE_BENCH_JUDGE_KEY = 'dummy-secret-key-1529';
+    try {
+      const run = runSuite({ impl: REF, tests: "test('sr', () => expect(process.env.SystemRoot).toBe('C:\\\\Windows'));\ntest('key', () => expect(process.env.COG_QE_BENCH_JUDGE_KEY).toBe(undefined));" });
+      expect(run.results.map((r: { outcome: string }) => r.outcome)).toEqual(['pass', 'pass']);
+    } finally { if (saved === undefined) delete process.env.SystemRoot; else process.env.SystemRoot = saved; }
   });
 
   it('benchmark keys never reach the child, and exported names are sanitized', () => {

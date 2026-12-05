@@ -9,10 +9,12 @@
 // call in the test file, the callback source, the test.each row, a snapshot of
 // the outside variables the callback reads, and the active beforeEach hooks
 // (with their own snapshots). Static analysis decides which reads are allowed:
-//   * static: the implementation's own bindings (loaded as const), harness names,
-//     standard builtins, and never-written helpers whose own reads are static —
-//     function declarations, function-literal / primitive / alias constants, and
-//     method-only classes without `extends`;
+//   * static: the implementation's own bindings (loaded as frozen consts; a
+//     property may only be read as a method call), harness names, standard
+//     builtins, primitive constants, and helpers whose own reads are static and
+//     that are never written, aliased or passed around (only called, or used for a
+//     method call) — function declarations, function-literal / alias constants,
+//     and method-only classes without `extends` whose `this` is only an instance;
 //   * snapshotted: any other outside variable (const, let, var, parameter,
 //     destructured binding). The grader inserts a branded __aqeProbe(() => [...])
 //     argument after the last argument of the registering call (same scope) and
@@ -20,8 +22,11 @@
 //     value that is not plain data (function, class instance, proxy...) makes the
 //     case unidentifiable, as does an async test that reads snapshotted data;
 //   * never allowed: `this`, `super`, `arguments`, `new.target` that the callback
-//     does not bind itself, `import()`, `import.meta`, `.constructor`, and any
-//     other global.
+//     does not bind itself, `import()`, `import.meta`, `.constructor`, the RegExp
+//     legacy statics (`RegExp.$1`...), and any other global.
+// A suite that mentions a harness-reserved name (`__aqe*`, `__h<Upper>*`), `eval`
+// or `Function` anywhere is not analysable at all. The probe binding has a fresh
+// random name per analysis, so a suite cannot shadow or call it.
 // The identity must also be unique in the run. Anything else is reported with a
 // typed issue and earns no kill credit. Analysis failures (parser errors, an AST
 // deeper than MAX_AST_DEPTH, any exception) fail closed: nothing is identifiable.
@@ -30,6 +35,7 @@
 // accepts declarations-only implementations (functions and classes), which
 // lib/execute.mjs loads as const bindings the suite cannot reassign.
 import ts from 'typescript';
+import { randomBytes } from 'node:crypto';
 
 export const IDENTITY_ISSUE = Object.freeze({
   analysisUnavailable: 'static_analysis_unavailable',
@@ -129,6 +135,29 @@ function isReference(id) {
 // `x = ...` only writes x; it is not a read of outside data.
 const isPureWrite = (id) => ts.isBinaryExpression(id.parent) && id.parent.left === id && id.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
 
+const RESERVED = /^#?__(aqe|h[A-Z])/;
+const isCall = (p, e) => (ts.isCallExpression(p) || ts.isNewExpression(p)) && p.expression === e;
+// `f(...)`, `new F(...)` or a method call `F.m(...)`: the binding itself is not read as a value.
+function isCalleeUse(id) {
+  const p = id.parent;
+  return isCall(p, id) || (ts.isPropertyAccessExpression(p) && p.expression === id && isCall(p.parent, p));
+}
+const memberOf = (id) => (ts.isPropertyAccessExpression(id.parent) || ts.isElementAccessExpression(id.parent)) && id.parent.expression === id;
+const isStatic = (m) => !!m.modifiers?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword);
+// A class's `this` may only be an instance (never the class itself through a
+// static member), and only as `this.name`, so a helper class keeps no shared state.
+function instanceThisOnly(cls) {
+  let ok = true;
+  walk(cls, (n) => {
+    if (!ok || n.kind !== ts.SyntaxKind.ThisKeyword) return;
+    if (!(ts.isPropertyAccessExpression(n.parent) && n.parent.expression === n)) { ok = false; return; }
+    let p = n.parent;
+    while (p && !binds(p, 'this')) p = p.parent;
+    if (!p || (p.parent === cls && isStatic(p))) ok = false;
+  });
+  return ok;
+}
+
 // Does `p` give `this` / `arguments` / `super` / `new.target` its own binding?
 function binds(p, what) {
   const fn = ts.isFunctionLike(p) && !ts.isArrowFunction(p);
@@ -161,6 +190,19 @@ function analyzeUnsafe(text, implCode) {
   const allowedGlobals = new Set([...HARNESS_NAMES, ...BUILTINS, ...shape.names]);
   const symOf = (id) => (ts.isShorthandPropertyAssignment(id.parent) && id.parent.name === id
     ? checker.getShorthandAssignmentValueSymbol(id.parent) : checker.getSymbolAtLocation(id));
+
+  // Suite-level rejections, and how each binding is used (value uses vs calls).
+  let rejected = null;
+  const valueUsed = new Set();
+  walk(sf, (n) => {
+    if ((ts.isIdentifier(n) || ts.isPrivateIdentifier(n)) && RESERVED.test(n.text)) rejected ??= `suite uses harness-reserved name ${n.text}`;
+    if (!ts.isIdentifier(n) || !isReference(n)) return;
+    const sym = symOf(n);
+    if (!sym?.declarations?.length) { if (n.text === 'eval' || n.text === 'Function') rejected ??= `suite uses ${n.text}`; return; }
+    if (sym.declarations.some((d) => d.name === n) || isCalleeUse(n) || isPureWrite(n)) return;
+    valueUsed.add(sym);
+  });
+  if (rejected) return { ok: false, reason: rejected };
 
   // Bindings written or mutated (x = …, x.y = …, delete x.y, x++) anywhere in the suite.
   const written = new Set();
@@ -201,6 +243,8 @@ function analyzeUnsafe(text, implCode) {
       const decls = sym?.declarations || [];
       if (!decls.length) {
         if (n.text === 'arguments' ? !boundWithin(n, fnNode, 'arguments') : !allowedGlobals.has(n.text)) hard.add(n.text);
+        else if (n.text === 'RegExp' && memberOf(n) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name.text === 'prototype')) hard.add('RegExp statics');
+        else if (shape.names.includes(n.text) && memberOf(n) && !isCalleeUse(n)) hard.add(`${n.text} property`);
         return;
       }
       if (decls.every((d) => within(d, fnNode))) return;
@@ -219,16 +263,18 @@ function analyzeUnsafe(text, implCode) {
   function staticHelper(sym) {
     if (written.has(sym) || sym.declarations.length !== 1) return false;
     const d = sym.declarations[0];
+    if (ts.isVariableDeclaration(d) && d.initializer && isPrimitiveLiteral(d.initializer)) return ts.isIdentifier(d.name);
+    // A helper read as a value (aliased, passed, property read) could be mutated through it.
+    if (valueUsed.has(sym)) return false;
     if (ts.isFunctionDeclaration(d) && d.body) return empty(captures(d));
     if (ts.isClassDeclaration(d)) {
       const methodsOnly = d.members.every((m) => (ts.isMethodDeclaration(m) || ts.isGetAccessorDeclaration(m) || ts.isSetAccessorDeclaration(m)
         || ts.isConstructorDeclaration(m)) && m.body && !(m.name && ts.isComputedPropertyName(m.name)));
-      return !d.heritageClauses?.length && methodsOnly && empty(captures(d));
+      return !d.heritageClauses?.length && methodsOnly && instanceThisOnly(d) && empty(captures(d));
     }
     if (!ts.isVariableDeclaration(d) || !ts.isIdentifier(d.name) || !d.initializer) return false;
     const init = skipParens(d.initializer);
     if (isFnLiteral(init)) return empty(captures(init));
-    if (isPrimitiveLiteral(init)) return true;
     if (ts.isIdentifier(init) && !aliasing.has(sym)) {
       aliasing.add(sym);
       try {
@@ -240,6 +286,7 @@ function analyzeUnsafe(text, implCode) {
     return false;
   }
 
+  const probeName = `${PROBE}_${randomBytes(6).toString('hex')}`;
   const calls = [];
   const insertions = [];
   walk(sf, (n) => {
@@ -258,7 +305,7 @@ function analyzeUnsafe(text, implCode) {
     calls.push({ kind, start: n.getStart(), end: n.end, inline, src: inline ? cb.getText(sf) : null, hard: [...cap.hard].sort(), vars });
     if (inline && vars.length && !cap.hard.size) {
       const last = n.arguments[n.arguments.length - 1];
-      insertions.push({ pos: last.end, text: `, ${PROBE}(() => [${vars.join(', ')}])` });
+      insertions.push({ pos: last.end, text: `, ${probeName}(() => [${vars.join(', ')}])` });
     }
   });
   insertions.sort((a, b) => a.pos - b.pos);
@@ -266,7 +313,7 @@ function analyzeUnsafe(text, implCode) {
   for (const ins of insertions) { instrumented += text.slice(at, ins.pos) + ins.text; at = ins.pos; }
   instrumented += text.slice(at);
   return {
-    ok: true, calls, instrumented, lineStarts: ts.computeLineStarts(instrumented),
+    ok: true, calls, instrumented, probeName, lineStarts: ts.computeLineStarts(instrumented),
     insertions: insertions.map((i) => ({ pos: i.pos, len: i.text.length })),
   };
 }

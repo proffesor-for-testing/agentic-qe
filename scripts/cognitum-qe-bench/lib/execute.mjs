@@ -27,14 +27,16 @@
 //
 // #1529 — the child harness (lib/harness.mjs) records each registration's
 // provenance for lib/identity.mjs, authenticates its output with a per-run nonce
-// and makes the run deterministic. The child gets a minimal environment (PATH and
-// the nonce only), so benchmark keys never reach suite code.
+// (passed on stdin) and makes the run deterministic. The child gets a minimal
+// environment (PATH, a private temp dir as cwd/TMPDIR, and the Windows system
+// variables when present), so benchmark keys never reach suite code. This is NOT
+// a security sandbox: suite code can still use node:fs and friends (#1532).
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { buildChildSource, harnessFor, PHASE, RESULTS, NONCE_ENV } from './harness.mjs';
+import { buildChildSource, harnessFor, PHASE, RESULTS, PROBE_NAME } from './harness.mjs';
 import { implShape } from './identity.mjs';
 
 export const RUN_STATUS = Object.freeze({
@@ -53,7 +55,14 @@ export const HARNESS = harnessFor('x');
 // ECMAScript line terminators, as V8 and TypeScript count them.
 export const LINE_BREAK = /\r\n|[\n\r\u2028\u2029]/;
 
-const childEnv = (nonce) => ({ PATH: process.env.PATH || '', [NONCE_ENV]: nonce });
+const PASS_ENV = ['SystemRoot', 'windir'];
+function childEnv(dir) {
+  const env = { PATH: process.env.PATH || '' };
+  for (const k of PASS_ENV) if (process.env[k]) env[k] = process.env[k];
+  if (dir) { env.TMPDIR = dir; env.TMP = dir; env.TEMP = dir; }
+  else for (const k of ['TMPDIR', 'TMP', 'TEMP']) if (process.env[k]) env[k] = process.env[k];
+  return env;
+}
 
 /**
  * Run a test file against an implementation in a fresh child process.
@@ -61,16 +70,17 @@ const childEnv = (nonce) => ({ PATH: process.env.PATH || '', [NONCE_ENV]: nonce 
  * suite cannot reassign it; anything else is loaded as written.
  * @returns {{ status: string, results: object[], detail: string, exitCode: number|null, signal: string|null }}
  */
-export function runSuite({ impl, tests, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+export function runSuite({ impl, tests, timeoutMs = DEFAULT_TIMEOUT_MS, probeName = PROBE_NAME }) {
   const dir = mkdtempSync(join(tmpdir(), 'qe-run-'));
   const file = join(dir, 'case.mjs');
   const nonce = randomBytes(12).toString('hex');
   let shape = null;
   try { shape = implShape(impl); } catch { shape = null; }
-  const { head, src } = buildChildSource({ impl, tests, suffix: nonce.slice(0, 8), implNames: shape?.declarationsOnly ? shape.names : null });
+  const { head, src } = buildChildSource({ impl, tests, suffix: randomBytes(4).toString('hex'), probeName, lineBreak: LINE_BREAK,
+    implNames: shape?.declarationsOnly ? shape.names : null, sealNames: shape?.names ?? null });
   try {
     writeFileSync(file, src);
-    const r = spawnSync(process.execPath, [file], { encoding: 'utf8', timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, env: childEnv(nonce) });
+    const r = spawnSync(process.execPath, [file], { encoding: 'utf8', timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, cwd: dir, env: childEnv(dir), input: nonce });
     return relativizeSites(classifyChild(r, { impl, tests, dir, nonce }), head.split(LINE_BREAK).length, String(tests ?? '').split(LINE_BREAK).length);
   } catch (e) {
     return outcome(RUN_STATUS.runnerError, `spawn failed: ${e?.message || e}`, null, null);
@@ -128,7 +138,7 @@ export function classifyChild(r, { impl, tests, dir, nonce = '' } = {}) {
 function parses(code, dir, name) {
   const f = join(dir, `${name}-check.mjs`);
   writeFileSync(f, code);
-  const r = spawnSync(process.execPath, ['--check', f], { encoding: 'utf8', timeout: DEFAULT_TIMEOUT_MS, env: childEnv('') });
+  const r = spawnSync(process.execPath, ['--check', f], { encoding: 'utf8', timeout: DEFAULT_TIMEOUT_MS, env: childEnv(dir) });
   return r.status === 0;
 }
 

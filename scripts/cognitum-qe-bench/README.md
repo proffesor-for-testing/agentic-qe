@@ -141,10 +141,12 @@ source, the `test.each` row, a snapshot of the outside variables the callback
 reads, and the active `beforeEach` hooks with their own snapshots.
 `lib/identity.mjs` decides, with the TypeScript checker, what a callback may read:
 
-- **Static**: the implementation's bindings, harness globals, standard builtins,
-  and never-written helpers whose own reads are static: function declarations,
-  function or primitive constants, aliases such as `const fn = total`, and
-  method-only classes without `extends`.
+- **Static**: the implementation's bindings (frozen; a property may only be
+  read as a method call), harness globals, standard builtins, primitive
+  constants, and helpers whose own reads are static and that are only ever
+  called, never written, aliased or passed as a value: function declarations,
+  function constants, aliases such as `const fn = total`, and method-only
+  classes without `extends` whose `this` is only an instance.
 - **Snapshotted**: any other outside variable, such as fixture constants, loop
   variables, `let` state set by a hook, or destructured bindings. The grader adds a
   branded probe argument to the registering call, and the harness stores a strict
@@ -152,8 +154,10 @@ reads, and the active `beforeEach` hooks with their own snapshots.
   extra array properties) as part of the identity. A value that is not plain
   data, or an async test that reads snapshotted data, cannot be identified.
 - **Never allowed**: `this`, `super`, `arguments` or `new.target` that the
-  callback doesn't bind itself, `import()`, `import.meta`, `.constructor`, and
-  any other global.
+  callback doesn't bind itself, `import()`, `import.meta`, `.constructor`, the
+  `RegExp` legacy statics (`RegExp.$1`...), and any other global. A suite that
+  uses `eval`, `Function` or a harness-reserved name (`__aqe…`, `__h…`) is not
+  analysable at all; the inserted probe gets a fresh random name per suite.
 
 The identity must be unique, and the case must pass in **two** reference runs.
 The second run costs one extra child per graded suite. Analysis fails closed:
@@ -165,12 +169,18 @@ The child run is hardened too:
 - A declarations-only implementation is loaded as `const` bindings, so the suite
   can't reassign it. A suite that writes one, or an implementation with other
   top-level statements, is not identifiable.
-- `Math.random` is a fixed-seed generator per test, `Date` is frozen, and the
-  `Function` constructors can't be reached through `.constructor`.
+- `Math.random` is a fixed-seed generator per test, `Date` is frozen,
+  `setTimeout` runs on a virtual clock, the `RegExp` legacy statics are reset
+  before each test, and the `Function` constructors can't be reached through
+  `.constructor`.
+- Stack traces carry no paths, harness frames or implementation positions
+  (`Error.prepareStackTrace` is frozen), and `Function.prototype.toString` hides
+  the source of the implementation and the harness.
 - Harness internals have per-run random names. Exactly one results line is
-  accepted, and it must carry a nonce that the harness removes from the
-  environment before any suite code runs.
-- The child gets only `PATH` and the nonce, never the benchmark keys. Exported
+  accepted, and it must carry a nonce that the harness reads from stdin before
+  any other code runs.
+- The child's environment holds only `PATH`, a private temp directory (also its
+  cwd) and, on Windows, `SystemRoot`/`windir`; never the benchmark keys. Exported
   test names are stripped of control characters and cut to 120 characters.
 
 A mutant is `killed` only when a reference-passing case with a stable identity
@@ -192,10 +202,11 @@ How these rows count:
 - **Denominator.** The qualified-mutant denominator is fixed before any model
   call and never changes: `score = killed / qualified mutants`.
 
-Known gaps, tracked in #1532: a suite can still pass data through mutable
-builtins (`Object.assign(Math, ...)`) or prototype pollution, and it can read its
-own source through `fs` to find the per-run names. Closures over function values,
-such as a loop over witness functions, still earn no credit.
+This is not a security sandbox. Known gaps, tracked in #1532: a suite can still
+pass data through mutable builtins (`Object.assign(Math, ...)`) or prototype
+pollution, and it can use `node:fs` (for example to count runs). Closures over
+function values, such as a loop over witness functions, and helpers passed as
+values still earn no credit.
 
 Regrade frozen completions offline (no model calls) to compare the pre-#1529
 index+name join with the identity join on the same child executions:

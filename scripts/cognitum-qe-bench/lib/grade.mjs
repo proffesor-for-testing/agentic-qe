@@ -102,13 +102,14 @@ export function executeMutationSuite({ testCode, correctImpl, mutants, timeoutMs
   const prepare = (c) => { const analysis = analyzeSuite(c, correctImpl); return { analysis, execCode: analysis.ok ? analysis.instrumented : c }; };
   let runCode = code;
   let { analysis, execCode } = prepare(runCode);
-  let onRef = runSuite({ impl: correctImpl, tests: execCode, timeoutMs });
+  const run = (impl, tests = execCode) => runSuite({ impl, tests, timeoutMs, probeName: analysis.ok ? analysis.probeName : undefined });
+  let onRef = run(correctImpl);
   if (onRef.status === RUN_STATUS.suiteSyntax && runCode.lastIndexOf('});') > 0) {
     // Truncated mid-statement (a verbose model exceeded the token budget): trim to
     // the last COMPLETE test block so the parseable prefix still scores. Retry once.
     runCode = runCode.slice(0, runCode.lastIndexOf('});') + 3);
     ({ analysis, execCode } = prepare(runCode));
-    onRef = runSuite({ impl: correctImpl, tests: execCode, timeoutMs });
+    onRef = run(correctImpl);
   }
   if (onRef.status === RUN_STATUS.suiteSyntax && execCode !== runCode) {
     // Safety net: never let instrumentation turn a parseable suite into an invalid one.
@@ -124,8 +125,8 @@ export function executeMutationSuite({ testCode, correctImpl, mutants, timeoutMs
 
   // A second reference run (one extra child per graded suite): a case is eligible
   // only if it has the same identity and passes in BOTH runs.
-  const onRefRepeat = runSuite({ impl: correctImpl, tests: execCode, timeoutMs });
-  const mutantRuns = mutants.map((m) => ({ id: m.id || m.op || 'mutant', run: runSuite({ impl: m.impl, tests: execCode, timeoutMs }) }));
+  const onRefRepeat = run(correctImpl);
+  const mutantRuns = mutants.map((m) => ({ id: m.id || m.op || 'mutant', run: run(m.impl) }));
   return { base, onRef, onRefRepeat, analysis, mutantRuns };
 }
 
