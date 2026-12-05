@@ -255,4 +255,32 @@ describe('AdaptiveLocatorService', () => {
     expect(result).toBeTruthy();
     expect(result?.method).toBe('aria');
   });
+
+  // CodeQL js/bad-code-sanitization (alert 225): selector and page text reach
+  // the evaluated script as JSON.stringify output with `</script>`, `<!--` and
+  // U+2028/U+2029 left raw.
+  it('passes selectors and stored text to the page as escaped literals', async () => {
+    const selector = '[data-note="</script><!--"]';
+    const separators = String.fromCharCode(0x2028, 0x2029);
+    const text = `Save </script><!-- a${separators}c`;
+    const fp = makeFingerprint({ textContent: text, ariaRole: 'button', ariaLabel: '</script>' });
+    const evaluateMock = vi.fn()
+      .mockResolvedValue({ success: true, value: null })
+      .mockResolvedValueOnce({ success: true, value: fp })      // capture
+      .mockResolvedValueOnce({ success: true, value: null })    // text search: no match
+      .mockResolvedValueOnce({ success: true, value: false });  // aria check: no match
+    const client = createMockClient({ evaluate: evaluateMock });
+
+    await service.captureFingerprint(selector, client, 'https://example.com');
+    await service.resolveWithFallback(selector, client, 'https://example.com');
+
+    const scripts = evaluateMock.mock.calls.map((call) => String(call[0]));
+    for (const script of scripts) {
+      for (const unsafe of ['</script', '<!--', ...separators]) expect(script).not.toContain(unsafe);
+    }
+    const literal = (pattern: RegExp) => JSON.parse(scripts.map((s) => pattern.exec(s)?.[1]).find(Boolean)!);
+    expect(literal(/const el = document\.querySelector\((.*)\);/)).toBe(selector);
+    expect(literal(/const target = (.*);/)).toBe(text);
+    expect(literal(/^!!document\.querySelector\((.*)\)$/)).toBe('[role="button"][aria-label="</script>"]');
+  });
 });

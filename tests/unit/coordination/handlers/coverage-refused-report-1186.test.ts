@@ -20,6 +20,8 @@ import { readInstrumentedCoverage } from '../../../../src/cli/utils/coverage-dat
 import { DEFAULT_MAX_CONFINED_READ_BYTES } from '../../../../src/shared/io/confined-read';
 
 const fifoSupported = process.platform !== 'win32';
+/** Opens the FIFO named by argv[1] for writing after 6 s. No shell: the path is data. */
+const DELAYED_FIFO_WRITER = "setTimeout(() => require('node:fs').openSync(process.argv[1], 'w'), 6000)";
 
 function fakeAnalyzer(): CoverageAnalyzeAPI & { findGaps: () => Promise<unknown> } {
   return {
@@ -208,7 +210,7 @@ describe('refused vs missing coverage report (#1186)', () => {
       execFileSync('mkfifo', [finalJson()]);
       // A writer that opens the FIFO after a delay: a blocking open would wait
       // for it, so the elapsed time tells a refused read from a blocked one.
-      const writer = spawn('sh', ['-c', `sleep 6; exec 3>"$0"`, finalJson()], { stdio: 'ignore' });
+      const writer = spawn(process.execPath, ['-e', DELAYED_FIFO_WRITER, finalJson()], { stdio: 'ignore' });
       try {
         const started = Date.now();
         expect(readInstrumentedCoverage(root)).toBeNull();

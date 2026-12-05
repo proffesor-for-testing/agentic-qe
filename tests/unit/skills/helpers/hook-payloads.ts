@@ -56,13 +56,13 @@ export function guideManualCommands(skill: string, heading: string): string[] {
 /** Run the guide's hook command from a staged project with a hook payload on stdin. */
 export function runGuideHook(h: BsdHarness, skill: string, payload: string): RunResult {
   const project = stagedProject(h, skill);
-  return h.run('bash', ['-c', guideHookCommand(skill)], { cwd: project, input: payload, env: h.env({ CLAUDE_PROJECT_DIR: project }) });
+  return h.runInline(guideHookCommand(skill), [], { cwd: project, input: payload, env: h.env({ CLAUDE_PROJECT_DIR: project }) });
 }
 
 /** Run each documented manual command from a staged project with `vars` in the environment. */
 export function runGuideManual(h: BsdHarness, skill: string, heading: string, vars: Record<string, string>): RunResult[] {
   const project = stagedProject(h, skill);
-  return guideManualCommands(skill, heading).map((command) => h.run('bash', ['-c', command], { cwd: project, env: h.env(vars) }));
+  return guideManualCommands(skill, heading).map((command) => h.runInline(command, [], { cwd: project, env: h.env(vars) }));
 }
 
 export function expectBlocked(r: RunResult, reason: RegExp): void {

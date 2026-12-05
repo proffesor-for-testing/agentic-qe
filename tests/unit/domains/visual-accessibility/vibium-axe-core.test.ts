@@ -196,6 +196,21 @@ describe('axe-core-integration', () => {
       expect(auditCall[0]).toContain('wcag2aa');
     });
 
+    // CodeQL js/bad-code-sanitization (alert 225): the options reached the
+    // evaluated script as JSON.stringify output with `</script>` left raw.
+    it('should pass axe options as an escaped literal', async () => {
+      const options: AxeOptions = {
+        runOnly: { type: 'rule', values: ['color-contrast'] },
+        exclude: ['[data-note="</script><!--"]'],
+      };
+
+      await runAxeAudit(mockVibiumClient, options);
+
+      const auditScript = String(evaluateFunction.mock.calls[1][0]);
+      expect(auditScript).not.toMatch(/<\/script|<!--/);
+      expect(JSON.parse(/axe\.run\(document, (.*)\);/.exec(auditScript)![1])).toEqual(options);
+    });
+
     it('should inject axe-core if not loaded', async () => {
       evaluateFunction.mockReset();
 
