@@ -11,6 +11,15 @@
  * (often older) global install than the server that is running, and the
  * advisor flags the server passes may not exist there.
  *
+ * On Windows `npx` is the batch shim `npx.cmd`, which execFile cannot start
+ * without a shell (CVE-2024-27980, #1528). There the fallback runs npm's
+ * `npx-cli.js` next to node.exe with process.execPath, and only when that file
+ * is missing does it run `npx.cmd`, found on an absolute PATH entry, through
+ * cmd.exe, every argument quoted and any argument cmd.exe could interpret
+ * refused. Either way npx itself starts the package bin through cmd.exe, so
+ * the child gets NoDefaultCurrentDirectoryInExePath=1 and the MCP handler
+ * validates tool input before it gets here (see validateAdvisorInput).
+ *
  * Also parses that CLI's output, so an MCP call returns what the CLI returns,
  * including the CLI's own JSON error when it fails (MCP-CLI parity).
  */
@@ -19,6 +28,7 @@ import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { findOnWindowsPath, npmCliInvocation, WINDOWS_NO_CWD_EXE_SEARCH, windowsCmdLine } from '../shared/npm-cli-invocation.js';
 
 /** Native modules that npx must be allowed to build (matches advisor-call.cjs, #1506). */
 export const NPX_ALLOW_SCRIPTS = '--allow-scripts=better-sqlite3,hnswlib-node';
@@ -28,7 +38,14 @@ export interface OwnCliInvocation {
   command: string;
   args: string[];
   /** Which strategy was chosen; useful for diagnostics and tests. */
-  source: 'own-bundle' | 'npx-pinned';
+  source: 'own-bundle' | 'npx-pinned' | 'npx-cmd-shell';
+  /**
+   * Only for 'npx-cmd-shell': run with `shell: true`. `command` is then one
+   * fully quoted cmd.exe command line and `args` is empty.
+   */
+  shell?: true;
+  /** Variables to add to the child's environment (Windows npx routes). */
+  env?: Readonly<Record<string, string>>;
 }
 
 export interface OwnCliResolveOptions {
@@ -40,6 +57,10 @@ export interface OwnCliResolveOptions {
   execPath?: string;
   /** File-existence check, injectable for tests. */
   exists?: (path: string) => boolean;
+  /** Platform deciding the npx strategy. Defaults to process.platform; injectable for tests. */
+  platform?: NodeJS.Platform;
+  /** PATH searched for npx.cmd on the Windows shell route. Defaults to process.env.PATH. */
+  pathEnv?: string;
 }
 
 /**
@@ -61,7 +82,9 @@ function readOwnVersion(packageRoot: string): string | undefined {
 
 /**
  * Resolve the command that runs `agentic-qe <cliArgs...>` for this server.
- * Pure apart from one existence check and one package.json read.
+ * Pure apart from existence checks and one package.json read. Throws only on
+ * the Windows `npx.cmd` route: when npx.cmd is not on an absolute PATH entry,
+ * or when an argument is unsafe to pass to cmd.exe.
  */
 export function resolveOwnCliInvocation(cliArgs: readonly string[], options: OwnCliResolveOptions = {}): OwnCliInvocation {
   const packageRoot = options.packageRoot ?? defaultPackageRoot();
@@ -74,7 +97,62 @@ export function resolveOwnCliInvocation(cliArgs: readonly string[], options: Own
 
   const version = options.version ?? readOwnVersion(packageRoot);
   const spec = version ? `${OWN_PACKAGE_NAME}@${version}` : OWN_PACKAGE_NAME;
-  return { command: 'npx', args: ['-y', NPX_ALLOW_SCRIPTS, spec, ...cliArgs], source: 'npx-pinned' };
+  const npxArgs = ['-y', NPX_ALLOW_SCRIPTS, spec, ...cliArgs];
+
+  // POSIX: [npx, []]. Windows: [node.exe, [npx-cli.js]], or null when npm's JS
+  // CLI is not next to node.exe.
+  const npx = npmCliInvocation('npx', options.platform ?? process.platform, options.execPath ?? process.execPath, exists);
+  if (npx) {
+    // Leading args (npx-cli.js) mean npmCliInvocation took its Windows route:
+    // decide from its answer, so the two can never disagree about the platform.
+    const env = npx[1].length > 0 ? { env: WINDOWS_NO_CWD_EXE_SEARCH } : {};
+    return { command: npx[0], args: [...npx[1], ...npxArgs], source: 'npx-pinned', ...env };
+  }
+  // Last resort on Windows (#1528): npx.cmd by absolute path, never from the cwd.
+  const npxCmd = findOnWindowsPath('npx.cmd', options.pathEnv ?? process.env.PATH, exists);
+  if (!npxCmd) {
+    throw new Error(
+      `Cannot run agentic-qe: npm's npx-cli.js is not next to ${options.execPath ?? process.execPath} and npx.cmd is not in any absolute PATH directory`,
+    );
+  }
+  // Throws if an argument is unsafe for cmd.exe.
+  return { command: windowsCmdLine(npxCmd, npxArgs), args: [], source: 'npx-cmd-shell', shell: true, env: WINDOWS_NO_CWD_EXE_SEARCH };
+}
+
+/** Provider ids: the built-ins and registered ADR-127 types (provider-registry VALID_TYPE). */
+const ADVISOR_PROVIDER = /^[a-z0-9][a-z0-9-]{0,62}$/;
+/** Agent names and model ids, e.g. `qe-test-architect`, `meta-llama/llama-3.1-8b-instruct:free`. */
+const ADVISOR_ID = /^[A-Za-z0-9._:/@-]{1,128}$/;
+
+export interface AdvisorInput { agent: string; provider?: string; model?: string }
+
+/**
+ * Validate advisor_consult's agent/provider/model at the MCP boundary (#1528).
+ * They become CLI arguments, and on Windows npx starts the CLI through cmd.exe,
+ * whose escaping does not cover CR/LF. Returns the cleaned values or an error.
+ * An absent or empty provider/model means "not given".
+ */
+export function validateAdvisorInput(input: { agent?: unknown; provider?: unknown; model?: unknown }): AdvisorInput | { error: string } {
+  const agent = typeof input.agent === 'string' ? input.agent.trim() : input.agent;
+  if (typeof agent !== 'string' || agent === '') {
+    return { error: "advisor_consult: 'agent' is required (non-empty string)" };
+  }
+  if (!ADVISOR_ID.test(agent)) {
+    return { error: `advisor_consult: 'agent' must match ${ADVISOR_ID.source}` };
+  }
+  const out: AdvisorInput = { agent };
+  for (const [field, pattern] of [['provider', ADVISOR_PROVIDER], ['model', ADVISOR_ID]] as const) {
+    const value = input[field];
+    if (value === undefined || value === null || value === '') continue;
+    if (typeof value !== 'string') {
+      return { error: `advisor_consult: '${field}' must be a string` };
+    }
+    if (!pattern.test(value)) {
+      return { error: `advisor_consult: '${field}' must match ${pattern.source}` };
+    }
+    out[field] = value;
+  }
+  return out;
 }
 
 /**

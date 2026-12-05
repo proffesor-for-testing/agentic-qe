@@ -136,7 +136,7 @@ import { formatErrorForLog } from '../logging/redaction.js';
 import { BEHAVIOR_EXAMPLE_ITEM_SCHEMA } from '../domains/test-generation/services/behavior-example-validation.js';
 import { SAVE_RESULTS_HINT, saveResultsParameter } from './handlers/save-results-option';
 import { requestOwnedShutdown } from '../kernel/process-lifecycle.js';
-import { extractFirstJsonBlock, parseCliJsonError, resolveOwnCliInvocation } from './own-cli-invocation.js';
+import { extractFirstJsonBlock, parseCliJsonError, resolveOwnCliInvocation, validateAdvisorInput } from './own-cli-invocation.js';
 
 /**
  * Read-only status tools a client polls while work runs. Repeating one is
@@ -1840,11 +1840,12 @@ export class MCPProtocolServer {
 
         // ADR-092 contract enforcement: reject empty/missing required fields early
         // instead of shelling out to `aqe llm advise` with placeholder values.
-        const agent = typeof p.agent === 'string' ? p.agent.trim() : '';
+        // #1528: agent/provider/model become CLI arguments that can pass through
+        // cmd.exe on Windows, so they are validated here on every platform.
+        const input = validateAdvisorInput(p);
+        if ('error' in input) return input;
+        const { agent } = input;
         const task = typeof p.task === 'string' ? p.task.trim() : '';
-        if (!agent) {
-          return { error: "advisor_consult: 'agent' is required (non-empty string)" };
-        }
         if (!task) {
           return { error: "advisor_consult: 'task' is required (non-empty string)" };
         }
@@ -1869,18 +1870,22 @@ export class MCPProtocolServer {
             '--agent', agent,
             '--json',
           ];
-          if (p.provider) cliArgs.push('--provider', p.provider);
-          if (p.model) cliArgs.push('--model', p.model);
+          if (input.provider) cliArgs.push('--provider', input.provider);
+          if (input.model) cliArgs.push('--model', input.model);
 
           // #1518: run this server's own CLI (its bundled dist/cli/bundle.js, or
           // npx agentic-qe@<own version>). Never `npx aqe`: an unrelated package.
+          // #1528: on Windows that is node.exe + npm's npx-cli.js, or a quoted
+          // command line for npx.cmd (absolute path) that needs the shell.
           const cli = resolveOwnCliInvocation(cliArgs, { version: _pkg.version });
 
           const { stdout: result } = await execFileAsync(cli.command, cli.args, {
             encoding: 'utf-8',
             timeout: 60000,
             maxBuffer: 1024 * 1024,
-            env: process.env,
+            env: cli.env ? { ...process.env, ...cli.env } : process.env,
+            shell: cli.shell ?? false,
+            windowsHide: true,
           });
 
           try { unlinkSync(transcriptPath); } catch { /* best-effort cleanup */ }

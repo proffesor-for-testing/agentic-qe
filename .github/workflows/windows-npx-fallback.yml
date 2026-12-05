@@ -1,0 +1,45 @@
+name: Windows npx fallback (#1528)
+# Real Windows run of the code that starts npx: the MCP advisor's own-CLI
+# fallback and the advisor-call.cjs helper. Path-filtered and separate from the
+# main CI, so it only runs when that code changes and never delays other jobs.
+permissions:
+  contents: read
+
+env:
+  ONNXRUNTIME_NODE_INSTALL: skip
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/mcp/own-cli-invocation.ts'
+      - 'src/mcp/protocol-server.ts'
+      - 'src/shared/npm-cli-invocation.ts'
+      - 'assets/agents/v3/helpers/advisor-call.cjs'
+      - 'scripts/windows-npx-fallback-smoke.ts'
+      - 'tests/unit/mcp/*-1528.test.ts'
+      - '.github/workflows/windows-npx-fallback.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  windows-npx-fallback:
+    name: Windows npx fallback
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: '24.22.1', cache: 'npm' }
+      # Only vitest and tsx are needed; skipping install scripts avoids native builds.
+      - run: npm ci --ignore-scripts
+      - name: Resolver and MCP-server tests on a real win32 host
+        run: npx vitest run tests/unit/mcp/own-cli-invocation-win32-1528.test.ts tests/unit/mcp/advisor-consult-win32-1528.test.ts --reporter=verbose
+      - name: Real npx fallback run
+        shell: pwsh
+        run: |
+          $version = npm view agentic-qe version
+          npx tsx scripts/windows-npx-fallback-smoke.ts $version
