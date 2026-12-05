@@ -33,3 +33,35 @@ export function npmCliInvocation(
   const cli = join(dirname(execPath), 'node_modules', 'npm', 'bin', `${tool}-cli.js`);
   return exists(cli) ? [execPath, [cli]] : null;
 }
+
+/**
+ * Characters cmd.exe (or the CRT argv parser behind it) can act on even inside
+ * double quotes: `"` ends the quoting, `%` and `!` expand variables (the latter
+ * under delayed expansion), `^` is reserved, and CR/LF/NUL/other control
+ * characters end or corrupt the command line. Everything else, including
+ * spaces and `& | < > ( )`, is literal inside double quotes.
+ */
+// eslint-disable-next-line no-control-regex -- control characters are exactly what must be refused
+const CMD_UNSAFE = /["%!^\u0000-\u001f\u007f]/;
+
+/**
+ * One cmd.exe command line `"<program>" "<arg>" ...` for `shell: true` on
+ * Windows, the last resort when npm's JS CLI is not next to node (#1528).
+ *
+ * Every token is double-quoted, so spaces and `& | < > ( )` (as in a temp dir
+ * such as `C:\Users\A&B\AppData\Local\Temp`) stay literal. A token holding a
+ * character cmd.exe interprets inside quotes is refused with an error rather
+ * than escaped: cmd.exe has no escape for `%` or `"` that is reliable through a
+ * `.cmd` shim's `%*`. Trailing backslashes are doubled so the closing quote is
+ * not escaped under the CRT argv rules node.exe uses.
+ */
+export function windowsCmdLine(program: string, args: readonly string[]): string {
+  return [program, ...args].map((token) => {
+    if (CMD_UNSAFE.test(token)) {
+      throw new Error(
+        `Refusing to pass ${JSON.stringify(token)} through cmd.exe: it contains a character the shell interprets (" % ! ^ or a control character)`,
+      );
+    }
+    return `"${token.replace(/(\\+)$/, '$1$1')}"`;
+  }).join(' ');
+}

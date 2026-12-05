@@ -21,7 +21,10 @@
  * agentic-qe package through npx. Never `npx aqe`: that name resolves to an
  * unrelated npm package, not agentic-qe (#1506).
  *
- * Exits 0 with JSON on success, 1-6 with error JSON on failure.
+ * On Windows it always runs npx through npm's npx-cli.js and this node binary,
+ * never a .cmd shim (#1528).
+ *
+ * Exits 0 with JSON on success, 1-7 with error JSON on failure.
  */
 
 'use strict';
@@ -205,19 +208,36 @@ const transcript = {
 
 writeFileSync(transcriptPath, JSON.stringify(transcript));
 
-// Find aqe binary
+// Find aqe binary. When aqe is not on PATH, run the agentic-qe package through
+// npx. The package name must be explicit: `npx aqe` would fetch an unrelated
+// package named "aqe".
+const NPX_ARGS = ['-y', '--allow-scripts=better-sqlite3,hnswlib-node', 'agentic-qe', 'llm', 'advise'];
 let aqeBin = 'aqe';
-try {
-  execFileSync('which', ['aqe'], { encoding: 'utf-8' });
-} catch {
-  // aqe not on PATH — run the agentic-qe package through npx. The package name
-  // must be explicit: `npx aqe` would fetch an unrelated package named "aqe".
-  aqeBin = 'npx';
+let cliArgs = ['llm', 'advise'];
+if (process.platform === 'win32') {
+  // Windows (#1528): `which` does not exist, and `aqe`/`npx` are .cmd shims that
+  // execFileSync refuses to start without a shell (CVE-2024-27980). The task
+  // text below must not pass through cmd.exe, so run npm's npx-cli.js with
+  // this node instead.
+  const npxCli = join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npx-cli.js');
+  if (!existsSync(npxCli)) {
+    try { require('fs').unlinkSync(transcriptPath); } catch {}
+    console.error(JSON.stringify({
+      error: `Cannot run agentic-qe on Windows: npm's npx-cli.js was not found next to ${process.execPath}. Reinstall Node.js with npm included.`,
+      exit_code: 7,
+    }));
+    process.exit(7);
+  }
+  aqeBin = process.execPath;
+  cliArgs = [npxCli, ...NPX_ARGS];
+} else {
+  try {
+    execFileSync('which', ['aqe'], { encoding: 'utf-8' });
+  } catch {
+    aqeBin = 'npx';
+    cliArgs = [...NPX_ARGS];
+  }
 }
-
-const cliArgs = aqeBin === 'npx'
-  ? ['-y', '--allow-scripts=better-sqlite3,hnswlib-node', 'agentic-qe', 'llm', 'advise']
-  : ['llm', 'advise'];
 
 cliArgs.push(
   '--transcript', transcriptPath,

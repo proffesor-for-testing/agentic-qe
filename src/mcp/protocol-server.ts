@@ -1874,6 +1874,8 @@ export class MCPProtocolServer {
 
           // #1518: run this server's own CLI (its bundled dist/cli/bundle.js, or
           // npx agentic-qe@<own version>). Never `npx aqe`: an unrelated package.
+          // #1528: on Windows that is node.exe + npm's npx-cli.js, or a quoted
+          // `npx.cmd` command line that needs the shell.
           const cli = resolveOwnCliInvocation(cliArgs, { version: _pkg.version });
 
           const { stdout: result } = await execFileAsync(cli.command, cli.args, {
@@ -1881,6 +1883,8 @@ export class MCPProtocolServer {
             timeout: 60000,
             maxBuffer: 1024 * 1024,
             env: process.env,
+            shell: cli.shell ?? false,
+            windowsHide: true,
           });
 
           try { unlinkSync(transcriptPath); } catch { /* best-effort cleanup */ }

@@ -11,6 +11,12 @@
  * (often older) global install than the server that is running, and the
  * advisor flags the server passes may not exist there.
  *
+ * On Windows `npx` is the batch shim `npx.cmd`, which execFile cannot start
+ * without a shell (CVE-2024-27980, #1528). There the fallback runs npm's
+ * `npx-cli.js` next to node.exe with process.execPath, and only when that file
+ * is missing does it run `npx.cmd` through cmd.exe, every argument quoted and
+ * any argument cmd.exe could interpret refused.
+ *
  * Also parses that CLI's output, so an MCP call returns what the CLI returns,
  * including the CLI's own JSON error when it fails (MCP-CLI parity).
  */
@@ -19,6 +25,7 @@ import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { npmCliInvocation, windowsCmdLine } from '../shared/npm-cli-invocation.js';
 
 /** Native modules that npx must be allowed to build (matches advisor-call.cjs, #1506). */
 export const NPX_ALLOW_SCRIPTS = '--allow-scripts=better-sqlite3,hnswlib-node';
@@ -28,7 +35,12 @@ export interface OwnCliInvocation {
   command: string;
   args: string[];
   /** Which strategy was chosen; useful for diagnostics and tests. */
-  source: 'own-bundle' | 'npx-pinned';
+  source: 'own-bundle' | 'npx-pinned' | 'npx-cmd-shell';
+  /**
+   * Only for 'npx-cmd-shell': run with `shell: true`. `command` is then one
+   * fully quoted cmd.exe command line and `args` is empty.
+   */
+  shell?: true;
 }
 
 export interface OwnCliResolveOptions {
@@ -40,6 +52,8 @@ export interface OwnCliResolveOptions {
   execPath?: string;
   /** File-existence check, injectable for tests. */
   exists?: (path: string) => boolean;
+  /** Platform deciding the npx strategy. Defaults to process.platform; injectable for tests. */
+  platform?: NodeJS.Platform;
 }
 
 /**
@@ -61,7 +75,8 @@ function readOwnVersion(packageRoot: string): string | undefined {
 
 /**
  * Resolve the command that runs `agentic-qe <cliArgs...>` for this server.
- * Pure apart from one existence check and one package.json read.
+ * Pure apart from existence checks and one package.json read. Throws only on
+ * the Windows `npx.cmd` route, when an argument is unsafe to pass to cmd.exe.
  */
 export function resolveOwnCliInvocation(cliArgs: readonly string[], options: OwnCliResolveOptions = {}): OwnCliInvocation {
   const packageRoot = options.packageRoot ?? defaultPackageRoot();
@@ -74,7 +89,16 @@ export function resolveOwnCliInvocation(cliArgs: readonly string[], options: Own
 
   const version = options.version ?? readOwnVersion(packageRoot);
   const spec = version ? `${OWN_PACKAGE_NAME}@${version}` : OWN_PACKAGE_NAME;
-  return { command: 'npx', args: ['-y', NPX_ALLOW_SCRIPTS, spec, ...cliArgs], source: 'npx-pinned' };
+  const npxArgs = ['-y', NPX_ALLOW_SCRIPTS, spec, ...cliArgs];
+
+  // POSIX: [npx, []]. Windows: [node.exe, [npx-cli.js]], or null when npm's JS
+  // CLI is not next to node.exe.
+  const npx = npmCliInvocation('npx', options.platform ?? process.platform, options.execPath ?? process.execPath, exists);
+  if (npx) {
+    return { command: npx[0], args: [...npx[1], ...npxArgs], source: 'npx-pinned' };
+  }
+  // Last resort on Windows (#1528). Throws if an argument is unsafe for cmd.exe.
+  return { command: windowsCmdLine('npx.cmd', npxArgs), args: [], source: 'npx-cmd-shell', shell: true };
 }
 
 /**
