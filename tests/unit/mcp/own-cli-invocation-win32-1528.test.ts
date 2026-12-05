@@ -60,7 +60,7 @@ describe('resolveOwnCliInvocation on win32 (#1528)', () => {
     expect(inv.shell).toBe(true);
     expect(inv.args).toEqual([]);
     expect(inv.command).toBe(
-      `"npx.cmd" "-y" "${NPX_ALLOW_SCRIPTS}" "agentic-qe@3.15.25" "llm" "advise" `
+      `npx.cmd "-y" "${NPX_ALLOW_SCRIPTS}" "agentic-qe@3.15.25" "llm" "advise" `
       + `"--transcript" "${TRANSCRIPT}" "--agent" "qe-test-architect" "--json"`,
     );
   });
@@ -103,13 +103,20 @@ describe('npx.cmd shell route refuses hostile input (#1528)', () => {
   it('leaves no unquoted shell metacharacter in an accepted command line', () => {
     const tokens = ['C:\\A & B\\t.json', 'a|b', '<in', 'out>', '(x)', 'semi;colon', 'comma,eq=1', "it's", 'ünïcödé'];
     const line = windowsCmdLine('npx.cmd', tokens);
-    // Every token is wrapped in exactly one pair of quotes; between tokens only spaces.
-    expect(line).toBe(['npx.cmd', ...tokens].map((t) => `"${t}"`).join(' '));
+    // Every argument is wrapped in one pair of quotes; outside them only the program and spaces.
+    expect(line).toBe(['npx.cmd', ...tokens.map((t) => `"${t}"`)].join(' '));
     const outsideQuotes = line.split('"').filter((_, i) => i % 2 === 0).join('');
-    expect(outsideQuotes).toMatch(/^ *$/);
+    expect(outsideQuotes).toMatch(/^npx\.cmd *$/);
+  });
+
+  it('leaves a bare program name unquoted (a quoted "npx.cmd" breaks the shim\'s %~dp0) but quotes a path with spaces', () => {
+    expect(windowsCmdLine('npx.cmd', ['-y'])).toBe('npx.cmd "-y"');
+    expect(windowsCmdLine('C:\\nodejs\\npx.cmd', ['-y'])).toBe('C:\\nodejs\\npx.cmd "-y"');
+    expect(windowsCmdLine('C:\\Program Files\\nodejs\\npx.cmd', ['-y'])).toBe('"C:\\Program Files\\nodejs\\npx.cmd" "-y"');
+    expect(windowsCmdLine('C:\\A&B\\shim.cmd', [])).toBe('"C:\\A&B\\shim.cmd"');
   });
 
   it('doubles trailing backslashes so the closing quote is not escaped (CRT argv rules)', () => {
-    expect(windowsCmdLine('npx.cmd', ['C:\\dir\\', 'C:\\dir\\\\', 'a\\b'])).toBe('"npx.cmd" "C:\\dir\\\\" "C:\\dir\\\\\\\\" "a\\b"');
+    expect(windowsCmdLine('npx.cmd', ['C:\\dir\\', 'C:\\dir\\\\', 'a\\b'])).toBe('npx.cmd "C:\\dir\\\\" "C:\\dir\\\\\\\\" "a\\b"');
   });
 });

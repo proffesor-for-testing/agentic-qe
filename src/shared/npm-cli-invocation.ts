@@ -43,12 +43,18 @@ export function npmCliInvocation(
  */
 // eslint-disable-next-line no-control-regex -- control characters are exactly what must be refused
 const CMD_UNSAFE = /["%!^\u0000-\u001f\u007f]/;
+/** A program token cmd.exe reads as one word without quotes. */
+const PLAIN_PROGRAM = /^[\w.\-\\/:]+$/;
 
 /**
- * One cmd.exe command line `"<program>" "<arg>" ...` for `shell: true` on
+ * One cmd.exe command line `<program> "<arg>" ...` for `shell: true` on
  * Windows, the last resort when npm's JS CLI is not next to node (#1528).
  *
- * Every token is double-quoted, so spaces and `& | < > ( )` (as in a temp dir
+ * A plain program name or path (letters, digits, `_ . - \ / :`) stays
+ * unquoted: cmd.exe resolves a quoted bare name such as `"npx.cmd"` from PATH
+ * but then expands the shim's `%~dp0` to the current directory, so npx.cmd
+ * cannot find npm. Any other program token, and every argument, is
+ * double-quoted, so spaces and `& | < > ( )` (as in a temp dir
  * such as `C:\Users\A&B\AppData\Local\Temp`) stay literal. A token holding a
  * character cmd.exe interprets inside quotes is refused with an error rather
  * than escaped: cmd.exe has no escape for `%` or `"` that is reliable through a
@@ -56,12 +62,13 @@ const CMD_UNSAFE = /["%!^\u0000-\u001f\u007f]/;
  * not escaped under the CRT argv rules node.exe uses.
  */
 export function windowsCmdLine(program: string, args: readonly string[]): string {
-  return [program, ...args].map((token) => {
+  return [program, ...args].map((token, i) => {
     if (CMD_UNSAFE.test(token)) {
       throw new Error(
         `Refusing to pass ${JSON.stringify(token)} through cmd.exe: it contains a character the shell interprets (" % ! ^ or a control character)`,
       );
     }
+    if (i === 0 && PLAIN_PROGRAM.test(token)) return token;
     return `"${token.replace(/(\\+)$/, '$1$1')}"`;
   }).join(' ');
 }

@@ -102,7 +102,7 @@ describe('advisor_consult npx fallback on win32 (#1528)', () => {
     const [call] = state.calls;
     expect(call.opts.shell).toBe(true);
     expect(call.args).toEqual([]);
-    expect(call.command.startsWith(`"npx.cmd" "-y" "--allow-scripts=better-sqlite3,hnswlib-node" "agentic-qe@${ownVersion}" "llm" "advise" "--transcript" "`)).toBe(true);
+    expect(call.command.startsWith(`npx.cmd "-y" "--allow-scripts=better-sqlite3,hnswlib-node" "agentic-qe@${ownVersion}" "llm" "advise" "--transcript" "`)).toBe(true);
     expect(call.command.endsWith('"--provider" "openrouter" "--model" "anthropic/claude-sonnet-4"')).toBe(true);
   });
 
