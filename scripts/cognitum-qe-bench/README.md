@@ -137,15 +137,41 @@ A generated suite can register a different test under the same name depending
 on how the implementation behaves, so registration index and name cannot tie a
 mutant failure to a test that passed on the reference. The harness records the
 provenance of every registration: the call site in the test file, the callback
-source, the `test.each` row and the active `beforeEach` hooks.
-`lib/identity.mjs` treats that identity as **stable** only when static analysis
-shows it fixes the case: the callback is a function literal at a direct
-`test`/`it`/`test.each` call, and it (and each hook) reads nothing from outside
-itself except the implementation's bindings, harness globals, standard builtins,
-never-reassigned helper functions that obey the same rule, and never-reassigned
-primitive constants. A `test.each` row must be plain data. The identity must be
-unique in the run. Closures over loop variables or computed values, `eval`,
-wrapper functions and duplicated identities are **not** stable.
+source, the `test.each` row, a snapshot of the outside variables the callback
+reads, and the active `beforeEach` hooks with their own snapshots.
+`lib/identity.mjs` decides, with the TypeScript checker, what a callback may read:
+
+- **Static**: the implementation's bindings, harness globals, standard builtins,
+  and never-written helpers whose own reads are static: function declarations,
+  function or primitive constants, aliases such as `const fn = total`, and
+  method-only classes without `extends`.
+- **Snapshotted**: any other outside variable, such as fixture constants, loop
+  variables, `let` state set by a hook, or destructured bindings. The grader adds a
+  branded probe argument to the registering call, and the harness stores a strict
+  copy of the values (plain arrays and objects only, no proxies, accessors or
+  extra array properties) as part of the identity. A value that is not plain
+  data, or an async test that reads snapshotted data, cannot be identified.
+- **Never allowed**: `this`, `super`, `arguments` or `new.target` that the
+  callback doesn't bind itself, `import()`, `import.meta`, `.constructor`, and
+  any other global.
+
+The identity must be unique, and the case must pass in **two** reference runs.
+The second run costs one extra child per graded suite. Analysis fails closed:
+a parser error, an AST deeper than 256 levels, or any exception makes nothing
+identifiable.
+
+The child run is hardened too:
+
+- A declarations-only implementation is loaded as `const` bindings, so the suite
+  can't reassign it. A suite that writes one, or an implementation with other
+  top-level statements, is not identifiable.
+- `Math.random` is a fixed-seed generator per test, `Date` is frozen, and the
+  `Function` constructors can't be reached through `.constructor`.
+- Harness internals have per-run random names. Exactly one results line is
+  accepted, and it must carry a nonce that the harness removes from the
+  environment before any suite code runs.
+- The child gets only `PATH` and the nonce, never the benchmark keys. Exported
+  test names are stripped of control characters and cut to 120 characters.
 
 A mutant is `killed` only when a reference-passing case with a stable identity
 is matched exactly in the mutant run and fails there. Otherwise:
@@ -166,9 +192,10 @@ How these rows count:
 - **Denominator.** The qualified-mutant denominator is fixed before any model
   call and never changes: `score = killed / qualified mutants`.
 
-The implementation under test is assumed to keep no module-level state that
-top-level suite code could change. Every test-generation fixture is a pure
-function, and a unit test keeps it that way.
+Known gaps, tracked in #1532: a suite can still pass data through mutable
+builtins (`Object.assign(Math, ...)`) or prototype pollution, and it can read its
+own source through `fs` to find the per-run names. Closures over function values,
+such as a loop over witness functions, still earn no credit.
 
 Regrade frozen completions offline (no model calls) to compare the pre-#1529
 index+name join with the identity join on the same child executions:

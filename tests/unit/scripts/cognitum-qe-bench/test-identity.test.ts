@@ -12,7 +12,7 @@ import ts from 'typescript';
 // @ts-expect-error — .mjs bench module has no type declarations
 import { gradeByMutationScore, executeMutationSuite, scoreMutationExecution, JOIN, MUTATION_GRADER_REVISION } from '../../../../scripts/cognitum-qe-bench/lib/grade.mjs';
 // @ts-expect-error — .mjs bench module has no type declarations
-import { analyzeSuite, IDENTITY_ISSUE } from '../../../../scripts/cognitum-qe-bench/lib/identity.mjs';
+import { analyzeSuite, IDENTITY_ISSUE, MAX_AST_DEPTH } from '../../../../scripts/cognitum-qe-bench/lib/identity.mjs';
 // @ts-expect-error — .mjs bench module has no type declarations
 import { FIXTURES as TG } from '../../../../scripts/cognitum-qe-bench/corpus/test-generation.mjs';
 
@@ -98,21 +98,32 @@ for (const i of order) { if (i === 0) test('r', () => expect(total([1])).toBe(1)
     expect(only(opaque).disposition).toBe('ambiguous_registration');
   });
 
-  it('a loop table through a closure is ambiguous, never credited', () => {
-    const loop = "[[[], 0], [[1], 1]].forEach(([xs, want]) => test('t', () => expect(total(xs)).toBe(want)));";
+  it('loop data is snapshotted: a genuine loop table kills, loop data computed from the implementation does not', () => {
+    const loop = "[[[], 0], [[1], 1]].forEach(([xs, want]) => test('t' + want, () => expect(total(xs)).toBe(want)));";
     const g = grade(loop);
-    expect(g.identity).toMatchObject({ valid: 2, eligible: 0, issues: { [IDENTITY_ISSUE.captures]: 2 } });
-    expect(only(g)).toMatchObject({ disposition: 'ambiguous_registration' });
-    expect(g.killed).toBe(0);
+    expect(g.identity).toMatchObject({ valid: 2, eligible: 2 });
+    expect(only(g)).toMatchObject({ disposition: 'killed', registration: { matched: 2, matchedFailures: 1 } });
+    const switched = "for (const want of (total([]) === 0 ? [1] : [2])) test('loop', () => expect(total([1])).toBe(want));";
+    expect(only(legacy(switched)).disposition).toBe('killed');
+    expect(only(grade(switched))).toMatchObject({ disposition: 'unmatched_registration', registration: { missing: 1, unmatchedFailures: 1 } });
+    // A closure over a function cannot be snapshotted: no credit.
+    const fns = grade("[() => expect(total([])).toBe(0)].forEach((fn) => test('f', () => fn()));");
+    expect(fns.identity.issues).toEqual({ [IDENTITY_ISSUE.dataNotCapturable]: 1 });
+    expect(only(fns).disposition).toBe('ambiguous_registration');
   });
 
-  it('the same callback source with different captured data is ambiguous', () => {
+  it('the same callback source with different captured data is never a match', () => {
     const k = "const k = total([]) === 0 ? 1 : 2;\ntest('k', () => expect(total([1])).toBe(k));";
     expect(only(legacy(k)).disposition).toBe('killed');
-    expect(only(grade(k))).toMatchObject({ disposition: 'ambiguous_registration', registration: { ambiguousFailures: 1 } });
-    const loop = "for (const want of (total([]) === 0 ? [1] : [2])) test('loop', () => expect(total([1])).toBe(want));";
-    expect(only(grade(loop)).disposition).toBe('ambiguous_registration');
-    // A conditional beforeEach changes the case's setup: the hook site is part of the identity.
+    expect(only(grade(k))).toMatchObject({ disposition: 'unmatched_registration', registration: { missing: 1, unmatchedFailures: 1 } });
+    // Mutating snapshotted data from top-level code changes the identity too.
+    const mutated = "const EMPTY = [];\nif (total([]) !== 0) EMPTY.push(9);\ntest('e', () => expect(total(EMPTY)).toBe(0));";
+    expect(only(legacy(mutated)).disposition).toBe('killed');
+    expect(only(grade(mutated)).disposition).toBe('unmatched_registration');
+    // An async test that reads snapshotted data could see it change while awaiting.
+    const asyncShared = "const EMPTY = [];\ntest('a', async () => expect(total(EMPTY)).toBe(0));";
+    expect(grade(asyncShared).identity.issues).toEqual({ [IDENTITY_ISSUE.asyncSharedData]: 1 });
+    // A conditional beforeEach changes the case's setup: the hook is part of the identity.
     const hook = "if (total([]) !== 0) beforeEach(() => { throw new Error('setup'); });\ntest('one', () => expect(total([1])).toBe(1));";
     expect(only(legacy(hook)).disposition).toBe('killed');
     expect(only(grade(hook))).toMatchObject({ disposition: 'unmatched_registration', registration: { missing: 1, unmatchedFailures: 1 } });
@@ -145,25 +156,39 @@ for (const i of order) { if (i === 0) test('r', () => expect(total([1])).toBe(1)
 });
 
 describe('#1529 static identity analysis', () => {
-  const calls = (code: string) => analyzeSuite(code, REF).calls.map((c: { kind: string; captures: string[]; inline: boolean }) => [c.kind, c.inline, c.captures]);
+  const calls = (code: string) => analyzeSuite(code, REF).calls.map((c: { kind: string; hard: string[]; vars: string[] }) => [c.kind, c.hard, c.vars]);
 
-  it('allows impl bindings, builtins, static helpers and primitive constants', () => {
-    expect(calls("const EPS = 1e-9;\nfunction near(a, b) { return Math.abs(a - b) < EPS; }\nconst twice = (x) => total([x, x]);\ntest('a', () => expect(near(twice(1), 2)).toBe(true));"))
-      .toEqual([['t', true, []]]);
+  it('treats impl bindings, builtins, static helpers and aliases as static, and snapshots other outside data', () => {
+    expect(calls("const EPS = 1e-9;\nfunction near(a, b) { return Math.abs(a - b) < EPS; }\nconst twice = (x) => total([x, x]);\nconst fn = total;\nclass B { static empty() { return []; } }\ntest('a', () => expect(near(twice(fn(B.empty())), 2)).toBe(true));"))
+      .toEqual([['t', [], []]]);
+    expect(calls("const arr = [1];\nlet h = () => 1; h = () => 2;\ntest('a', () => expect(total(arr) + h()).toBe(2));")).toEqual([['t', [], ['arr', 'h']]]);
   });
 
-  it('flags mutable data, reassigned helpers, globals and mutual recursion', () => {
-    expect(calls("const arr = [1];\ntest('a', () => expect(total(arr)).toBe(1));")).toEqual([['t', true, ['arr']]]);
-    expect(calls("let h = () => 1; h = () => 2;\ntest('a', () => expect(h()).toBe(1));")).toEqual([['t', true, ['h']]]);
-    expect(calls("test('a', () => expect(globalThis.v).toBe(1));")).toEqual([['t', true, ['globalThis']]]);
-    expect(calls("let k = 1;\nfunction a() { return b(); }\nfunction b() { return a() + k; }\ntest('a', () => b());")).toEqual([['t', true, ['b']]]);
+  it('never allows this, super, arguments, import(), .constructor, globals or mutual recursion', () => {
+    expect(calls("function r() { test('a', () => expect(total(this.v)).toBe(1)); }")).toEqual([['t', ['this'], []]]);
+    expect(calls("function r() { test('a', () => expect(total(arguments[0])).toBe(1)); }")).toEqual([['t', ['arguments'], []]]);
+    expect(calls("const o = { m() { test('a', () => expect(total(super.d)).toBe(1)); } };")).toEqual([['t', ['super'], []]]);
+    expect(calls("test('a', async () => { const p = await import('node:process'); });")).toEqual([['t', ['import()'], []]]);
+    expect(calls("test('a', () => Object.constructor('return 1')());")).toEqual([['t', ['.constructor'], []]]);
+    expect(calls("test('a', () => expect(globalThis.v).toBe(1));")).toEqual([['t', ['globalThis'], []]]);
+    expect(calls("let k = 1;\nfunction a() { return b(); }\nfunction b() { return a() + k; }\ntest('a', () => b());")).toEqual([['t', ['b'], []]]);
+    // A callback that binds `this`/`arguments` itself is fine.
+    expect(calls("test('a', function () { return [this, arguments.length]; });")).toEqual([['t', [], []]]);
+  });
+
+  it('fails closed on writes to implementation bindings, stateful implementations and deep ASTs', () => {
+    expect(analyzeSuite("if (total([]) !== 0) total = () => 99;", REF)).toMatchObject({ ok: false, reason: expect.stringContaining('total') });
+    expect(analyzeSuite("test('a', () => 1);", 'let n = 0; function total(xs) { return xs.length + n; }')).toMatchObject({ ok: false });
+    const deep = `test('e', () => expect(total([]) ${'+ 0 '.repeat(3000)}).toBe(0));`;
+    expect(analyzeSuite(deep, REF)).toMatchObject({ ok: false, reason: expect.stringContaining(String(MAX_AST_DEPTH)) });
+    expect(analyzeSuite('('.repeat(5000) + '1' + ')'.repeat(5000), REF)).toMatchObject({ ok: false });
   });
 
   it('every test-generation fixture keeps no module-level state (identity assumption)', () => {
     for (const f of TG as Array<{ id: string; impl: string; mutants: Array<{ impl: string }> }>) {
       for (const code of [f.impl, ...f.mutants.map((m) => m.impl)]) {
         const sf = ts.createSourceFile('impl.js', code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
-        expect(sf.statements.every((s) => ts.isFunctionDeclaration(s)), f.id).toBe(true);
+        expect(sf.statements.every((st) => ts.isFunctionDeclaration(st)), f.id).toBe(true);
       }
     }
   });

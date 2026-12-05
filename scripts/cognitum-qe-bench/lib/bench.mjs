@@ -11,7 +11,6 @@
 //   4. aggregate with conservation counts, pick on shared scored support
 import { mockQuality } from './cognitum.mjs';
 import { SCHEMA_VERSION, UNAVAILABLE, aggregate, paretoPick } from './report.mjs';
-import { MUTATION_GRADER_REVISION } from './grade.mjs';
 
 /**
  * @param {{ tasks: object[], policies?: string[], client: { complete: Function }, mode: string,
@@ -32,7 +31,7 @@ export async function runBench(opts) {
   const ctx = { client, keyForTier, keys, mock, escalateBar, resolved };
 
   const report = {
-    schemaVersion: SCHEMA_VERSION, benchmarkRevision: revision, graders: { mutation: MUTATION_GRADER_REVISION }, mode, startedAt: null,
+    schemaVersion: SCHEMA_VERSION, benchmarkRevision: revision, graders: {}, mode, startedAt: null,
     qualityBar, escalateBar, perTask: [], overall: {}, notes: [],
   };
   let cumCost = 0;
@@ -53,6 +52,8 @@ export async function runBench(opts) {
         rows.push(r);
       }
       if (notAttempted) report.notes.push(`cap $${maxCost} reached — ${notAttempted} ${task.id}/${p} sample(s) NOT ATTEMPTED (counted as unavailable)`);
+      // Record a grader revision only when that grader actually decided a row.
+      for (const r of rows) if (r.graderRevision) report.graders.mutation = r.graderRevision;
       perPolicy[p] = { ...aggregate(rows, { qualified: fx.qualifiedSamples.length, notAttempted }), assigned: n, rows: rows.map((r) => publicRow(r, keepCompletions)) };
     }
     const pick = paretoPick(perPolicy, qualityBar);
@@ -138,7 +139,13 @@ async function finalize(ctx, task, sample, calls, escalated) {
   } else if (ctx.mock) {
     graded = { pass: mockQuality(sample.id, last.tier), detail: 'SYNTHETIC (mock)', provenance: 'mock' };
   } else {
-    graded = await task.grade(sample, last.text, { judge: (m) => ctx.client.complete({ key: ctx.keys.judge, tier: 'high', messages: m }) });
+    try {
+      graded = await task.grade(sample, last.text, { judge: (m) => ctx.client.complete({ key: ctx.keys.judge, tier: 'high', messages: m }) });
+    } catch (e) {
+      // A grader fault is infrastructure, never the model's score, and never aborts the run.
+      graded = { scored: false, outcome: 'runner_error', reason: 'runner_error', pass: null, provenance: task.oracleType,
+        detail: `grader threw: ${e?.name || 'Error'}: ${String(e?.message || e).slice(0, 120)}` };
+    }
   }
   // A grader marks infrastructure-only evidence scored:false (or ran:false for the judge).
   const scored = graded.scored ?? graded.ran !== false;
@@ -149,7 +156,7 @@ async function finalize(ctx, task, sample, calls, escalated) {
     score: scored && typeof graded.score === 'number' ? graded.score : null,
     validity: scored && typeof graded.validity === 'number' ? graded.validity : null,
     emitted: typeof graded.emitted === 'boolean' ? graded.emitted : null,
-    dispositionCounts: graded.dispositionCounts ?? null, identity: graded.identity ?? null,
+    dispositionCounts: graded.dispositionCounts ?? null, identity: graded.identity ?? null, graderRevision: graded.graderRevision ?? null,
     mutantOutcomes: graded.mutantOutcomes ?? null, completion: last.ok ? last.text : null,
     resolvedModel: last.resolvedModel, requestId: last.requestId,
     calls: calls.map((c) => ({ tier: c.tier, ok: !!c.ok, model: c.resolvedModel, requestId: c.requestId, priceUsd: round6(c.priceUsd || 0) })),

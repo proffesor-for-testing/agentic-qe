@@ -5,7 +5,7 @@
 // (ADR-121: oracle:test-exec > judge:llm > proxy:structural) so the run-record
 // is honest about HOW each number was earned.
 import { runSuite, RUN_STATUS } from './execute.mjs';
-import { analyzeSuite, identify } from './identity.mjs';
+import { analyzeSuite, identify, IDENTITY_ISSUE } from './identity.mjs';
 
 export const PROVENANCE = {
   execution: 'oracle:test-exec',
@@ -35,14 +35,15 @@ export const PROVENANCE = {
 // faults on the reference make the row UNAVAILABLE (scored:false) instead of 0.
 //
 // #1529 — the reference-to-mutant join is by STABLE TEST IDENTITY (lib/identity.mjs),
-// not by registration index + name. Only a reference-passing case whose identity
-// is stable and unique is ELIGIBLE. A mutant is killed only when an eligible case,
+// not by registration index + name. Only a case whose identity is stable and
+// unique, and that passes in BOTH reference runs, is ELIGIBLE (a case that flips
+// between the runs is `nondeterministic`). A mutant is killed only when an eligible case,
 // matched exactly in the mutant run, fails there. When no matched case fails:
 //   unmatched_registration  an eligible case is missing from the mutant run, or a
 //                           stable case that never ran on the reference fails
 //   ambiguous_registration  the only failures are in cases without a stable
-//                           identity (captured data, duplicates, dynamic sites),
-//                           or the suite has no eligible case at all
+//                           identity (unsnapshottable data, duplicates, dynamic
+//                           sites, nondeterminism), or no case is eligible
 //   survived                every eligible case matched and passed, and nothing
 //                           else failed
 // Both registration dispositions earn NO kill credit and stay in the fixed
@@ -96,13 +97,23 @@ export function executeMutationSuite({ testCode, correctImpl, mutants, timeoutMs
   if (!code) return { final: { ...base, pass: 0, score: 0, validity: 0, emitted: false, scored: true, outcome: ROW_OUTCOME.noCode, killed: 0, detail: 'no test code found in output (emission failure)' } };
   if (!mutants.length) return { final: { ...base, pass: 0, score: null, validity: null, emitted: true, scored: false, outcome: ROW_OUTCOME.invalidFixture, killed: 0, detail: 'no qualified mutants for this fixture' } };
 
+  // Static analysis first: the suite is executed in its INSTRUMENTED form (probe
+  // arguments inserted) so reference and mutants run identical text.
+  const prepare = (c) => { const analysis = analyzeSuite(c, correctImpl); return { analysis, execCode: analysis.ok ? analysis.instrumented : c }; };
   let runCode = code;
-  let onRef = runSuite({ impl: correctImpl, tests: runCode, timeoutMs });
+  let { analysis, execCode } = prepare(runCode);
+  let onRef = runSuite({ impl: correctImpl, tests: execCode, timeoutMs });
   if (onRef.status === RUN_STATUS.suiteSyntax && runCode.lastIndexOf('});') > 0) {
     // Truncated mid-statement (a verbose model exceeded the token budget): trim to
     // the last COMPLETE test block so the parseable prefix still scores. Retry once.
     runCode = runCode.slice(0, runCode.lastIndexOf('});') + 3);
-    onRef = runSuite({ impl: correctImpl, tests: runCode, timeoutMs });
+    ({ analysis, execCode } = prepare(runCode));
+    onRef = runSuite({ impl: correctImpl, tests: execCode, timeoutMs });
+  }
+  if (onRef.status === RUN_STATUS.suiteSyntax && execCode !== runCode) {
+    // Safety net: never let instrumentation turn a parseable suite into an invalid one.
+    const raw = runSuite({ impl: correctImpl, tests: runCode, timeoutMs });
+    if (raw.status !== RUN_STATUS.suiteSyntax) { onRef = raw; execCode = runCode; analysis = { ok: false, reason: 'instrumented suite did not parse' }; }
   }
   const refFail = referenceFailure(onRef);
   if (refFail) return { final: { ...base, pass: 0, score: refFail.scored ? 0 : null, validity: refFail.scored ? 0 : null, emitted: true, killed: 0, ...refFail } };
@@ -111,18 +122,20 @@ export function executeMutationSuite({ testCode, correctImpl, mutants, timeoutMs
   if (total === 0) return { final: { ...base, pass: 0, score: 0, validity: 0, emitted: true, scored: true, outcome: ROW_OUTCOME.emptySuite, killed: 0, detail: 'suite declared no test cases (an empty suite is never a pass)' } };
   if (!onRef.results.some((r) => r.outcome === 'pass')) return { final: { ...base, pass: 0, score: 0, validity: 0, emitted: true, scored: true, outcome: ROW_OUTCOME.noValidTests, killed: 0, detail: `all ${total} tests failed on the reference impl (invalid suite)` } };
 
-  const analysis = analyzeSuite(runCode, correctImpl);
-  const mutantRuns = mutants.map((m) => ({ id: m.id || m.op || 'mutant', run: runSuite({ impl: m.impl, tests: runCode, timeoutMs }) }));
-  return { base, onRef, analysis, mutantRuns };
+  // A second reference run (one extra child per graded suite): a case is eligible
+  // only if it has the same identity and passes in BOTH runs.
+  const onRefRepeat = runSuite({ impl: correctImpl, tests: execCode, timeoutMs });
+  const mutantRuns = mutants.map((m) => ({ id: m.id || m.op || 'mutant', run: runSuite({ impl: m.impl, tests: execCode, timeoutMs }) }));
+  return { base, onRef, onRefRepeat, analysis, mutantRuns };
 }
 
 /** Score executed evidence with a join strategy (identity for the benchmark). */
 export function scoreMutationExecution(exec, { bar = 0.6, join = JOIN.identity } = {}) {
   if (exec.final) return exec.final;
-  const { base, onRef, analysis, mutantRuns } = exec;
+  const { base, onRef, onRefRepeat, analysis, mutantRuns } = exec;
   const total = onRef.results.length;
   const valid = onRef.results.filter((r) => r.outcome === 'pass').length;
-  const reference = join === JOIN.identity ? referenceIdentity(onRef.results, analysis) : legacyReference(onRef.results);
+  const reference = join === JOIN.identity ? referenceIdentity(onRef.results, analysis, onRefRepeat) : legacyReference(onRef.results);
   const classify = join === JOIN.identity ? (run) => classifyMutantRun(run, reference, analysis) : (run) => legacyClassify(run, reference);
   const mutantOutcomes = mutantRuns.map(({ id, run }) => ({ id, ...classify(run) }));
   const counts = countDispositions(mutantOutcomes);
@@ -158,20 +171,28 @@ function referenceFailure(run) {
  * Reference-side identity: which passing cases are ELIGIBLE (stable + unique).
  * summary goes into the row so a reader can see how much of the suite counted.
  */
-export function referenceIdentity(results, analysis) {
+export function referenceIdentity(results, analysis, repeat = null) {
   const ids = identify(results, analysis);
+  // Keys that passed in the repeated reference run (null run = nothing confirmed).
+  const confirmed = new Set();
+  if (repeat?.status === RUN_STATUS.completed) {
+    const rids = identify(repeat.results, analysis);
+    repeat.results.forEach((r, i) => { if (rids[i].stable && r.outcome === 'pass') confirmed.add(rids[i].key); });
+  }
   const eligible = new Map();       // key -> name
   const known = new Set();          // stable keys seen on the reference, passing or not
   const duplicated = new Set();     // keys registered more than once on the reference
   const issues = {};
   let ambiguousValid = 0;
+  const bump = (k) => { ambiguousValid += 1; issues[k] = (issues[k] || 0) + 1; };
   results.forEach((r, i) => {
     const id = ids[i];
     if (id.stable) known.add(id.key);
     else if (id.dupKey) duplicated.add(id.dupKey);
     if (r.outcome !== 'pass') return;
-    if (id.stable) eligible.set(id.key, r.name);
-    else { ambiguousValid += 1; issues[id.issue] = (issues[id.issue] || 0) + 1; }
+    if (!id.stable) bump(id.issue);
+    else if (repeat && !confirmed.has(id.key)) { bump(IDENTITY_ISSUE.nondeterministic); duplicated.add(id.key); }
+    else eligible.set(id.key, r.name);
   });
   return {
     eligible, known, duplicated,
@@ -181,7 +202,10 @@ export function referenceIdentity(results, analysis) {
 }
 
 const NAMES_CAP = 5;
-const capNames = (xs) => xs.slice(0, NAMES_CAP);
+const NAME_MAX = 120;
+/** Test names are model-authored: strip control characters and truncate before export. */
+export const safeName = (s) => String(s).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').slice(0, NAME_MAX);
+const capNames = (xs) => xs.slice(0, NAMES_CAP).map(safeName);
 
 /**
  * Classify one mutant run. With a reference (from referenceIdentity) the join is
@@ -194,7 +218,7 @@ export function classifyMutantRun(run, reference = null, analysis = null) {
       if (!reference) {
         if (!run.results.length) return { disposition: MUTANT_DISPOSITION.runnerError, evidence: null, detail: 'no valid test executed against the mutant' };
         const hit = run.results.find((r) => r.outcome !== 'pass');
-        if (hit) return { disposition: MUTANT_DISPOSITION.killed, evidence: hit.outcome, detail: `test "${hit.name}" failed (${hit.outcome})` };
+        if (hit) return { disposition: MUTANT_DISPOSITION.killed, evidence: hit.outcome, detail: `test "${safeName(hit.name)}" failed (${hit.outcome})` };
         return { disposition: MUTANT_DISPOSITION.survived, evidence: null, detail: `${run.results.length} valid test(s) passed` };
       }
       return joinByIdentity(run.results, identify(run.results, analysis), reference);
@@ -218,9 +242,12 @@ function joinByIdentity(results, ids, reference) {
     if (id.stable && reference.eligible.has(id.key)) {
       present.add(id.key); matched.push(r);
       if (failed) matchedFailures.push(r);
+    } else if (id.stable && reference.duplicated.has(id.key)) {
+      // duplicated or nondeterministic on the reference: never evidence
+      if (failed) ambiguousFailures.push(r);
     } else if (id.stable && reference.known.has(id.key)) {
       // the same case already failed on the reference: an invalid test, not evidence
-    } else if (id.stable && !reference.duplicated.has(id.key)) {
+    } else if (id.stable) {
       added.push(r.name);
       if (failed) unmatchedFailures.push(r);
     } else if (failed) ambiguousFailures.push(r);
@@ -233,7 +260,7 @@ function joinByIdentity(results, ids, reference) {
   };
   if (matchedFailures.length) {
     const hit = matchedFailures[0];
-    return { disposition: MUTANT_DISPOSITION.killed, evidence: hit.outcome, detail: `test "${hit.name}" failed (${hit.outcome})`, registration };
+    return { disposition: MUTANT_DISPOSITION.killed, evidence: hit.outcome, detail: `test "${safeName(hit.name)}" failed (${hit.outcome})`, registration };
   }
   if (!reference.eligible.size) {
     return { disposition: MUTANT_DISPOSITION.ambiguousRegistration, evidence: null, detail: 'no reference-passing test has a stable identity', registration };
@@ -257,7 +284,7 @@ function legacyClassify(run, validKeys) {
   const considered = run.results.map((r, i) => [legacyKey(r, i), r]).filter(([k]) => validKeys.has(k));
   if (!considered.length) return { disposition: MUTANT_DISPOSITION.runnerError, evidence: null, detail: 'no valid test executed against the mutant' };
   const hit = considered.find(([, r]) => r.outcome !== 'pass');
-  if (hit) return { disposition: MUTANT_DISPOSITION.killed, evidence: hit[1].outcome, detail: `test "${hit[1].name}" failed (${hit[1].outcome})` };
+  if (hit) return { disposition: MUTANT_DISPOSITION.killed, evidence: hit[1].outcome, detail: `test "${safeName(hit[1].name)}" failed (${hit[1].outcome})` };
   return { disposition: MUTANT_DISPOSITION.survived, evidence: null, detail: `${considered.length} valid test(s) passed` };
 }
 
