@@ -74,6 +74,9 @@ describe('advisor_consult npx fallback on win32 (#1528)', () => {
   beforeAll(() => {
     // A cwd entry and a relative entry first: the resolver must skip both.
     vi.stubEnv('PATH', `.;node_modules\\.bin;${NPX_CMD_DIR};C:\\Windows\\system32`);
+    // Some hosts (CI shells, agent harnesses) already export this flag; remove it
+    // so the assertions below see only what the resolver adds.
+    vi.stubEnv('NoDefaultCurrentDirectoryInExePath', undefined);
     server = createMCPProtocolServer();
   });
 
@@ -95,6 +98,7 @@ describe('advisor_consult npx fallback on win32 (#1528)', () => {
     expect(call.args.slice(0, 6)).toEqual([NPX_CLI, '-y', '--allow-scripts=better-sqlite3,hnswlib-node', `agentic-qe@${ownVersion}`, 'llm', 'advise']);
     expect(call.args.slice(-4)).toEqual(['--provider', 'claude', '--model', 'meta-llama/llama-3.1-8b-instruct:free']);
     expect(call.opts.shell).toBe(false);
+    expect(process.env.NoDefaultCurrentDirectoryInExePath).toBeUndefined();
     expect(call.opts.env?.NoDefaultCurrentDirectoryInExePath).toBe('1');
   });
 

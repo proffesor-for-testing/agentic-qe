@@ -101,10 +101,11 @@ export function resolveOwnCliInvocation(cliArgs: readonly string[], options: Own
 
   // POSIX: [npx, []]. Windows: [node.exe, [npx-cli.js]], or null when npm's JS
   // CLI is not next to node.exe.
-  const platform = options.platform ?? process.platform;
-  const npx = npmCliInvocation('npx', platform, options.execPath ?? process.execPath, exists);
+  const npx = npmCliInvocation('npx', options.platform ?? process.platform, options.execPath ?? process.execPath, exists);
   if (npx) {
-    const env = platform === 'win32' ? { env: WINDOWS_NO_CWD_EXE_SEARCH } : {};
+    // Leading args (npx-cli.js) mean npmCliInvocation took its Windows route:
+    // decide from its answer, so the two can never disagree about the platform.
+    const env = npx[1].length > 0 ? { env: WINDOWS_NO_CWD_EXE_SEARCH } : {};
     return { command: npx[0], args: [...npx[1], ...npxArgs], source: 'npx-pinned', ...env };
   }
   // Last resort on Windows (#1528): npx.cmd by absolute path, never from the cwd.
