@@ -7,6 +7,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { rmSync } from 'node:fs';
+import { toJsLiteral } from '../../../../src/shared/security/js-literal.js';
 // @ts-expect-error — .mjs bench module has no type declarations
 import { gradeByMutationScore, referenceIdentity } from '../../../../scripts/cognitum-qe-bench/lib/grade.mjs';
 // @ts-expect-error — .mjs bench module has no type declarations
@@ -111,7 +112,7 @@ describe('#1529 review: forged evidence earns no credit (real children)', { time
   it('N8: a source-text snapshot of the implementation kills nothing', () => {
     for (const f of TG as Array<{ id: string; impl: string }>) {
       const name = /function\s+(\w+)/.exec(f.impl)![1];
-      const suite = `test('source', () => expect(String(${name})).toBe(${JSON.stringify(f.impl)}));`;
+      const suite = `test('source', () => expect(String(${name})).toBe(${toJsLiteral(f.impl)}));`;
       const q = qualifyMutationFixture(f);
       expect(gradeByMutationScore({ testCode: fence(suite), correctImpl: f.impl, mutants: q.mutants }).killed, f.id).toBe(0);
     }
@@ -119,7 +120,7 @@ describe('#1529 review: forged evidence earns no credit (real children)', { time
 
   it('a run counter kept outside the child cannot use RegExp statics to tell runs apart', () => {
     const p = join(tmpdir(), `cogqe-counter-${process.pid}`);
-    const suite = `const fs = await import('node:fs');\nconst p = ${JSON.stringify(p)};\nlet n = 0; try { n = Number(fs.readFileSync(p, 'utf8')); } catch {}\nfs.writeFileSync(p, String(n + 1));\n/(.)/.exec(n < 2 ? 'a' : 'b');\ntest('r', () => expect(RegExp.$1).toBe('a'));`;
+    const suite = `const fs = await import('node:fs');\nconst p = ${toJsLiteral(p)};\nlet n = 0; try { n = Number(fs.readFileSync(p, 'utf8')); } catch {}\nfs.writeFileSync(p, String(n + 1));\n/(.)/.exec(n < 2 ? 'a' : 'b');\ntest('r', () => expect(RegExp.$1).toBe('a'));`;
     try { expect(grade(suite).killed).toBe(0); } finally { rmSync(p, { force: true }); }
   });
 

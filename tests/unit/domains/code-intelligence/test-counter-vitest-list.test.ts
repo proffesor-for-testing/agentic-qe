@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import { buildSync } from 'esbuild';
 import { countTests } from '../../../../src/domains/code-intelligence/services/metric-collector/test-counter.js';
+import { toJsLiteral } from '../../../../src/shared/security/js-literal.js';
 
 const require = createRequire(import.meta.url);
 const vitestPackage = require.resolve('vitest/package.json');
@@ -14,6 +15,8 @@ const nativeCli = join(vitestDirectory, 'vitest.mjs');
 const fixtures: string[] = [];
 const initialPath = process.env.PATH;
 const initialTmpdir = process.env.TMPDIR;
+/** `value` as one single-quoted sh word. */
+const quote = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
 
 function fixture(source: string, staticParse = false): string {
   const root = mkdtempSync(join(tmpdir(), 'aqe-native-test-count-'));
@@ -22,9 +25,8 @@ function fixture(source: string, staticParse = false): string {
   symlinkSync(vitestDirectory, join(root, 'node_modules', 'vitest'), 'dir');
   writeFileSync(join(root, 'package.json'), JSON.stringify({ type: 'module', devDependencies: { vitest: '*' } }));
   // Put all generated runner caches in the owned fixture, never the linked package.
-  writeFileSync(join(root, 'vitest.config.mjs'), `export default { cacheDir: ${JSON.stringify(join(root, 'cache'))}, test: { cache: false${staticParse ? ', staticParse: true' : ''} } };`);
+  writeFileSync(join(root, 'vitest.config.mjs'), `export default { cacheDir: ${toJsLiteral(join(root, 'cache'))}, test: { cache: false${staticParse ? ', staticParse: true' : ''} } };`);
   writeFileSync(join(root, 'counter.test.ts'), source);
-  const quote = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
   // Invoke the actual installed runner with a private environment and no npx download.
   writeFileSync(join(root, 'bin', 'npx'), '#!/bin/sh\n[ "$1" = vitest ] || exit 91\nshift\nexec /usr/bin/env -i ' +
     `HOME=${quote(join(root, 'home'))} TMPDIR=${quote(join(root, 'tmp'))} PATH=${quote(dirname(process.execPath) + ':/usr/bin:/bin')} CI=true ` +
@@ -197,7 +199,7 @@ describe.skipIf(process.platform === 'win32')('native listing resource ownership
     const root = fixture(`import { it } from 'vitest'; throw new Error('import refused'); it('static case', () => {});`, true);
     const shim = join(root, 'bin', 'npx');
     const existing = readFileSync(shim, 'utf8');
-    writeFileSync(shim, existing.replace('shift\n', `shift\nprintf '%s\n' "$@" >> '${join(root, 'attempt-args')}'\n`), { mode: 0o755 });
+    writeFileSync(shim, existing.replace('shift\n', `shift\nprintf '%s\n' "$@" >> ${quote(join(root, 'attempt-args'))}\n`), { mode: 0o755 });
     const metrics = await countTests(root);
     expect(metrics).toMatchObject({ source: 'vitest', total: 1 });
     const outputs = readFileSync(join(root, 'attempt-args'), 'utf8').split('\n').filter(line => line.startsWith('--json='));
@@ -226,8 +228,8 @@ describe.skipIf(process.platform === 'win32')('caller termination ownership', ()
     buildSync({ entryPoints: [join(process.cwd(), 'src/domains/code-intelligence/services/metric-collector/test-counter.ts')],
       bundle: true, platform: 'node', format: 'esm', outfile: bundle,
       alias: { '@shared': join(process.cwd(), 'src/shared') } });
-    writeFileSync(join(root, 'caller.mjs'), `import { countTests } from './counter-bundle.mjs'; process.on('message', () => process.exit(23)); await countTests(${JSON.stringify(root)}, { timeout: 25000 });`);
-    const caller = spawn(process.execPath, [join(root, 'caller.mjs')], {
+    writeFileSync(join(root, 'caller.mjs'), `import { countTests } from './counter-bundle.mjs'; process.on('message', () => process.exit(23)); await countTests(process.argv[2], { timeout: 25000 });`);
+    const caller = spawn(process.execPath, [join(root, 'caller.mjs'), root], {
       cwd: root, detached: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
       env: { ...process.env, PATH: process.env.PATH, TMPDIR: join(root, 'tmp') },
     });

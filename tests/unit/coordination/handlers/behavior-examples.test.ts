@@ -118,4 +118,20 @@ describe('#787 deterministic behavior specifications', () => {
     writeFileSync(file, generated.code);
     expect(spawnSync(process.execPath, ['--test', file]).status).toBe(0);
   });
+
+  // CodeQL js/bad-code-sanitization (alert 224): JSON.stringify alone leaves
+  // `</script>`, `<!--` and U+2028/U+2029 raw in the emitted source.
+  it('emits fixture text with script-breaking characters escaped, and still asserts the same values', () => {
+    const separators = String.fromCharCode(0x2028, 0x2029);
+    const value = { html: '</script><!--<script>', separators: `a${separators}c` };
+    const generated = generateBehaviorExamples('export function echo(a) { return a; }', 'source.js', './source.js', 'node-test', [{ functionName: 'echo', args: [value], expected: value }], 'unit');
+    for (const unsafe of ['</script', '<!--', ...separators]) expect(generated.code).not.toContain(unsafe);
+    const dir = fixture();
+    writeFileSync(join(dir, 'source.js'), 'export function echo(a) { return a; }');
+    writeFileSync(join(dir, 'package.json'), '{"type":"module"}');
+    const file = join(dir, 'test.mjs');
+    writeFileSync(file, generated.code);
+    const run = spawnSync(process.execPath, ['--test', file], { encoding: 'utf8' });
+    expect(run.status, run.stdout + run.stderr).toBe(0);
+  });
 });

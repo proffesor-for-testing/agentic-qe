@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { spawn } from 'node:child_process';
 import { liveGroupCount, runCommandTree, type RunCommandTreeError } from '../../../../src/adapters/claude-flow/process-tree.js';
+import { toJsLiteral } from '../../../../src/shared/security/js-literal.js';
 
 const alive = (pid: number) => {
   try {
@@ -138,12 +139,14 @@ describe.skipIf(process.platform === 'win32')('runCommandTree (#1455)', () => {
   // Round-3 review (r3hang): a detached group no longer gets Ctrl-C or dies with AQE.
   describe('when the AQE process ends', () => {
     const tsx = join(process.cwd(), 'node_modules/.bin/tsx');
+    // `ending` runs after these lines and can use their `pidFile` constant.
     const hostScript = (out: string, ending: string) =>
       [
-        `import { runCommandTree } from ${JSON.stringify(join(process.cwd(), 'src/adapters/claude-flow/process-tree.ts'))};`,
-        `const pidFile = ${JSON.stringify(join(out, 'hung.pid'))};`,
+        `import { runCommandTree } from ${toJsLiteral(join(process.cwd(), 'src/adapters/claude-flow/process-tree.ts'))};`,
+        `const pidFile = ${toJsLiteral(join(out, 'hung.pid'))};`,
         // A "ruflo" that ignores SIGTERM, never writes, and would run for 60 s.
-        `void runCommandTree('sh', ['-c', 'echo $$ > ' + pidFile + '; trap "" TERM; sleep 60'], { timeoutMs: 120000 }).catch(() => {});`,
+        // The pid file reaches sh as "$1", not as shell source.
+        `void runCommandTree('sh', ['-c', 'echo $$ > "$1"; trap "" TERM; sleep 60', 'sh', pidFile], { timeoutMs: 120000 }).catch(() => {});`,
         ending,
       ].join('\n');
 
@@ -175,10 +178,9 @@ describe.skipIf(process.platform === 'win32')('runCommandTree (#1455)', () => {
 
     it('should_killTheGroup_when_theProcessExits', async () => {
       const out = mkdtempSync(join(dir, 'exit-'));
-      const pidFile = JSON.stringify(join(out, 'hung.pid'));
       const { child, hungPid } = await host(
         out,
-        `const fs = await import('node:fs'); const t = setInterval(() => { if (fs.existsSync(${pidFile})) { clearInterval(t); setTimeout(() => process.exit(3), 1000); } }, 50);`,
+        "const fs = await import('node:fs'); const t = setInterval(() => { if (fs.existsSync(pidFile)) { clearInterval(t); setTimeout(() => process.exit(3), 1000); } }, 50);",
       );
       const { code } = await exited(child);
       expect(code).toBe(3);

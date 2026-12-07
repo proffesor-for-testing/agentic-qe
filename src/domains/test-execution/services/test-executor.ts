@@ -489,7 +489,10 @@ Provide:
     perFile: FileCoverageFigures[];
   } | undefined {
     if (results.some(result => !result.rawCoverageMap)) return undefined;
-    const merged: Record<string, Record<string, unknown>> = {};
+    // Prototype-less: a file key is only ever an own entry, never an inherited
+    // value such as Object.prototype for `__proto__` (CodeQL
+    // js/prototype-polluting-assignment).
+    const merged: Record<string, Record<string, unknown>> = Object.create(null);
     for (const result of results) {
       for (const [rawPath, entry] of Object.entries(result.rawCoverageMap!)) {
         if (!isRecord(entry) || !isRecord(entry.statementMap) || !isRecord(entry.fnMap)
