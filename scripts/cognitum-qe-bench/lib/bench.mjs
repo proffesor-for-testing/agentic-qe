@@ -15,19 +15,23 @@ import { SCHEMA_VERSION, UNAVAILABLE, aggregate, paretoPick } from './report.mjs
 /**
  * @param {{ tasks: object[], policies?: string[], client: { complete: Function }, mode: string,
  *   samples?: 'all'|number, qualityBar?: number, escalateBar?: number, maxCost?: number,
- *   keys?: { worker?: string, judge?: string }, revision?: string|null, mock?: boolean, onTask?: Function }} opts
+ *   keys?: { worker?: string, judge?: string }, revision?: string|null, mock?: boolean, onTask?: Function,
+ *   keepCompletions?: boolean }} opts
+ * keepCompletions stores each row's final completion text (`completion`) so the
+ * run can be regraded offline later (regrade.mjs); off by default.
  */
 export async function runBench(opts) {
   const {
     tasks, policies = ['p1', 'p2', 'p3'], client, mode, samples: sampleSpec = 'all',
     qualityBar = 0.8, escalateBar = 0.7, maxCost = Infinity, keys = {}, revision = null, mock = false, onTask,
+    keepCompletions = false,
   } = opts;
   const keyForTier = (tier) => (tier === 'high' ? keys.judge : keys.worker);
   const resolved = {};
   const ctx = { client, keyForTier, keys, mock, escalateBar, resolved };
 
   const report = {
-    schemaVersion: SCHEMA_VERSION, benchmarkRevision: revision, mode, startedAt: null,
+    schemaVersion: SCHEMA_VERSION, benchmarkRevision: revision, graders: {}, mode, startedAt: null,
     qualityBar, escalateBar, perTask: [], overall: {}, notes: [],
   };
   let cumCost = 0;
@@ -48,7 +52,9 @@ export async function runBench(opts) {
         rows.push(r);
       }
       if (notAttempted) report.notes.push(`cap $${maxCost} reached — ${notAttempted} ${task.id}/${p} sample(s) NOT ATTEMPTED (counted as unavailable)`);
-      perPolicy[p] = { ...aggregate(rows, { qualified: fx.qualifiedSamples.length, notAttempted }), assigned: n, rows: rows.map(publicRow) };
+      // Record a grader revision only when that grader actually decided a row.
+      for (const r of rows) if (r.graderRevision) report.graders.mutation = r.graderRevision;
+      perPolicy[p] = { ...aggregate(rows, { qualified: fx.qualifiedSamples.length, notAttempted }), assigned: n, rows: rows.map((r) => publicRow(r, keepCompletions)) };
     }
     const pick = paretoPick(perPolicy, qualityBar);
     const firstRow = perPolicy[policies[0]]?.rows?.[0];
@@ -133,7 +139,13 @@ async function finalize(ctx, task, sample, calls, escalated) {
   } else if (ctx.mock) {
     graded = { pass: mockQuality(sample.id, last.tier), detail: 'SYNTHETIC (mock)', provenance: 'mock' };
   } else {
-    graded = await task.grade(sample, last.text, { judge: (m) => ctx.client.complete({ key: ctx.keys.judge, tier: 'high', messages: m }) });
+    try {
+      graded = await task.grade(sample, last.text, { judge: (m) => ctx.client.complete({ key: ctx.keys.judge, tier: 'high', messages: m }) });
+    } catch (e) {
+      // A grader fault is infrastructure, never the model's score, and never aborts the run.
+      graded = { scored: false, outcome: 'runner_error', reason: 'runner_error', pass: null, provenance: task.oracleType,
+        detail: `grader threw: ${e?.name || 'Error'}: ${String(e?.message || e).slice(0, 120)}` };
+    }
   }
   // A grader marks infrastructure-only evidence scored:false (or ran:false for the judge).
   const scored = graded.scored ?? graded.ran !== false;
@@ -144,17 +156,22 @@ async function finalize(ctx, task, sample, calls, escalated) {
     score: scored && typeof graded.score === 'number' ? graded.score : null,
     validity: scored && typeof graded.validity === 'number' ? graded.validity : null,
     emitted: typeof graded.emitted === 'boolean' ? graded.emitted : null,
-    dispositionCounts: graded.dispositionCounts ?? null,
+    dispositionCounts: graded.dispositionCounts ?? null, identity: graded.identity ?? null, graderRevision: graded.graderRevision ?? null,
+    mutantOutcomes: graded.mutantOutcomes ?? null, completion: last.ok ? last.text : null,
     resolvedModel: last.resolvedModel, requestId: last.requestId,
     calls: calls.map((c) => ({ tier: c.tier, ok: !!c.ok, model: c.resolvedModel, requestId: c.requestId, priceUsd: round6(c.priceUsd || 0) })),
     provenance: graded.provenance, detail: graded.detail, anyMissingCost: calls.some((c) => c.ok && c.costSource === 'missing'),
   };
 }
 
-function publicRow(r) {
+function publicRow(r, keepCompletion) {
   return {
     sampleId: r.sampleId, scored: r.scored, reason: r.reason, pass: r.pass, outcome: r.outcome, score: r.score, validity: r.validity,
-    emitted: r.emitted, dispositionCounts: r.dispositionCounts, costUsd: round6(r.costUsd), latencyMs: Math.round(r.latencyMs),
+    emitted: r.emitted, dispositionCounts: r.dispositionCounts,
+    ...(r.identity ? { identity: r.identity } : {}),
+    ...(r.mutantOutcomes ? { mutantOutcomes: r.mutantOutcomes.map((m) => ({ id: m.id, disposition: m.disposition, evidence: m.evidence, ...(m.registration ? { registration: m.registration } : {}) })) } : {}),
+    ...(keepCompletion && r.completion != null ? { completion: r.completion } : {}),
+    costUsd: round6(r.costUsd), latencyMs: Math.round(r.latencyMs),
     escalated: r.escalated, tierUsed: r.tierUsed, resolvedModel: r.resolvedModel, requestId: r.requestId, calls: r.calls,
     detail: r.detail, provenance: r.provenance,
   };

@@ -75,7 +75,8 @@ node run-bench.mjs --live --confirm --max-cost 5
 
 Useful flags: `--tasks a,b` · `--samples N` · `--policies p1,p2,p3` ·
 `--bar 0.8` (quality bar for the Pareto pick) · `--escalate-bar 0.7` (P3
-self-confidence threshold) · `--out path.json`.
+self-confidence threshold) · `--out path.json` · `--keep-completions` (store each
+row's completion text so the run can be regraded offline).
 
 Also respects `AQE_MAX_BUDGET_USD` as a client-side ceiling, on top of each key's
 server-side subscription cap — defense in depth.
@@ -84,14 +85,19 @@ server-side subscription cap — defense in depth.
 
 Per-task tables (scored/qualified, pass%, $/task, $/quality, escalation%,
 latency) + the Pareto pick, then a machine-readable payload after
-`===BENCH_JSON===` and a `schemaVersion: cognitum-qe.v2` run-record written to
+`===BENCH_JSON===` and a `schemaVersion: cognitum-qe.v3` run-record written to
 `docs/benchmarks/runs/`. The schema mirrors ruflo's `docs/benchmarks/` shape so
 runs drop straight into that analysis.
 
-Every v2 record carries its evidence (#1522):
+Every v3 record carries its evidence (#1522, #1529):
 
-- `benchmarkRevision` (git HEAD) and, per task, `fixture.hash` plus a content
+- `benchmarkRevision` (git HEAD), `graders.mutation` (the test-generation grader
+  revision, `mutation-identity.v1`) and, per task, `fixture.hash` plus a content
   hash per sample (fixture + reference suite + mutants + witnesses).
+- Test-generation rows carry `dispositionCounts`, per-mutant `mutantOutcomes`
+  (with the `registration` diagnostics below) and an `identity` summary: tests,
+  valid (passed on the reference), eligible (valid with a stable identity),
+  ambiguousValid and the identity issues.
 - `counts`: `assigned = qualified + excluded + controls`. Excluded fixtures and
   equivalent controls spend **zero model calls** and are listed with a reason.
 - Per policy: `qualified = scored + unavailable`, with `unavailableReasons`
@@ -104,7 +110,9 @@ Every v2 record carries its evidence (#1522):
 
 `lib/report.mjs` `readReport()` still reads archived `cognitum-qe.v1` records,
 flagged `legacy: true`: their fixtures were not qualified and their
-unavailable outcomes cannot be recovered.
+unavailable outcomes cannot be recovered. Archived `cognitum-qe.v2` records read
+with `graders.mutation: "index-name"` and a note: their test-generation kills
+used the pre-#1529 join, so regrade the completions before comparing.
 
 ## Mutation oracles: qualification and outcomes (#1522)
 
@@ -122,6 +130,94 @@ or lose their results (`runner_error`), and `timeout` earn no credit. An empty
 suite is never a pass. A generated suite that is malformed on the known-good
 reference is scored as the model's failure (`invalid_suite`); a grader-side
 fault on the reference makes the row unavailable instead.
+
+### Same test, same credit (#1529)
+
+A generated suite can register a different test under the same name depending
+on how the implementation behaves, so registration index and name cannot tie a
+mutant failure to a test that passed on the reference. The harness records the
+provenance of every registration: the call site in the test file, the callback
+source, the `test.each` row, a snapshot of the outside variables the callback
+reads, and the active `beforeEach` hooks with their own snapshots.
+`lib/identity.mjs` decides, with the TypeScript checker, what a callback may read:
+
+- **Static**: the implementation's bindings (frozen; a property may only be
+  read as a method call), harness globals, standard builtins, primitive
+  constants, and helpers whose own reads are static and that are only ever
+  called, never written, aliased or passed as a value: function declarations,
+  function constants, aliases such as `const fn = total`, and method-only
+  classes without `extends` whose `this` is only an instance.
+- **Snapshotted**: any other outside variable, such as fixture constants, loop
+  variables, `let` state set by a hook, or destructured bindings. The grader adds a
+  branded probe argument to the registering call, and the harness stores a strict
+  copy of the values (plain arrays and objects only, no proxies, accessors or
+  extra array properties) as part of the identity. A value that is not plain
+  data, or an async test that reads snapshotted data, cannot be identified.
+- **Never allowed**: `this`, `super`, `arguments` or `new.target` that the
+  callback doesn't bind itself, `import()`, `import.meta`, `.constructor`, the
+  `RegExp` legacy statics (`RegExp.$1`...), and any other global. A suite that
+  uses `eval`, `Function` or a harness-reserved name (`__aqe…`, `__h…`) is not
+  analysable at all; the inserted probe gets a fresh random name per suite.
+
+The identity must be unique, and the case must pass in **two** reference runs.
+The second run costs one extra child per graded suite. Analysis fails closed:
+a parser error, an AST deeper than 256 levels, or any exception makes nothing
+identifiable.
+
+The child run is hardened too:
+
+- A declarations-only implementation is loaded as `const` bindings, so the suite
+  can't reassign it. A suite that writes one, or an implementation with other
+  top-level statements, is not identifiable.
+- `Math.random` is a fixed-seed generator per test, `Date` is frozen,
+  `setTimeout` runs on a virtual clock, the `RegExp` legacy statics are reset
+  before each test, and the `Function` constructors can't be reached through
+  `.constructor`.
+- Stack traces carry no paths, harness frames or implementation positions
+  (`Error.prepareStackTrace` is frozen), and `Function.prototype.toString` hides
+  the source of the implementation and the harness.
+- Harness internals have per-run random names. Exactly one results line is
+  accepted, and it must carry a nonce that the harness reads from stdin before
+  any other code runs.
+- The child's environment holds only `PATH`, a private temp directory (also its
+  cwd) and, on Windows, `SystemRoot`/`windir`; never the benchmark keys. Exported
+  test names are stripped of control characters and cut to 120 characters.
+
+A mutant is `killed` only when a reference-passing case with a stable identity
+is matched exactly in the mutant run and fails there. Otherwise:
+
+| Disposition | When | Credit |
+|---|---|---|
+| `unmatched_registration` | a reference-passing case is missing from the mutant run, or a stable case that never ran on the reference fails | none |
+| `ambiguous_registration` | the only failures are in cases without a stable identity, or no reference-passing case has one | none |
+| `survived` | every identified case matched and passed, and nothing else failed | none |
+
+How these rows count:
+
+- **Quality.** Unmatched and ambiguous mutants earn no kill, so they lower the
+  row's mutation score exactly like `survived`.
+- **Scored support.** They are limitations of the submitted suite, so the row
+  stays `scored: true` and remains in the shared support. Only grader or runner
+  infrastructure faults make a row unavailable.
+- **Denominator.** The qualified-mutant denominator is fixed before any model
+  call and never changes: `score = killed / qualified mutants`.
+
+This is not a security sandbox. Known gaps, tracked in #1532: a suite can still
+pass data through mutable builtins (`Object.assign(Math, ...)`) or prototype
+pollution, and it can use `node:fs` (for example to count runs). Closures over
+function values, such as a loop over witness functions, and helpers passed as
+values still earn no credit.
+
+Regrade frozen completions offline (no model calls) to compare the pre-#1529
+index+name join with the identity join on the same child executions:
+
+```bash
+node scripts/cognitum-qe-bench/regrade.mjs                    # built-in frozen set
+node scripts/cognitum-qe-bench/regrade.mjs --report run.json  # a run made with --keep-completions
+```
+
+It prints changed dispositions, scored rows, the qualified-mutant denominators
+and the shared-support Pareto pick under both graders.
 
 ## Tasks (v1)
 

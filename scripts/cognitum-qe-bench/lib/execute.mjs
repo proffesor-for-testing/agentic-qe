@@ -24,10 +24,20 @@
 //   exception (the test body threw something else — e.g. the code under test
 //   raised). Both non-pass outcomes happened INSIDE an executed test, so they are
 //   behaviour evidence; setup errors and generic child exits never are.
+//
+// #1529 — the child harness (lib/harness.mjs) records each registration's
+// provenance for lib/identity.mjs, authenticates its output with a per-run nonce
+// (passed on stdin) and makes the run deterministic. The child gets a minimal
+// environment (PATH, a private temp dir as cwd/TMPDIR, and the Windows system
+// variables when present), so benchmark keys never reach suite code. This is NOT
+// a security sandbox: suite code can still use node:fs and friends (#1532).
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { buildChildSource, harnessFor, PHASE, RESULTS, PROBE_NAME } from './harness.mjs';
+import { implShape } from './identity.mjs';
 
 export const RUN_STATUS = Object.freeze({
   completed: 'completed',
@@ -40,79 +50,38 @@ export const RUN_STATUS = Object.freeze({
 });
 
 export const DEFAULT_TIMEOUT_MS = 8000;
-const PHASE = '__AQE_PHASE__';
-const RESULTS = '__AQE_RESULTS__';
+/** The harness source (with placeholder binding names), kept for reference and tests. */
+export const HARNESS = harnessFor('x');
+// ECMAScript line terminators, as V8 and TypeScript count them.
+export const LINE_BREAK = /\r\n|[\n\r\u2028\u2029]/;
 
-// Zero-dependency instrumented harness. test/it record pass/fail independently
-// (a throwing test does not abort the rest); matcher failures throw a tagged
-// AssertionError so the parent can tell an assertion from any other throw.
-export const HARNESS = `
-import { writeSync as __aqeWrite } from 'node:fs';
-class AssertionError extends Error { constructor(m){ super(m || 'assertion failed'); this.name = 'AssertionError'; } }
-const __R = []; const __P = []; let __before = [];
-const __kind = (e) => (e && (e.name === 'AssertionError' || e.code === 'ERR_ASSERTION')) ? 'assertion' : 'exception';
-function __run(name, fn) {
-  const slot = __R.length; __R.push({ name: String(name), outcome: 'pending' });
-  let r;
-  try { for (const b of __before) b(); r = fn(); }
-  catch (e) { __R[slot].outcome = __kind(e); return; }
-  if (r && typeof r.then === 'function') {
-    __P.push(Promise.resolve(r).then(() => { __R[slot].outcome = 'pass'; }, (e) => { __R[slot].outcome = __kind(e); }));
-  } else { __R[slot].outcome = 'pass'; }
+const PASS_ENV = ['SystemRoot', 'windir'];
+function childEnv(dir) {
+  const env = { PATH: process.env.PATH || '' };
+  for (const k of PASS_ENV) if (process.env[k]) env[k] = process.env[k];
+  if (dir) { env.TMPDIR = dir; env.TMP = dir; env.TEMP = dir; }
+  else for (const k of ['TMPDIR', 'TMP', 'TEMP']) if (process.env[k]) env[k] = process.env[k];
+  return env;
 }
-function test(n, fn) { __run(n, fn); }
-function it(n, fn) { __run(n, fn); }
-function describe(_n, fn) { const s = __before.slice(); try { fn(); } finally { __before = s; } }
-function beforeEach(fn) { __before.push(fn); }
-function afterEach() {}
-const __fail = (m) => { throw new AssertionError(m); };
-const __eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-function expect(actual) { return {
-  toBe(e) { if (actual !== e) __fail('expected ' + e + ' got ' + actual); },
-  toEqual(e) { if (!__eq(actual, e)) __fail('toEqual'); },
-  toStrictEqual(e) { if (!__eq(actual, e)) __fail('toStrictEqual'); },
-  toThrow() { let t = false; try { actual(); } catch { t = true; } if (!t) __fail('expected throw'); },
-  toBeTruthy() { if (!actual) __fail('expected truthy'); },
-  toBeFalsy() { if (actual) __fail('expected falsy'); },
-  toBeCloseTo(e, d = 2) { if (!(Math.abs(actual - e) < Math.pow(10, -d) / 2)) __fail('toBeCloseTo'); },
-  toBeNaN() { if (!Number.isNaN(actual)) __fail('toBeNaN'); },
-  get not() { return {
-    toBe(e) { if (actual === e) __fail('expected not ' + e); },
-    toEqual(e) { if (__eq(actual, e)) __fail('not.toEqual'); },
-    toThrow() { let t = false; try { actual(); } catch { t = true; } if (t) __fail('expected no throw'); },
-  }; },
-}; }
-function assert(c, m) { if (!c) __fail(m); }
-assert.equal = (a, b) => { if (a !== b) __fail(a + ' !== ' + b); };
-assert.strictEqual = assert.equal;
-assert.deepEqual = (a, b) => { if (!__eq(a, b)) __fail('deepEqual'); };
-assert.deepStrictEqual = assert.deepEqual;
-assert.throws = (fn) => { let t = false; try { fn(); } catch { t = true; } if (!t) __fail('expected throw'); };
-assert.ok = (c, m) => { if (!c) __fail(m); };
-`;
 
 /**
  * Run a test file against an implementation in a fresh child process.
- * @returns {{ status: string, results: Array<{name:string,outcome:string}>, detail: string, exitCode: number|null, signal: string|null }}
+ * A declarations-only implementation is loaded as const bindings (#1529), so the
+ * suite cannot reassign it; anything else is loaded as written.
+ * @returns {{ status: string, results: object[], detail: string, exitCode: number|null, signal: string|null }}
  */
-export function runSuite({ impl, tests, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+export function runSuite({ impl, tests, timeoutMs = DEFAULT_TIMEOUT_MS, probeName = PROBE_NAME }) {
   const dir = mkdtempSync(join(tmpdir(), 'qe-run-'));
   const file = join(dir, 'case.mjs');
-  const src = [
-    HARNESS,
-    `__aqeWrite(1, '\\n${PHASE}impl\\n');`,
-    String(impl ?? ''),
-    `;__aqeWrite(1, '\\n${PHASE}tests\\n');`,
-    String(tests ?? ''),
-    `;__aqeWrite(1, '\\n${PHASE}settle\\n');`,
-    'await Promise.all(__P);',
-    `__aqeWrite(1, '\\n${RESULTS}' + JSON.stringify(__R) + '\\n');`,
-    '',
-  ].join('\n');
+  const nonce = randomBytes(12).toString('hex');
+  let shape = null;
+  try { shape = implShape(impl); } catch { shape = null; }
+  const { head, src } = buildChildSource({ impl, tests, suffix: randomBytes(4).toString('hex'), probeName, lineBreak: LINE_BREAK,
+    implNames: shape?.declarationsOnly ? shape.names : null, sealNames: shape?.names ?? null });
   try {
     writeFileSync(file, src);
-    const r = spawnSync(process.execPath, [file], { encoding: 'utf8', timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 });
-    return classifyChild(r, { impl, tests, dir });
+    const r = spawnSync(process.execPath, [file], { encoding: 'utf8', timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, cwd: dir, env: childEnv(dir), input: nonce });
+    return relativizeSites(classifyChild(r, { impl, tests, dir, nonce }), head.split(LINE_BREAK).length, String(tests ?? '').split(LINE_BREAK).length);
   } catch (e) {
     return outcome(RUN_STATUS.runnerError, `spawn failed: ${e?.message || e}`, null, null);
   } finally {
@@ -121,7 +90,7 @@ export function runSuite({ impl, tests, timeoutMs = DEFAULT_TIMEOUT_MS }) {
 }
 
 /** Classify a spawnSync result into a run status (exported for unit tests). */
-export function classifyChild(r, { impl, tests, dir } = {}) {
+export function classifyChild(r, { impl, tests, dir, nonce = '' } = {}) {
   const exitCode = typeof r.status === 'number' ? r.status : null;
   const signal = r.signal || null;
   const stderr = String(r.stderr || '').slice(0, 400);
@@ -130,9 +99,13 @@ export function classifyChild(r, { impl, tests, dir } = {}) {
   }
   if (r.error) return outcome(RUN_STATUS.runnerError, `spawn error: ${r.error.message}`, exitCode, signal);
 
-  const lines = String(r.stdout || '').split('\n');
-  const phases = lines.filter((l) => l.startsWith(PHASE)).map((l) => l.slice(PHASE.length));
-  const resultLine = lines.filter((l) => l.startsWith(RESULTS)).pop();
+  const lines = String(r.stdout || '').split(/\r?\n/);
+  // Only nonce-authenticated markers count; exactly one results line is accepted.
+  const phases = lines.filter((l) => l.startsWith(PHASE + nonce)).map((l) => l.slice(PHASE.length + nonce.length));
+  const resultLines = lines.filter((l) => l.startsWith(RESULTS));
+  if (resultLines.length > 1) return outcome(RUN_STATUS.runnerError, `${resultLines.length} results lines (only the harness may report)`, exitCode, signal);
+  if (resultLines.length === 1 && !resultLines[0].startsWith(RESULTS + nonce)) return outcome(RUN_STATUS.runnerError, 'unauthenticated results line', exitCode, signal);
+  const resultLine = resultLines[0] ? RESULTS + resultLines[0].slice(RESULTS.length + nonce.length) : undefined;
   const last = phases[phases.length - 1];
 
   if (resultLine && exitCode === 0 && !signal) {
@@ -151,7 +124,8 @@ export function classifyChild(r, { impl, tests, dir } = {}) {
   // Exit 13 = Node's "unsettled top-level await": a test promise never resolved.
   if (last === 'settle' && exitCode === 13) return outcome(RUN_STATUS.suiteError, 'async tests never settled', exitCode, signal);
   if (last === 'settle') return outcome(RUN_STATUS.runnerError, `missing results line (exit ${exitCode})`, exitCode, signal);
-  if (phases.length === 0 && /SyntaxError/.test(stderr) && dir) {
+  // A module that does not parse (or overflows the parser's stack) never reaches a phase.
+  if (phases.length === 0 && /SyntaxError|Maximum call stack size exceeded/.test(stderr) && dir) {
     // The combined module did not parse. Attribute it by checking each part alone.
     if (!parses(String(impl ?? ''), dir, 'impl')) return outcome(RUN_STATUS.implSyntax, `implementation does not parse: ${firstErrorLine(stderr)}`, exitCode, signal);
     if (!parses(String(tests ?? ''), dir, 'tests')) return outcome(RUN_STATUS.suiteSyntax, `test file does not parse: ${firstErrorLine(stderr)}`, exitCode, signal);
@@ -164,7 +138,7 @@ export function classifyChild(r, { impl, tests, dir } = {}) {
 function parses(code, dir, name) {
   const f = join(dir, `${name}-check.mjs`);
   writeFileSync(f, code);
-  const r = spawnSync(process.execPath, ['--check', f], { encoding: 'utf8', timeout: DEFAULT_TIMEOUT_MS });
+  const r = spawnSync(process.execPath, ['--check', f], { encoding: 'utf8', timeout: DEFAULT_TIMEOUT_MS, env: childEnv(dir) });
   return r.status === 0;
 }
 
@@ -178,5 +152,18 @@ function outcome(status, detail, exitCode, signal) {
   return { status, results: [], detail, exitCode, signal };
 }
 
-/** Stable per-test identity: registration index + name (names may repeat). */
-export function testKey(r, i) { return `${i}:${r.name}`; }
+// Child sites are absolute lines of case.mjs, whose implementation part differs
+// between the reference and a mutant. Re-base them on the test file (line 1 =
+// first test-file line); a site outside the test file becomes null.
+function relativizeSites(run, firstTestLine, testLines) {
+  const rel = (site) => {
+    if (!Array.isArray(site)) return null;
+    const line = site[0] - firstTestLine + 1;
+    return line >= 1 && line <= testLines ? [line, site[1]] : null;
+  };
+  for (const t of run.results) {
+    t.site = rel(t.site);
+    t.hooks = Array.isArray(t.hooks) ? t.hooks.map((h) => ({ ...h, site: rel(h?.site), src: h?.src ?? null })) : [];
+  }
+  return run;
+}

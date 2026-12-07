@@ -66,6 +66,7 @@ const QUALITY_BAR = Number(opt('--bar', '0.8'));            // "clears the bar" 
 const SAMPLES = opt('--samples', 'all');
 const POLICIES = opt('--policies', 'p1,p2,p3').split(',');
 const OUT = opt('--out', null);
+const KEEP_COMPLETIONS = flag('--keep-completions'); // store completion text for offline regrade (regrade.mjs)
 const tasks = selectTasks(opt('--tasks', 'all'));
 
 const WORKER_KEY = process.env.COG_QE_BENCH_WORKER_KEY || '';
@@ -116,7 +117,7 @@ async function main() {
 
   const report = await runBench({
     tasks, policies: POLICIES, client, mode, samples: SAMPLES, qualityBar: QUALITY_BAR, escalateBar: ESCALATE_BAR,
-    maxCost: MAX_COST, keys: { worker: WORKER_KEY, judge: JUDGE_KEY }, revision: gitRevision(), mock: mode === 'mock',
+    maxCost: MAX_COST, keys: { worker: WORKER_KEY, judge: JUDGE_KEY }, revision: gitRevision(), mock: mode === 'mock', keepCompletions: KEEP_COMPLETIONS,
     onTask: (task, _perPolicy, pick, entry) => printTaskTable(task, entry, pick),
   });
   if (Object.keys(report.resolvedModels).length) log(`\nresolved models: ${Object.entries(report.resolvedModels).map(([t, m]) => `${t}→${m}`).join('  ')}`);
