@@ -6,7 +6,7 @@
  * children, and get the project as AQE_PROJECT_ROOT.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { NPX_NEUTRAL_DIR_PREFIX, prepareOwnCliRun, type OwnCliInvocation } from '../../../src/mcp/own-cli-invocation.js';
@@ -110,6 +110,21 @@ describe('prepareOwnCliRun (#1534)', () => {
     expect('AQE_CONFIG_ROOT' in none.env).toBe(false);
     none.cleanup();
   });
+
+  it.runIf(process.platform !== 'win32' && process.getuid?.() !== 0)(
+    'cleanup never throws when the directory cannot be removed (it is left in the temp dir)',
+    () => {
+      const tmp = scratch();
+      const run = prepareOwnCliRun(npx, { projectRoot: '/p', baseEnv: {}, tmpDir: tmp });
+      chmodSync(tmp, 0o555);
+      try {
+        expect(() => run.cleanup()).not.toThrow();
+        expect(existsSync(run.cwd!)).toBe(true);
+      } finally {
+        chmodSync(tmp, 0o755);
+      }
+    },
+  );
 
   it('throws, leaving nothing behind, when the temp dir is unusable', () => {
     const missing = join(scratch(), 'does-not-exist');
