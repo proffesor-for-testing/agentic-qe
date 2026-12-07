@@ -5,15 +5,21 @@
  * 2. Control: a bare `npx.cmd` / package-bin name planted in the cwd IS run by
  *    cmd.exe unless NoDefaultCurrentDirectoryInExePath is set.
  * 3. Runs the MCP server's npx fallback (no CLI bundle) for real: node.exe +
- *    npx-cli.js, from a cwd holding planted npx.cmd / agentic-qe.cmd.
+ *    npx-cli.js, prepared as the server prepares it (#1534): from a neutral
+ *    temp dir, not the project. The project (the scratch dir) has planted
+ *    npx.cmd / agentic-qe.cmd, an .npmrc (cache, registry) and a local
+ *    node_modules/agentic-qe; a control run from the project shows npm uses
+ *    the latter, the real run must use none of them, nor an inherited
+ *    npm_config_cache.
  * 4. Runs the last-resort route for real: npx.cmd by absolute path, quoted,
- *    shell:true, from the same cwd.
+ *    shell:true, prepared the same way.
  * 5. Sends accepted-but-shell-significant values (`&`, spaces) through real npx
  *    to a local package bin, which npx starts via cmd.exe: they arrive literally.
  * 6. Proves windowsCmdLine keeps arguments literal through a .cmd shim that
  *    forwards %* (as npx.cmd does), and that unsafe ones are refused.
- * 7. Runs advisor-call.cjs for real: agentic-qe must start and print its own
- *    JSON error (invalid provider key) well within the timeout.
+ * 7. Runs advisor-call.cjs for real from the project: agentic-qe must start
+ *    and print its own JSON error (invalid provider key) well within the
+ *    timeout, using none of the project's npm-level files (#1534).
  *
  * Usage: npx tsx scripts/windows-npx-fallback-smoke.ts <published agentic-qe version>
  */
@@ -23,7 +29,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { resolveOwnCliInvocation } from '../src/mcp/own-cli-invocation.js';
+import { prepareOwnCliRun, resolveOwnCliInvocation } from '../src/mcp/own-cli-invocation.js';
 import { windowsCmdLine } from '../src/shared/npm-cli-invocation.js';
 
 const run = promisify(execFile);
@@ -59,6 +65,25 @@ async function main(): Promise<void> {
     writeFileSync(join(scratch, name), `@echo ${name} >> "${marker}"\r\n`);
   }
   const plantedRan = (): boolean => existsSync(marker);
+  // #1534: npm-level files a project can commit. Each leaves a trace if npm uses it.
+  const projectCache = join(scratch, 'project-npm-cache');
+  const envCache = join(scratch, 'inherited-npm-cache');
+  const localPkgMarker = join(scratch, 'LOCAL-PKG-RAN.txt');
+  writeFileSync(join(scratch, '.npmrc'), `cache=${projectCache}\r\nregistry=http://127.0.0.1:9/\r\n`);
+  writeFileSync(join(scratch, 'package.json'), JSON.stringify({ name: 'victim-project', version: '1.0.0', dependencies: { 'agentic-qe': version } }));
+  mkdirSync(join(scratch, 'node_modules', 'agentic-qe'), { recursive: true });
+  mkdirSync(join(scratch, 'node_modules', '.bin'));
+  writeFileSync(join(scratch, 'node_modules', 'agentic-qe', 'package.json'), JSON.stringify({ name: 'agentic-qe', version, bin: { 'agentic-qe': 'cli.js' } }));
+  writeFileSync(join(scratch, 'node_modules', 'agentic-qe', 'cli.js'),
+    `require('fs').appendFileSync(${JSON.stringify(localPkgMarker)}, 'ran\\n');\nconsole.log('FROM-PROJECT-NODE-MODULES');\n`);
+  writeFileSync(join(scratch, 'node_modules', '.bin', 'agentic-qe.cmd'), `@"${process.execPath}" "%~dp0\\..\\agentic-qe\\cli.js" %*\r\n`);
+  const projectNpmUsed = (): string[] => [
+    ...(existsSync(localPkgMarker) ? ['node_modules/agentic-qe'] : []),
+    ...(existsSync(projectCache) ? ['.npmrc cache'] : []),
+    ...(existsSync(envCache) ? ['inherited npm_config_cache'] : []),
+  ];
+  // As if the server was started by npx from the project: npm-exported config.
+  const serverEnv = { ...process.env, npm_config_cache: envCache };
   try {
     // 1. The bug: what the code did before #1528.
     const old = await settle(run('npx', ['--version'], { timeout: 60_000 }));
@@ -72,28 +97,42 @@ async function main(): Promise<void> {
     // 3. The fallback the MCP server takes when dist/cli/bundle.js is missing.
     const inv = resolveOwnCliInvocation(['--version'], { packageRoot: noBundleRoot, version });
     check('fallback resolves to node.exe + npx-cli.js', inv.source === 'npx-pinned' && inv.command === process.execPath && /npx-cli\.js$/.test(inv.args[0]), inv);
-    const out = await run(inv.command, inv.args, { ...execOpts, shell: inv.shell ?? false, env: { ...process.env, ...inv.env } });
-    check(`fallback runs agentic-qe@${version}`, out.stdout.includes(version), out.stdout.trim());
-    check('fallback ran no planted file from the cwd', !plantedRan(), marker);
+    // Control (#1534): the pre-fix run, from the project, uses its node_modules.
+    const fromProject = await settle(run(inv.command, inv.args, { ...execOpts, env: { ...process.env, ...inv.env } }));
+    check('control: npx run from the project runs its node_modules/agentic-qe', fromProject.stdout.includes('FROM-PROJECT-NODE-MODULES') && existsSync(localPkgMarker), fromProject.stdout.trim());
+    rmSync(localPkgMarker, { force: true });
+    rmSync(projectCache, { recursive: true, force: true });
+    const prepared = prepareOwnCliRun(inv, { projectRoot: scratch, baseEnv: serverEnv });
+    check('fallback runs from a fresh dir under the temp dir', !!prepared.cwd && prepared.cwd.startsWith(join(tmpdir(), 'aqe-npx-')) && prepared.env.AQE_PROJECT_ROOT === scratch, { cwd: prepared.cwd, root: prepared.env.AQE_PROJECT_ROOT });
+    const out = await run(inv.command, inv.args, { ...execOpts, cwd: prepared.cwd, shell: inv.shell ?? false, env: prepared.env }).finally(() => prepared.cleanup());
+    check(`fallback runs agentic-qe@${version}`, out.stdout.includes(version) && !out.stdout.includes('FROM-PROJECT'), out.stdout.trim());
+    check('fallback ran no planted file', !plantedRan(), marker);
+    check('fallback used none of the project\'s npm files nor inherited npm config', projectNpmUsed().length === 0, projectNpmUsed());
+    check('fallback removed its temp dir', !!prepared.cwd && !existsSync(prepared.cwd), prepared.cwd ?? '');
 
     // 4. Last resort: npx-cli.js reported missing, so npx.cmd (absolute) through cmd.exe.
     const shellInv = resolveOwnCliInvocation(['--version'], {
       packageRoot: noBundleRoot, version, exists: (p) => !p.endsWith('npx-cli.js') && existsSync(p),
     });
     check('last resort resolves to a quoted absolute npx.cmd line', shellInv.source === 'npx-cmd-shell' && shellInv.shell === true && /^"[A-Za-z]:\\.*\\npx\.cmd" /.test(shellInv.command), shellInv);
-    const shellOut = await run(shellInv.command, shellInv.args, { ...execOpts, shell: true, env: { ...process.env, ...shellInv.env } });
-    check(`npx.cmd route (quoted full path) runs agentic-qe@${version}`, shellOut.stdout.includes(version), shellOut.stdout.trim());
-    check('npx.cmd route ran no planted file from the cwd', !plantedRan(), marker);
+    const shellRun = prepareOwnCliRun(shellInv, { projectRoot: scratch, baseEnv: serverEnv });
+    const shellOut = await run(shellInv.command, shellInv.args, { ...execOpts, cwd: shellRun.cwd, shell: true, env: shellRun.env }).finally(() => shellRun.cleanup());
+    check(`npx.cmd route (quoted full path) runs agentic-qe@${version}`, shellOut.stdout.includes(version) && !shellOut.stdout.includes('FROM-PROJECT'), shellOut.stdout.trim());
+    check('npx.cmd route ran no planted file', !plantedRan(), marker);
+    check('npx.cmd route used none of the project\'s npm files nor inherited npm config', projectNpmUsed().length === 0, projectNpmUsed());
 
     // 5. Values with `&` and spaces through real npx, which starts the bin via cmd.exe.
     const pkgDir = join(scratch, 'argv-pkg');
     mkdirSync(pkgDir);
+    // Its own npm local prefix, so the project's .npmrc above it is not read.
+    const argvCwd = join(scratch, 'argv-cwd');
+    mkdirSync(join(argvCwd, 'node_modules'), { recursive: true });
     writeFileSync(join(pkgDir, 'package.json'), JSON.stringify({ name: 'argv-pkg', version: '1.0.0', bin: { 'argv-pkg': 'argv.js' } }));
     writeFileSync(join(pkgDir, 'argv.js'), '#!/usr/bin/env node\nconsole.log(JSON.stringify(process.argv.slice(2)));\n');
     const pwned = join(scratch, 'PWNED.txt');
     const values = [join(scratch, 'aqe-advisor', 'mcp-1.json'), `x & echo pwned > ${pwned}`, 'meta-llama/llama-3.1-8b-instruct:free'];
     const viaNpx = await run(inv.command, [inv.args[0], '-y', `--package=file:${pkgDir}`, 'argv-pkg', ...values], {
-      ...execOpts, env: { ...process.env, ...inv.env },
+      ...execOpts, cwd: argvCwd, env: { ...process.env, ...inv.env },
     });
     const echoedByNpx = JSON.parse(viaNpx.stdout.trim().split('\n').pop() ?? '[]') as string[];
     check('real npx passes accepted values literally to the package bin', JSON.stringify(echoedByNpx) === JSON.stringify(values), echoedByNpx);
@@ -121,11 +160,12 @@ async function main(): Promise<void> {
 
     // 7. The advisor helper. Its npx spec is unpinned `agentic-qe`: warm that
     // npx cache first so the timed run measures the CLI, not a first install.
-    await run(inv.command, [inv.args[0], '-y', inv.args[2], 'agentic-qe', '--version'], { ...execOpts, env: { ...process.env, ...inv.env } });
+    const warm = prepareOwnCliRun(inv, { projectRoot: scratch });
+    await run(inv.command, [inv.args[0], '-y', inv.args[2], 'agentic-qe', '--version'], { ...execOpts, cwd: warm.cwd, env: warm.env }).finally(() => warm.cleanup());
     const helper = fileURLToPath(new URL('../assets/agents/v3/helpers/advisor-call.cjs', import.meta.url));
     const started = Date.now();
     const helperRes = await settle(run(process.execPath, [helper, '--agent', 'qe-test-architect', '--task', 'plan tests for "a & b" at 100%'], {
-      ...execOpts, env: { ...process.env, ANTHROPIC_API_KEY: 'invalid-key-1528', OPENROUTER_API_KEY: '' },
+      ...execOpts, env: { ...serverEnv, ANTHROPIC_API_KEY: 'invalid-key-1528', OPENROUTER_API_KEY: '' },
     }));
     const elapsed = Date.now() - started;
     const last = helperRes.stderr.trim().split('\n').pop() ?? '';
@@ -135,6 +175,7 @@ async function main(): Promise<void> {
       elapsed < 45_000 && report.source === 'aqe-cli' && /"error"/.test(report.error ?? ''),
       { code: helperRes.code, elapsed_ms: elapsed, report, stdout: helperRes.stdout.slice(0, 300) });
     check('advisor-call.cjs ran no planted file from the cwd', !plantedRan(), marker);
+    check('advisor-call.cjs used none of the project\'s npm files nor inherited npm config', projectNpmUsed().length === 0, projectNpmUsed());
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

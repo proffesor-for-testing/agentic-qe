@@ -25,11 +25,18 @@
  * binary, never a .cmd shim (#1528). So it ignores a global `aqe` and a
  * separately upgraded global npm there.
  *
+ * npx never runs from the user's project (#1534): npm would apply the
+ * project's .npmrc (script-shell, registry, cache) and could run a local
+ * node_modules/agentic-qe. It runs from a fresh directory under the OS temp
+ * dir instead, without the npm_config_* variables npm exports to its children,
+ * and gets the project as AQE_PROJECT_ROOT.
+ *
  * Exits 0 with JSON on success. On failure it prints error JSON whose `source`
  * says who failed:
  *   - "advisor-call": this helper. Exit 1 (bad arguments), 4 (no provider),
  *     6 (security agent without an allowed provider), 7 (Windows: npm's
- *     npx-cli.js not found next to node), 124 (agentic-qe did not finish within
+ *     npx-cli.js not found next to node), 8 (no working directory for npx
+ *     could be created under the temp dir), 124 (agentic-qe did not finish within
  *     the timeout and was killed; `timed_out: true`), 125 (agentic-qe was
  *     killed by a signal; `signal`).
  *   - "aqe-cli": agentic-qe ran and failed; exit_code is its own exit status.
@@ -40,9 +47,9 @@
 'use strict';
 
 const { execFileSync } = require('child_process');
-const { readFileSync, writeFileSync, mkdirSync, existsSync } = require('fs');
-const { join, dirname } = require('path');
-const { tmpdir } = require('os');
+const { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, existsSync } = require('fs');
+const { join, dirname, resolve } = require('path');
+const { tmpdir, homedir } = require('os');
 
 // ============================================================================
 // Parse arguments
@@ -267,6 +274,62 @@ if (process.platform === 'win32') {
   }
 }
 
+// #1534: a global `aqe` runs no npm and keeps this cwd. npx runs from a fresh
+// directory under the temp dir; its empty node_modules makes it npm's local
+// prefix, so npm looks for no project config above it either.
+let childCwd;
+let childEnv = process.env;
+let neutralDir = null;
+function removeNeutralDir() {
+  if (neutralDir) {
+    try { rmSync(neutralDir, { recursive: true, force: true }); } catch {}
+    neutralDir = null;
+  }
+}
+
+// The project root for the CLI: AQE_PROJECT_ROOT, else the nearest directory
+// with .agentic-qe or .git (the markers findProjectRoot uses), never the temp
+// dir, the filesystem root or above them, and not a store directly in $HOME
+// above the cwd. Undefined: the CLI uses its own fallback.
+function projectRootFor(start) {
+  if (process.env.AQE_PROJECT_ROOT) return resolve(process.env.AQE_PROJECT_ROOT);
+  const from = resolve(start);
+  let home = null;
+  try { home = resolve(homedir()); } catch {}
+  for (let dir = from; dirname(dir) !== dir && dir !== resolve(tmpdir()); dir = dirname(dir)) {
+    const hasGit = existsSync(join(dir, '.git'));
+    if (existsSync(join(dir, '.agentic-qe')) && (dir !== home || dir === from || hasGit)) return dir;
+    if (hasGit) return dir;
+  }
+  return undefined;
+}
+
+if (aqeBin !== 'aqe') {
+  try {
+    neutralDir = mkdtempSync(join(tmpdir(), 'aqe-npx-'));
+    mkdirSync(join(neutralDir, 'node_modules'));
+  } catch (err) {
+    removeNeutralDir();
+    try { require('fs').unlinkSync(transcriptPath); } catch {}
+    console.error(JSON.stringify({
+      error: `Cannot create a working directory for npx under ${tmpdir()}: ${err.message}`,
+      exit_code: 8,
+      source: 'advisor-call',
+    }));
+    process.exit(8);
+  }
+  childCwd = neutralDir;
+  // npm exports its merged config, the project's .npmrc included, to every
+  // child as lowercase npm_config_*; NPM_CONFIG_* set by the user stay.
+  childEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (!key.startsWith('npm_config_')) childEnv[key] = value;
+  }
+  const projectRoot = projectRootFor(process.cwd());
+  if (projectRoot) childEnv.AQE_PROJECT_ROOT = projectRoot;
+  if (childEnv.AQE_CONFIG_ROOT) childEnv.AQE_CONFIG_ROOT = resolve(childEnv.AQE_CONFIG_ROOT);
+}
+
 cliArgs.push(
   '--transcript', transcriptPath,
   '--agent', agentName,
@@ -288,10 +351,12 @@ try {
   const result = execFileSync(aqeBin, cliArgs, {
     encoding: 'utf-8',
     timeout: TIMEOUT_MS,
+    cwd: childCwd,
     // Windows: cmd.exe (which npx uses for the package bin) must not run a
-    // same-named file from the user's project before PATH.
-    env: process.platform === 'win32' ? { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' } : process.env,
+    // same-named file from the current directory before PATH.
+    env: process.platform === 'win32' ? { ...childEnv, NoDefaultCurrentDirectoryInExePath: '1' } : childEnv,
   });
+  removeNeutralDir();
 
   // Forward the JSON result, filtering out non-JSON lines (e.g., UnifiedMemory init)
   const lines = result.split('\n');
@@ -321,6 +386,7 @@ try {
 
   process.exit(0);
 } catch (err) {
+  removeNeutralDir();
   // A timeout or a signal leaves no exit status: report that, not a made-up 1.
   const timedOut = err.code === 'ETIMEDOUT';
   const killed = !timedOut && (err.status === null || err.status === undefined) && Boolean(err.signal);

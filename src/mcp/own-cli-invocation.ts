@@ -20,12 +20,19 @@
  * the child gets NoDefaultCurrentDirectoryInExePath=1 and the MCP handler
  * validates tool input before it gets here (see validateAdvisorInput).
  *
+ * npm reads project configuration from the directory it starts in: `.npmrc`
+ * (script-shell, registry, cache) and a local `node_modules/agentic-qe` that
+ * satisfies the spec. So the npx routes never run from the user's project:
+ * {@link prepareOwnCliRun} gives them a fresh directory under the OS temp dir
+ * and passes the project explicitly as AQE_PROJECT_ROOT (#1534).
+ *
  * Also parses that CLI's output, so an MCP call returns what the CLI returns,
  * including the CLI's own JSON error when it fails (MCP-CLI parity).
  */
 
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findOnWindowsPath, npmCliInvocation, WINDOWS_NO_CWD_EXE_SEARCH, windowsCmdLine } from '../shared/npm-cli-invocation.js';
@@ -117,6 +124,77 @@ export function resolveOwnCliInvocation(cliArgs: readonly string[], options: Own
   }
   // Throws if an argument is unsafe for cmd.exe.
   return { command: windowsCmdLine(npxCmd, npxArgs), args: [], source: 'npx-cmd-shell', shell: true, env: WINDOWS_NO_CWD_EXE_SEARCH };
+}
+
+/** Prefix of the throwaway directories the npx routes run from (#1534). */
+export const NPX_NEUTRAL_DIR_PREFIX = 'aqe-npx-';
+
+export interface OwnCliRun {
+  /** Working directory for the child. Undefined on the bundle route: it keeps the server's. */
+  cwd?: string;
+  /** Complete environment for the child. */
+  env: NodeJS.ProcessEnv;
+  /** Removes the neutral directory (best effort). Safe to call more than once. */
+  cleanup(): void;
+}
+
+export interface OwnCliRunOptions {
+  /** The server's project root, passed to the CLI as AQE_PROJECT_ROOT on the npx routes. */
+  projectRoot: string;
+  /** Environment to start from. Defaults to process.env, which is never modified. */
+  baseEnv?: NodeJS.ProcessEnv;
+  /** Parent of the neutral directory. Defaults to os.tmpdir(). */
+  tmpDir?: string;
+  /** Directory a relative AQE_PROJECT_ROOT / AQE_CONFIG_ROOT is resolved against. Defaults to process.cwd(). */
+  cwd?: string;
+}
+
+/**
+ * Where and with which environment to run `cli` (#1534).
+ *
+ * The bundle route runs no npm, so it keeps the server's cwd and environment.
+ * The npx routes run from a fresh directory under the OS temp dir instead of
+ * the user's project, so npm never reads the project's `.npmrc` or resolves
+ * agentic-qe to the project's `node_modules`. That directory holds an empty
+ * `node_modules`, which makes it npm's local prefix: npm stops looking upwards
+ * there, so a `package.json` / `.npmrc` in the temp dir or above is not used
+ * either. The child environment:
+ * - drops lowercase `npm_config_*` variables. npm exports its merged
+ *   configuration, the project's `.npmrc` included, under those names to every
+ *   process it starts, so a server launched with `npx agentic-qe mcp` from the
+ *   project carries them; npx would apply them from any cwd. Settings the user
+ *   exported as `NPM_CONFIG_*` and their user/global `.npmrc` still apply.
+ * - sets AQE_PROJECT_ROOT to the server's project root, so `llm advise` finds
+ *   the project's router config, and makes a relative AQE_CONFIG_ROOT absolute.
+ */
+export function prepareOwnCliRun(cli: OwnCliInvocation, options: OwnCliRunOptions): OwnCliRun {
+  const base = options.baseEnv ?? process.env;
+  if (cli.source === 'own-bundle') {
+    return { env: cli.env ? { ...base, ...cli.env } : base, cleanup: () => {} };
+  }
+  const from = options.cwd ?? process.cwd();
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(base)) {
+    if (!key.startsWith('npm_config_')) env[key] = value;
+  }
+  env.AQE_PROJECT_ROOT = resolve(from, options.projectRoot);
+  if (env.AQE_CONFIG_ROOT) env.AQE_CONFIG_ROOT = resolve(from, env.AQE_CONFIG_ROOT);
+  Object.assign(env, cli.env);
+
+  const dir = mkdtempSync(join(options.tmpDir ?? tmpdir(), NPX_NEUTRAL_DIR_PREFIX));
+  let removed = false;
+  const cleanup = (): void => {
+    if (removed) return;
+    removed = true;
+    try { rmSync(dir, { recursive: true, force: true }); } catch { /* best effort: e.g. still in use on Windows */ }
+  };
+  try {
+    mkdirSync(join(dir, 'node_modules'));
+  } catch (err) {
+    cleanup();
+    throw err;
+  }
+  return { cwd: dir, env, cleanup };
 }
 
 /** Provider ids: the built-ins and registered ADR-127 types (provider-registry VALID_TYPE). */
