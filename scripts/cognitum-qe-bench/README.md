@@ -229,6 +229,15 @@ node scripts/cognitum-qe-bench/regrade.mjs --report run.json  # a run made with 
 It prints changed dispositions, scored rows, the qualified-mutant denominators
 and the shared-support Pareto pick under both graders.
 
+The comparison unit is one row per policy and qualified sample (#1536). Before
+any completion executes, both `--completions` and `--report` input is checked:
+a repeated policy/sample row, whether an exact copy or a conflicting one,
+rejects the whole input (exit 2) with a diagnostic naming the policy, the sample
+and the row positions, and no pick is made. Rows without a policy are still
+graded for diagnostics but never enter the comparison. `paretoPick` itself
+returns `inconclusive` with no policy when a policy has two scored rows for one
+sample.
+
 ## Tasks (v1)
 
 | Task | Oracle | Provenance |

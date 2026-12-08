@@ -67,10 +67,16 @@ export function aggregate(rows, { qualified, notAttempted = 0 }) {
  * Pareto pick on SHARED scored support: cheapest policy whose pass rate on the
  * shared samples clears `bar`; else the best one (and we say so). status is
  * "conclusive" only when every policy scored every qualified sample.
+ *
+ * #1536: the comparison unit is one scored row per (policy, sample). Support
+ * counts unique sample IDs while averages count rows, so a repeated scored key
+ * would silently reweight that sample. Such input is never picked from: the
+ * result is "inconclusive" with policy null and the repeated keys listed.
  * @param {Record<string, { qualified:number, scored:number, rows: object[] }>} perPolicy
  */
 export function paretoPick(perPolicy, bar) {
   const names = Object.keys(perPolicy);
+  const duplicates = duplicateScoredKeys(perPolicy);
   const scoredIds = (p) => new Set(perPolicy[p].rows.filter((r) => r.scored).map((r) => r.sampleId));
   const sets = Object.fromEntries(names.map((p) => [p, scoredIds(p)]));
   const support = names.length ? [...sets[names[0]]].filter((id) => names.every((p) => sets[p].has(id))) : [];
@@ -80,6 +86,15 @@ export function paretoPick(perPolicy, bar) {
     const [a, b] = [names[i], names[j]];
     const shared = [...sets[a]].filter((id) => sets[b].has(id)).length;
     pairs.push({ a, b, shared, qualified, status: qualified > 0 && shared === qualified ? 'complete' : 'inconclusive' });
+  }
+  if (duplicates.length) {
+    const dupPolicies = new Set(duplicates.map((d) => d.policy));
+    for (const pr of pairs) if (dupPolicies.has(pr.a) || dupPolicies.has(pr.b)) pr.status = 'inconclusive';
+    return {
+      status: 'inconclusive', policy: null, clearedBar: false, bar, support: support.length, qualified,
+      reason: `duplicate scored rows: ${duplicates.map((d) => `${d.policy}/${d.sampleId}×${d.count}`).join(', ')} (one row per policy and sample)`,
+      duplicates, pairs,
+    };
   }
   if (!support.length) {
     return { status: 'inconclusive', policy: null, clearedBar: false, bar, support: 0, qualified, reason: 'no shared scored support', pairs };
@@ -125,6 +140,17 @@ export function readReport(report) {
     })),
     notes: [...(report.notes || []), `${v} record read as LEGACY: fixtures were not qualified and runner/setup errors may have been scored as kills; unavailable outcomes cannot be recovered from this schema.`],
   };
+}
+
+/** Scored (policy, sampleId) keys that occur more than once. */
+export function duplicateScoredKeys(perPolicy) {
+  const out = [];
+  for (const [policy, a] of Object.entries(perPolicy)) {
+    const counts = new Map();
+    for (const r of a.rows || []) if (r.scored) counts.set(r.sampleId, (counts.get(r.sampleId) || 0) + 1);
+    for (const [sampleId, count] of counts) if (count > 1) out.push({ policy, sampleId, count });
+  }
+  return out;
 }
 
 function bump(o, k) { o[k] = (o[k] || 0) + 1; }
