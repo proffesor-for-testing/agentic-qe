@@ -6,6 +6,7 @@
 // is honest about HOW each number was earned.
 import { runSuite, RUN_STATUS } from './execute.mjs';
 import { analyzeSuite, identify, IDENTITY_ISSUE } from './identity.mjs';
+import { assessLifecycle } from './lifecycle.mjs';
 
 export const PROVENANCE = {
   execution: 'oracle:test-exec',
@@ -49,7 +50,14 @@ export const PROVENANCE = {
 // Both registration dispositions earn NO kill credit and stay in the fixed
 // qualified-mutant denominator. They are limitations of the SUBMITTED suite, so
 // the row stays scored:true (unlike runner/grader infrastructure faults).
-export const MUTATION_GRADER_REVISION = 'mutation-identity.v1';
+//
+// #1542 — lifecycle. The supported subset is a synchronous beforeEach
+// (lib/lifecycle.mjs). A suite that uses afterEach, beforeAll, afterAll or async
+// setup — statically anywhere in the executed text, or at runtime in ANY child —
+// is decided as `unsupported_lifecycle`: scored, zero validity and zero kills, with
+// a diagnostic naming the hook. It stays in the scored denominator, like
+// invalid_suite. Only grader-side faults on the reference (unscored) take precedence.
+export const MUTATION_GRADER_REVISION = 'mutation-identity-lifecycle.v2';
 
 export const MUTANT_DISPOSITION = Object.freeze({
   killed: 'killed',
@@ -67,6 +75,7 @@ export const ROW_OUTCOME = Object.freeze({
   scored: 'scored',               // suite ran on the reference; mutation score computed
   noCode: 'no_code',              // model emitted no test code (instruction failure)
   invalidSuite: 'invalid_suite',  // generated suite malformed / crashed on the known-good fixture
+  unsupportedLifecycle: 'unsupported_lifecycle', // suite uses a lifecycle hook the grader does not execute (#1542)
   emptySuite: 'empty_suite',      // generated suite declared zero tests
   noValidTests: 'no_valid_tests', // every test failed on the reference
   invalidFixture: 'invalid_fixture', // the fixture itself failed (should be caught by qualification)
@@ -117,7 +126,15 @@ export function executeMutationSuite({ testCode, correctImpl, mutants, timeoutMs
     if (raw.status !== RUN_STATUS.suiteSyntax) { onRef = raw; execCode = runCode; analysis = { ok: false, reason: 'instrumented suite did not parse' }; }
   }
   const refFail = referenceFailure(onRef);
-  if (refFail) return { final: { ...base, pass: 0, score: refFail.scored ? 0 : null, validity: refFail.scored ? 0 : null, emitted: true, killed: 0, ...refFail } };
+  if (refFail && !refFail.scored) return { final: { ...base, pass: 0, score: null, validity: null, emitted: true, killed: 0, ...refFail } };
+  // #1542: decided on the text actually executed (after truncation / raw fallback) and the reference run.
+  const unsupported = (runs) => {
+    const life = assessLifecycle(runCode, runs);
+    return life ? { final: unsupportedLifecycleRow(base, life, onRef) } : null;
+  };
+  const early = unsupported(onRef.status === RUN_STATUS.completed ? [{ source: 'reference', run: onRef }] : []);
+  if (early) return early;
+  if (refFail) return { final: { ...base, pass: 0, score: 0, validity: 0, emitted: true, killed: 0, ...refFail } };
 
   const total = onRef.results.length;
   if (total === 0) return { final: { ...base, pass: 0, score: 0, validity: 0, emitted: true, scored: true, outcome: ROW_OUTCOME.emptySuite, killed: 0, detail: 'suite declared no test cases (an empty suite is never a pass)' } };
@@ -127,7 +144,19 @@ export function executeMutationSuite({ testCode, correctImpl, mutants, timeoutMs
   // only if it has the same identity and passes in BOTH runs.
   const onRefRepeat = run(correctImpl);
   const mutantRuns = mutants.map((m) => ({ id: m.id || m.op || 'mutant', run: run(m.impl) }));
+  // A hook registered or made async only on some path (e.g. only under a mutant) still decides the row.
+  const late = unsupported([{ source: 'reference', run: onRef }, { source: 'reference-repeat', run: onRefRepeat },
+    ...mutantRuns.map(({ id, run: r }) => ({ source: `mutant:${id}`, run: r }))]);
+  if (late) return late;
   return { base, onRef, onRefRepeat, analysis, mutantRuns };
+}
+
+function unsupportedLifecycleRow(base, life, onRef) {
+  const reference = onRef.status === RUN_STATUS.completed
+    ? { status: onRef.status, tests: onRef.results.length, bodiesPassed: onRef.results.filter((r) => r.outcome === 'pass').length }
+    : { status: onRef.status };
+  return { ...base, pass: 0, score: 0, validity: 0, emitted: true, scored: true, outcome: ROW_OUTCOME.unsupportedLifecycle, killed: 0,
+    lifecycle: { ...life, reference }, detail: life.detail };
 }
 
 /** Score executed evidence with a join strategy (identity for the benchmark). */

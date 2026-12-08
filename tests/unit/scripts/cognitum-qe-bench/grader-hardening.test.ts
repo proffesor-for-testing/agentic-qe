@@ -157,7 +157,8 @@ describe('#1529 review: forged evidence earns no credit (real children)', { time
   });
 
   it('only one nonce-authenticated results line is accepted', () => {
-    const ok = { status: 0, signal: null, stderr: '', stdout: '__AQE_PHASE__Nsettle\n__AQE_RESULTS__N[{"name":"a","outcome":"pass"}]\n' };
+    // #1542: a completed run carries exactly one authenticated lifecycle line next to its results line.
+    const ok = { status: 0, signal: null, stderr: '', stdout: '__AQE_PHASE__Nsettle\n__AQE_LIFECYCLE__N{"n":0,"uses":[]}\n__AQE_RESULTS__N[{"name":"a","outcome":"pass"}]\n' };
     expect(classifyChild(ok, { nonce: 'N' }).status).toBe(RUN_STATUS.completed);
     expect(classifyChild({ ...ok, stdout: ok.stdout + '__AQE_RESULTS__N[]\n' }, { nonce: 'N' }).status).toBe(RUN_STATUS.runnerError);
     expect(classifyChild({ ...ok, stdout: ok.stdout.replace(/__AQE_RESULTS__N/, '__AQE_RESULTS__X') }, { nonce: 'N' }).status).toBe(RUN_STATUS.runnerError);

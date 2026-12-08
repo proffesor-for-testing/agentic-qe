@@ -54,7 +54,9 @@ export async function runBench(opts) {
       if (notAttempted) report.notes.push(`cap $${maxCost} reached — ${notAttempted} ${task.id}/${p} sample(s) NOT ATTEMPTED (counted as unavailable)`);
       // Record a grader revision only when that grader actually decided a row.
       for (const r of rows) if (r.graderRevision) report.graders.mutation = r.graderRevision;
-      perPolicy[p] = { ...aggregate(rows, { qualified: fx.qualifiedSamples.length, notAttempted }), assigned: n, rows: rows.map((r) => publicRow(r, keepCompletions)) };
+      // #1542: suites with unsupported lifecycle hooks stay scored (zero credit) and are counted next to the assigned rows.
+      const unsupportedLifecycle = rows.filter((r) => r.outcome === 'unsupported_lifecycle').length;
+      perPolicy[p] = { ...aggregate(rows, { qualified: fx.qualifiedSamples.length, notAttempted }), assigned: n, unsupportedLifecycle, rows: rows.map((r) => publicRow(r, keepCompletions)) };
     }
     const pick = paretoPick(perPolicy, qualityBar);
     const firstRow = perPolicy[policies[0]]?.rows?.[0];
@@ -157,6 +159,7 @@ async function finalize(ctx, task, sample, calls, escalated) {
     validity: scored && typeof graded.validity === 'number' ? graded.validity : null,
     emitted: typeof graded.emitted === 'boolean' ? graded.emitted : null,
     dispositionCounts: graded.dispositionCounts ?? null, identity: graded.identity ?? null, graderRevision: graded.graderRevision ?? null,
+    lifecycle: graded.lifecycle ?? null,
     mutantOutcomes: graded.mutantOutcomes ?? null, completion: last.ok ? last.text : null,
     resolvedModel: last.resolvedModel, requestId: last.requestId,
     calls: calls.map((c) => ({ tier: c.tier, ok: !!c.ok, model: c.resolvedModel, requestId: c.requestId, priceUsd: round6(c.priceUsd || 0) })),
@@ -169,6 +172,7 @@ function publicRow(r, keepCompletion) {
     sampleId: r.sampleId, scored: r.scored, reason: r.reason, pass: r.pass, outcome: r.outcome, score: r.score, validity: r.validity,
     emitted: r.emitted, dispositionCounts: r.dispositionCounts,
     ...(r.identity ? { identity: r.identity } : {}),
+    ...(r.lifecycle ? { lifecycle: r.lifecycle } : {}),
     ...(r.mutantOutcomes ? { mutantOutcomes: r.mutantOutcomes.map((m) => ({ id: m.id, disposition: m.disposition, evidence: m.evidence, ...(m.registration ? { registration: m.registration } : {}) })) } : {}),
     ...(keepCompletion && r.completion != null ? { completion: r.completion } : {}),
     costUsd: round6(r.costUsd), latencyMs: Math.round(r.latencyMs),

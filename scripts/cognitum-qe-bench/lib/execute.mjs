@@ -19,6 +19,11 @@
 //   runner_error     anything else: signal, missing results, spawn failure,
 //                    non-zero exit after results — never evidence of behaviour
 //
+// #1542 — a completed run also carries `lifecycle` ({ n, uses: [{ hook, reason, site }] }):
+// the unsupported lifecycle uses the harness recorded (lib/lifecycle.mjs). Exactly
+// one nonce-authenticated lifecycle line must accompany the results line, or the
+// run is a runner_error; lines without the nonce are ignored.
+//
 // Per-test outcomes (only meaningful when status === 'completed'):
 //   pass | assertion (a harness matcher / AssertionError failed) |
 //   exception (the test body threw something else — e.g. the code under test
@@ -36,7 +41,7 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { buildChildSource, harnessFor, PHASE, RESULTS, PROBE_NAME } from './harness.mjs';
+import { buildChildSource, harnessFor, PHASE, RESULTS, LIFECYCLE, PROBE_NAME } from './harness.mjs';
 import { implShape } from './identity.mjs';
 
 export const RUN_STATUS = Object.freeze({
@@ -109,10 +114,14 @@ export function classifyChild(r, { impl, tests, dir, nonce = '' } = {}) {
   const last = phases[phases.length - 1];
 
   if (resultLine && exitCode === 0 && !signal) {
+    const lifeLines = lines.filter((l) => l.startsWith(LIFECYCLE + nonce));
+    if (lifeLines.length !== 1) return outcome(RUN_STATUS.runnerError, `${lifeLines.length} lifecycle lines (expected exactly one from the harness)`, exitCode, signal);
     try {
       const results = JSON.parse(resultLine.slice(RESULTS.length));
+      const lifecycle = JSON.parse(lifeLines[0].slice(LIFECYCLE.length + nonce.length));
+      if (!Array.isArray(results) || !lifecycle || !Array.isArray(lifecycle.uses)) throw new Error('shape');
       if (results.some((t) => t.outcome === 'pending')) return outcome(RUN_STATUS.suiteError, 'async tests never settled', exitCode, signal);
-      return { ...outcome(RUN_STATUS.completed, `${results.length} test(s) executed`, exitCode, signal), results };
+      return { ...outcome(RUN_STATUS.completed, `${results.length} test(s) executed`, exitCode, signal), results, lifecycle };
     } catch {
       return outcome(RUN_STATUS.runnerError, 'unparseable results line', exitCode, signal);
     }
@@ -165,5 +174,6 @@ function relativizeSites(run, firstTestLine, testLines) {
     t.site = rel(t.site);
     t.hooks = Array.isArray(t.hooks) ? t.hooks.map((h) => ({ ...h, site: rel(h?.site), src: h?.src ?? null })) : [];
   }
+  if (run.lifecycle) run.lifecycle = { n: run.lifecycle.n, uses: run.lifecycle.uses.map((u) => ({ ...u, site: rel(u?.site) })) };
   return run;
 }

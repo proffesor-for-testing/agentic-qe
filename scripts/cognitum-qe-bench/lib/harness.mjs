@@ -19,6 +19,11 @@
 //         false when not capturable; '' when the callback reads none
 //   hooks active beforeEach hooks as { site, src, data }
 //   async the callback returned a thenable
+// #1542 — the supported lifecycle subset is a SYNCHRONOUS beforeEach (lib/lifecycle.mjs).
+// afterEach, beforeAll and afterAll are never executed; each registration is
+// recorded instead, as is every beforeEach that returns a thenable (its rejection
+// is observed so it cannot crash the child) or declares a `done` parameter. The
+// records go out on a nonce-authenticated lifecycle line just before the results.
 // Determinism: Math.random is a fixed-seed PRNG per test (AsyncLocalStorage, so
 // awaits keep their own stream), Date is frozen, setTimeout runs on a virtual
 // clock, the RegExp legacy statics are reset before each test, stack traces are
@@ -28,6 +33,7 @@
 // source (and the harness's), so a test cannot compare source text.
 export const PHASE = '__AQE_PHASE__';
 export const RESULTS = '__AQE_RESULTS__';
+export const LIFECYCLE = '__AQE_LIFECYCLE__';
 export const PROBE_NAME = '__aqeProbe';
 
 const TEMPLATE = `
@@ -145,7 +151,7 @@ function __hRun(name, fn, prov, probe) {
     hooks: __hBefore.map((h) => ({ site: h.site, src: h.src, data: __hSnap(h.probe) })) };
   __hR.push(rec);
   let r;
-  try { r = __hStore.run({ rng: __hRng(7) }, () => { __hApply(__hRxExec, __hRxEmpty, ['']); for (const b of __hBefore) (0, b.fn)(); return fn(); }); }
+  try { r = __hStore.run({ rng: __hRng(7) }, () => { __hApply(__hRxExec, __hRxEmpty, ['']); for (const b of __hBefore) __hRunHook(b); return fn(); }); }
   catch (e) { rec.outcome = __hKind(e); return; }
   if (r && typeof r.then === 'function') {
     rec.async = true;
@@ -166,8 +172,28 @@ function __hEach(table) {
 }
 test.each = __hEach; it.each = __hEach;
 function describe(_n, fn) { const s = __hBefore.slice(); try { fn(); } finally { __hBefore = s; } }
-function beforeEach(fn, ...rest) { __hBefore.push({ fn, site: __hSite(beforeEach), src: __hSrc(fn), probe: __hProbe(rest) }); }
-function afterEach() {}
+// Unsupported lifecycle uses (#1542): capped list + total count, deduplicated by hook/reason/site.
+const __hLife = []; const __hLifeSeen = new Set(); let __hLifeN = 0;
+function __hLifeNote(hook, reason, site) {
+  const k = hook + '|' + reason + '|' + (site ? site.join(':') : '-');
+  if (__hLifeSeen.has(k)) return; __hLifeSeen.add(k); __hLifeN += 1;
+  if (__hLife.length < 32) __hLife.push({ hook, reason, site });
+}
+function beforeEach(fn, ...rest) {
+  const site = __hSite(beforeEach);
+  try { if (typeof fn === 'function' && fn.length > 0) __hLifeNote('beforeEach', 'callback takes a parameter (done-style setup)', site); } catch {}
+  __hBefore.push({ fn, site, src: __hSrc(fn), probe: __hProbe(rest) });
+}
+function __hRunHook(b) {
+  const r = (0, b.fn)();
+  if (r !== null && (typeof r === 'object' || typeof r === 'function') && typeof r.then === 'function') {
+    __hLifeNote('beforeEach', 'returned a thenable (async setup)', b.site);
+    try { Promise.resolve(r).then(undefined, () => {}); } catch {}
+  }
+}
+function afterEach() { __hLifeNote('afterEach', 'teardown is not executed', __hSite(afterEach)); }
+function afterAll() { __hLifeNote('afterAll', 'teardown is not executed', __hSite(afterAll)); }
+function beforeAll() { __hLifeNote('beforeAll', 'suite-level setup is not executed', __hSite(beforeAll)); }
 const __hFail = (m) => { throw new AssertionError(m); };
 const __hEq = (a, b) => __hJstr(a) === __hJstr(b);
 function expect(actual) { return {
@@ -223,6 +249,6 @@ export function buildChildSource({ impl, tests, suffix, implNames = null, sealNa
   const implFirst = probe.pre.split(lineBreak).length;
   const testsFirst = probe.head.split(lineBreak).length;
   const { head } = build(harnessFor(suffix, probeName, implFirst, testsFirst));
-  const src = head + [String(tests ?? ''), n(`;__hEmit('${PHASE}', 'settle');`), n('await Promise.all(__hP);'), n(`__hEmit('${RESULTS}', __hJstr(__hR));`), ''].join('\n');
+  const src = head + [String(tests ?? ''), n(`;__hEmit('${PHASE}', 'settle');`), n('await Promise.all(__hP);'), n(`__hEmit('${LIFECYCLE}', __hJstr({ n: __hLifeN, uses: __hLife }));`), n(`__hEmit('${RESULTS}', __hJstr(__hR));`), ''].join('\n');
   return { head, src };
 }
