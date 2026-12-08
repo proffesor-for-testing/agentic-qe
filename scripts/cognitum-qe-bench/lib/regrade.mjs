@@ -5,8 +5,89 @@
 // join and with the stable-identity join. No model calls, no spend. The summary
 // reports changed dispositions, scored rows, the qualified-mutant denominators
 // and the shared-support Pareto comparison under both graders.
+//
+// #1536 — the comparison unit is ONE row per (policy, qualified sample). Both
+// input paths (--completions arrays and --report run-records) are normalized
+// here and pass the same preflight BEFORE any completion executes: a repeated
+// comparison key, identical or conflicting, rejects the whole input with a
+// RegradeInputError naming the policy, sample and source row positions.
+// Completion-only rows (no policy) and rows for unqualified samples are not
+// comparison keys: they stay listed for diagnostics and outside the pick.
 import { executeMutationSuite, scoreMutationExecution, JOIN, MUTATION_GRADER_REVISION } from './grade.mjs';
 import { paretoPick } from './report.mjs';
+
+export class RegradeInputError extends Error {
+  /** @param {string} message @param {{ code: string, duplicates?: object[], problems?: string[] }} details */
+  constructor(message, details) {
+    super(message);
+    this.name = 'RegradeInputError';
+    this.code = details.code;
+    this.duplicates = details.duplicates ?? [];
+    this.problems = details.problems ?? [];
+  }
+}
+
+const NOT_OBJECT = Symbol('not-an-object');
+
+/** Normalize a `--completions` array; every row records its source position. */
+export function completionsFromArray(list, source = 'completions') {
+  if (!Array.isArray(list)) throw new RegradeInputError(`${source} must be a JSON array of { sampleId, text, policy?, label?, costUsd? }`, { code: 'invalid_input' });
+  return list.map((c, i) => (c && typeof c === 'object' && !Array.isArray(c) ? { ...c, source: `${source}[${i}]` } : { [NOT_OBJECT]: true, source: `${source}[${i}]` }));
+}
+
+/** Normalize a bench run-record stored with --keep-completions. */
+export function completionsFromReport(report) {
+  const tasks = Array.isArray(report?.perTask) ? report.perTask : [];
+  const ti = tasks.findIndex((t) => t?.task === 'test-generation');
+  if (ti < 0) throw new RegradeInputError('report has no test-generation task', { code: 'invalid_input' });
+  const out = [];
+  for (const [policy, a] of Object.entries(tasks[ti].perPolicy || {})) {
+    (a?.rows || []).forEach((row, j) => {
+      if (typeof row?.completion === 'string') out.push({ sampleId: row.sampleId, policy, label: policy, text: row.completion, costUsd: row.costUsd || 0, source: `perTask[${ti}].perPolicy[${JSON.stringify(policy)}].rows[${j}]` });
+    });
+  }
+  if (!out.length) throw new RegradeInputError('report rows carry no completion text (run the bench with --keep-completions)', { code: 'invalid_input' });
+  return out;
+}
+
+/**
+ * Shared preflight (#1536). Pure: executes nothing. Validates row shape and
+ * finds repeated comparison keys (policy + qualified sample).
+ * @returns {{ ok: boolean, problems: string[], duplicates: Array<{ policy: string, sampleId: string, rows: string[], identical: boolean }> }}
+ */
+export function preflightCompletions({ samples, completions }) {
+  const problems = [];
+  if (!Array.isArray(completions)) return { ok: false, problems: ['completions must be an array'], duplicates: [] };
+  const qualified = new Set(samples.map((s) => s.id));
+  const keys = new Map();
+  completions.forEach((c, i) => {
+    const at = c?.source ?? `completions[${i}]`;
+    if (!c || typeof c !== 'object' || c[NOT_OBJECT]) { problems.push(`${at}: not an object`); return; }
+    if (typeof c.sampleId !== 'string' || !c.sampleId) problems.push(`${at}: sampleId must be a non-empty string`);
+    if (typeof c.text !== 'string') problems.push(`${at}: text must be a string`);
+    if (c.policy != null && (typeof c.policy !== 'string' || !c.policy)) problems.push(`${at}: policy must be a non-empty string when present`);
+    if (typeof c.policy !== 'string' || !c.policy || !qualified.has(c.sampleId)) return; // not a comparison key
+    const k = JSON.stringify([c.policy, c.sampleId]);
+    if (!keys.has(k)) keys.set(k, []);
+    keys.get(k).push({ at, c });
+  });
+  const duplicates = [];
+  for (const group of keys.values()) {
+    if (group.length < 2) continue;
+    const [first] = group;
+    const same = (x) => x.c.text === first.c.text && (x.c.costUsd ?? 0) === (first.c.costUsd ?? 0);
+    duplicates.push({ policy: first.c.policy, sampleId: first.c.sampleId, rows: group.map((g) => g.at), identical: group.every(same) });
+  }
+  return { ok: !problems.length && !duplicates.length, problems, duplicates };
+}
+
+/** Human-readable diagnostic for a failed preflight. */
+export function describePreflight({ problems, duplicates }) {
+  return [
+    ...problems,
+    ...duplicates.map((d) => `duplicate comparison row: policy ${JSON.stringify(d.policy)} × sample ${JSON.stringify(d.sampleId)} appears ${d.rows.length} times (${d.identical ? 'identical' : 'conflicting'}) at ${d.rows.join(', ')}`),
+  ].join('\n');
+}
 
 const brief = (g) => ({
   scored: g.scored, outcome: g.outcome, pass: g.pass, score: g.score, killed: g.killed ?? 0,
@@ -15,14 +96,22 @@ const brief = (g) => ({
 
 /**
  * @param {{ samples: Array<{ id: string, impl: string, mutants: object[] }>,
- *   completions: Array<{ sampleId: string, text: string, policy?: string, label?: string, costUsd?: number }>,
+ *   completions: Array<{ sampleId: string, text: string, policy?: string, label?: string, costUsd?: number, source?: string }>,
  *   bar?: number, qualityBar?: number, timeoutMs?: number }} opts
+ * @throws {RegradeInputError} before executing anything when the input repeats a
+ *   (policy, qualified sample) comparison key or a row is malformed.
  */
 export function regradeCompletions({ samples, completions, bar = 0.6, qualityBar = 0.8, timeoutMs }) {
+  // Preflight first: nothing is executed for an input that would be rejected.
+  const pre = preflightCompletions({ samples, completions });
+  if (!pre.ok) {
+    throw new RegradeInputError(`regrade input rejected before execution (one row per policy and qualified sample, #1536):\n${describePreflight(pre)}`,
+      { code: pre.duplicates.length ? 'duplicate_comparison_rows' : 'invalid_input', duplicates: pre.duplicates, problems: pre.problems });
+  }
   const byId = new Map(samples.map((s) => [s.id, s]));
   const rows = [];
   for (const c of completions) {
-    const meta = { sampleId: c.sampleId, policy: c.policy ?? null, label: c.label ?? null, costUsd: c.costUsd ?? 0 };
+    const meta = { sampleId: c.sampleId, policy: c.policy ?? null, label: c.label ?? null, costUsd: c.costUsd ?? 0, ...(c.source ? { source: c.source } : {}) };
     const s = byId.get(c.sampleId);
     if (!s) { rows.push({ ...meta, skipped: 'sample is not a qualified fixture' }); continue; }
     const exec = executeMutationSuite({ testCode: c.text, correctImpl: s.impl, mutants: s.mutants, timeoutMs });
