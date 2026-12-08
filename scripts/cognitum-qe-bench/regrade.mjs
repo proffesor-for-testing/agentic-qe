@@ -60,6 +60,6 @@ const s = result.summary;
 console.log(`\nrows ${s.regraded}/${s.completions} regraded · ${s.changedRows} changed`);
 for (const k of ['legacy', 'current']) console.log(`${k.padEnd(8)} scored ${s[k].scored} · passes ${s[k].passes} · killed ${s[k].killed}/${s[k].qualifiedMutants} qualified mutants · avg score ${s[k].avgScore?.toFixed(3) ?? 'n/a'}`);
 console.log(`transitions ${JSON.stringify(s.transitions)}`);
-console.log(`outcome transitions ${JSON.stringify(s.outcomeTransitions)} · unsupported lifecycle ${s.unsupportedLifecycle.rows} ${JSON.stringify(s.unsupportedLifecycle.byPolicy)} (legacy column: no lifecycle gate, #1542)`);
+console.log(`outcome transitions ${JSON.stringify(s.outcomeTransitions)} · unsupported lifecycle ${s.unsupportedLifecycle.rows} ${JSON.stringify(s.unsupportedLifecycle.byPolicy)} (legacy column: no lifecycle gate, #1542; gated rows count in outcome transitions, not per-mutant transitions)`);
 if (s.pick) console.log(`pick legacy ${JSON.stringify(s.pick.legacy)}\npick current ${JSON.stringify(s.pick.current)}`);
 }

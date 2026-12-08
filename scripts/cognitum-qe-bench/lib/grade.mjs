@@ -57,8 +57,10 @@ export const PROVENANCE = {
 // is decided as `unsupported_lifecycle`: scored, zero validity and zero kills, with
 // a diagnostic naming the hook. It stays in the scored denominator, like
 // invalid_suite. A use visible in the suite text decides the row even when the
-// suite's own reference run fails (timeout, crash, signal, exit code); only a
-// grader-side fault (spawn failure, unloadable fixture) keeps the row unscored.
+// suite's own reference run fails (timeout, crash, signal, exit code, output
+// flood, even an impl-setup failure the suite could fake); only a genuine spawn
+// failure keeps the row unscored. A suite that replaces the harness's output
+// primitive (run status `tampered`) in ANY child is an invalid suite: scored, zero.
 export const MUTATION_GRADER_REVISION = 'mutation-identity-lifecycle.v2';
 
 export const MUTANT_DISPOSITION = Object.freeze({
@@ -158,13 +160,16 @@ export function executeMutationSuite({ testCode, correctImpl, mutants, timeoutMs
   const late = unsupported([{ source: 'reference', run: onRef }, { source: 'reference-repeat', run: onRefRepeat },
     ...mutantRuns.map(({ id, run: r }) => ({ source: `mutant:${id}`, run: r }))]);
   if (gate(late)) return late;
+  const tampered = [onRefRepeat, ...mutantRuns.map((m) => m.run)].find((r) => r.status === RUN_STATUS.tampered);
+  if (tampered) return done({ final: { ...base, pass: 0, score: 0, validity: 0, emitted: true, scored: true, outcome: ROW_OUTCOME.invalidSuite, killed: 0, detail: `generated suite tampered with the harness in a later run: ${tampered.detail}` } });
   return done({ base, onRef, onRefRepeat, analysis, mutantRuns });
 }
 
-// Faults that are the grader's, not the suite's: the child never started, or the qualified fixture did not load.
+// Faults that are the grader's, not the suite's: the child could not be started.
+// Output-limit errors (ENOBUFS) are suite faults (lib/execute.mjs: suite_error).
+const GRADER_SPAWN_ERRORS = new Set(['spawn_failed', 'ENOENT', 'EACCES', 'EAGAIN', 'EMFILE', 'ENFILE', 'EPERM']);
 function graderFault(run) {
-  if (run.status === RUN_STATUS.implSyntax || run.status === RUN_STATUS.implSetupError) return true;
-  return run.status === RUN_STATUS.runnerError && /^spawn (failed|error)/.test(String(run.detail));
+  return run.status === RUN_STATUS.runnerError && GRADER_SPAWN_ERRORS.has(run.errorCode);
 }
 
 function unsupportedLifecycleRow(base, life, onRef) {
@@ -200,6 +205,7 @@ export function scoreMutationExecution(exec, { bar = 0.6, join = JOIN.identity }
 function referenceFailure(run) {
   switch (run.status) {
     case RUN_STATUS.completed: return null;
+    case RUN_STATUS.tampered:
     case RUN_STATUS.suiteSyntax:
     case RUN_STATUS.suiteError:
       return { scored: true, outcome: ROW_OUTCOME.invalidSuite, detail: `generated suite unusable on the reference impl (${run.status}): ${run.detail}` };

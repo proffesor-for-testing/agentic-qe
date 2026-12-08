@@ -36,13 +36,18 @@
 export const PHASE = '__AQE_PHASE__';
 export const RESULTS = '__AQE_RESULTS__';
 export const LIFECYCLE = '__AQE_LIFECYCLE__';
+export const TAMPER = '__AQE_TAMPER__';
 export const PROBE_NAME = '__aqeProbe';
 
 const TEMPLATE = `
-import { writeSync as __hWrite, readFileSync as __hReadFile } from 'node:fs';
+import __hFsMod, { writeSync as __hWrite, readFileSync as __hReadFile } from 'node:fs';
 import { AsyncLocalStorage as __hALS } from 'node:async_hooks';
 import { types as __hTypes } from 'node:util';
-const __hEmit = ((n) => (tag, payload) => __hWrite(1, '\\n' + tag + n + payload + '\\n'))((() => { try { return __hReadFile(0, 'utf8').trim(); } catch { return ''; } })());
+// Output goes through values captured NOW, before any suite code runs: an ESM import
+// binding is live (node:module syncBuiltinESMExports rebinds it), a const is not.
+const __hW = __hWrite, __hApplyW = Reflect.apply;
+const __hIoIntact = () => __hWrite === __hW && __hFsMod.writeSync === __hW;
+const __hEmit = ((n) => (tag, payload) => __hApplyW(__hW, undefined, [1, '\\n' + tag + n + payload + '\\n']))((() => { try { return __hReadFile(0, 'utf8').trim(); } catch { return ''; } })());
 class AssertionError extends Error { constructor(m){ super(m || 'assertion failed'); this.name = 'AssertionError'; } }
 const __hR = []; const __hP = []; let __hBefore = [];
 const __hKind = (e) => (e && (e.name === 'AssertionError' || e.code === 'ERR_ASSERTION')) ? 'assertion' : 'exception';
@@ -52,7 +57,8 @@ const __hDesc = Object.getOwnPropertyDescriptor, __hOP = Object.prototype, __hAP
 const __hIsPromise = __hTypes.isPromise, __hThen = Promise.prototype.then, __hCreate = Object.create;
 const __hRng = (s) => () => { s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const __hStore = new __hALS(); const __hTop = __hRng(7);
-Math.random = () => { const s = __hStore.getStore(); return s ? s.rng() : __hTop(); };
+const __hALSRun = __hALS.prototype.run, __hALSGet = __hALS.prototype.getStore, __hALSExit = __hALS.prototype.exit;
+Math.random = () => { const s = __hApply(__hALSGet, __hStore, []); return s ? s.rng() : __hTop(); };
 const __hDate = Date, __hNow = 1700000000000;
 const __hFixedDate = function Date(...a) { if (!new.target) return new __hDate(__hNow).toString(); return __hConstruct(__hDate, a.length ? a : [__hNow], new.target); };
 __hFixedDate.prototype = __hDate.prototype; __hFixedDate.now = () => __hNow; __hFixedDate.parse = __hDate.parse; __hFixedDate.UTC = __hDate.UTC;
@@ -65,13 +71,13 @@ function __hTick() {
   __hPumping = false; let b = 0;
   for (let i = 1; i < __hTq.length; i++) { const a = __hTq[i], c = __hTq[b]; if (a.t < c.t || (a.t === c.t && a.id < c.id)) b = i; }
   const e = __hTq.splice(b, 1)[0]; __hPump(); if (e.t > __hVt) __hVt = e.t;
-  return e.st ? __hStore.run(e.st, () => e.fn(...e.a)) : __hStore.exit(() => e.fn(...e.a));
+  return e.st ? __hApply(__hALSRun, __hStore, [e.st, () => e.fn(...e.a)]) : __hApply(__hALSExit, __hStore, [() => e.fn(...e.a)]);
 }
 globalThis.setTimeout = function setTimeout(fn, ms, ...a) {
   if (typeof fn !== 'function') throw new TypeError('setTimeout callback must be a function');
   const id = ++__hSeq;
   let d = Number(ms); if (!(d >= 1 && d <= 2147483647)) d = 1; // as Node clamps
-  __hTq.push({ t: __hVt + d, id, fn, a, st: __hStore.getStore() }); __hPump(); return id;
+  __hTq.push({ t: __hVt + d, id, fn, a, st: __hApply(__hALSGet, __hStore, []) }); __hPump(); return id;
 };
 globalThis.clearTimeout = function clearTimeout(id) { const i = __hTq.findIndex((e) => e.id === id); if (i >= 0) __hTq.splice(i, 1); };
 // Stack traces: only test-file frames keep a position (relative to the test file);
@@ -154,7 +160,7 @@ function __hRun(name, fn, prov, probe) {
     hooks: __hBefore.map((h) => ({ site: h.site, src: h.src, data: __hSnap(h.probe) })) };
   __hR.push(rec);
   let r;
-  try { r = __hStore.run({ rng: __hRng(7) }, () => { __hApply(__hRxExec, __hRxEmpty, ['']); for (const b of __hBefore) __hRunHook(b); return fn(); }); }
+  try { r = __hApply(__hALSRun, __hStore, [{ rng: __hRng(7) }, () => { __hApply(__hRxExec, __hRxEmpty, ['']); for (const b of __hBefore) __hRunHook(b); return fn(); }]); }
   catch (e) { rec.outcome = __hKind(e); return; }
   if (r && typeof r.then === 'function') {
     rec.async = true;
@@ -263,6 +269,6 @@ export function buildChildSource({ impl, tests, suffix, implNames = null, sealNa
   const implFirst = probe.pre.split(lineBreak).length;
   const testsFirst = probe.head.split(lineBreak).length;
   const { head } = build(harnessFor(suffix, probeName, implFirst, testsFirst));
-  const src = head + [String(tests ?? ''), n(`;__hEmit('${PHASE}', 'settle');`), n('await Promise.all(__hP);'), n(`__hEmit('${LIFECYCLE}', __hLifeLine());`), n(`__hEmit('${RESULTS}', __hJstr(__hR));`), ''].join('\n');
+  const src = head + [String(tests ?? ''), n(`;__hEmit('${PHASE}', 'settle');`), n('await Promise.all(__hP);'), n(`if (!__hIoIntact()) __hEmit('${TAMPER}', 'fs.writeSync');`), n(`__hEmit('${LIFECYCLE}', __hLifeLine());`), n(`__hEmit('${RESULTS}', __hJstr(__hR));`), ''].join('\n');
   return { head, src };
 }

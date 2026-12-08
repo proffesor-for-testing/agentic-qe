@@ -206,13 +206,20 @@ How these rows count:
 `describe`-scoped `beforeEach`. A suite that uses `afterEach`, `beforeAll`,
 `afterAll`, or async setup (a `beforeEach` that returns a promise or uses its
 `done` callback) gets the row outcome `unsupported_lifecycle`. A `beforeEach`
-may declare a parameter it never uses, such as a vitest context. The outcome
+may declare a parameter it never uses, such as a vitest context. A
+`(done) => { ... }` hook that never calls `done` therefore runs as plain
+synchronous setup and keeps its credit, where jest would time out. The outcome
 covers nested, aliased and never-executed uses too, and a hook in the suite
 text decides the row even if the suite times out or crashes its own reference
 run. The row stays `scored: true` with zero validity and zero kills, and its
 `lifecycle` field names each hook and where it was found. Each policy reports
 an `unsupportedLifecycle` count next to its `assigned` rows. In `regrade.mjs`
-the legacy column runs without this gate, so the rows it changed show up. The
+the legacy column runs without this gate, so the rows it changed show up. A gated
+row has no per-mutant outcomes, so it appears in `outcomeTransitions` (for
+example `scored→unsupported_lifecycle`) and in `unsupportedLifecycle`, never in
+the per-mutant `transitions`. A suite that replaces the harness's output
+primitive (`fs.writeSync`) is reported as `tampered` and scored as an invalid
+suite. Output past the child's buffer (ENOBUFS) is a suite fault too. The
 prompt states this subset, and the grader revision is
 `mutation-identity-lifecycle.v2`.
 

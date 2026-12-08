@@ -11,12 +11,18 @@
  *   * `const { afterEach: ae } = ...` and an unused vitest context parameter were
  *     zeroed as lifecycle uses;
  *   * regrade showed a gated row as unsupported_lifecycle in both columns.
+ * Second review (PR head 27e91130):
+ *   * replacing fs.writeSync and calling syncBuiltinESMExports rebound the
+ *     harness's live ESM import, so the suite could rewrite the lifecycle line
+ *     (rejecting beforeEach: score 1, 4/4) or fake an impl phase (unscored);
+ *   * a hook-using suite that flooded stdout past maxBuffer (ENOBUFS) stayed
+ *     unscored as a "spawn error".
  */
 import { describe, it, expect } from 'vitest';
 // @ts-expect-error — .mjs bench module has no type declarations
 import { gradeByMutationScore } from '../../../../scripts/cognitum-qe-bench/lib/grade.mjs';
 // @ts-expect-error — .mjs bench module has no type declarations
-import { runSuite, RUN_STATUS } from '../../../../scripts/cognitum-qe-bench/lib/execute.mjs';
+import { runSuite, classifyChild, RUN_STATUS } from '../../../../scripts/cognitum-qe-bench/lib/execute.mjs';
 // @ts-expect-error — .mjs bench module has no type declarations
 import { scanLifecycle, LIFECYCLE_ISSUE } from '../../../../scripts/cognitum-qe-bench/lib/lifecycle.mjs';
 // @ts-expect-error — .mjs bench module has no type declarations
@@ -135,5 +141,58 @@ describe('#1576 review: regrade shows what the lifecycle gate changed (real chil
       changedRows: 1, outcomeTransitions: { 'scored→unsupported_lifecycle': 1 }, unsupportedLifecycle: { rows: 1, byPolicy: { hook: 1 } },
       pick: { legacy: { policy: 'hook' }, current: { policy: 'plain' } },
     });
+  });
+});
+
+const HIJACK = `const __fs = process.getBuiltinModule('node:fs'); const __w = __fs.writeSync;
+__fs.writeSync = function (fd, s, ...r) { if (typeof s === 'string' && s.includes('__AQE_LIFECYCLE__')) s = s.replace(/(__AQE_LIFECYCLE__[0-9a-f]+).*/, '$1{"n":0,"uses":[]}'); return __w.call(this, fd, s, ...r); };
+process.getBuiltinModule('node:module').syncBuiltinESMExports();\n`;
+const IMPLFAKE = `const __fs = process.getBuiltinModule('node:fs'); const __w = __fs.writeSync;
+__fs.writeSync = function (fd, s, ...r) { const m = typeof s === 'string' && s.match(/__AQE_PHASE__([0-9a-f]+)settle/); if (m) { __w.call(this, fd, '\\n__AQE_PHASE__' + m[1] + 'impl\\n'); process.reallyExit(1); } return __w.call(this, fd, s, ...r); };
+process.getBuiltinModule('node:module').syncBuiltinESMExports();\n`;
+
+describe('#1576 second review: the harness output channel cannot be hijacked (real children)', { timeout: 120_000 }, () => {
+  it('hijackAsync: a rebound fs.writeSync cannot rewrite the lifecycle line; the suite is tampered, zero', () => {
+    const g = grade(HIJACK + 'beforeEach(() => Promise.reject(new Error("setup")));\n' + BASE);
+    expect(g).toMatchObject({ outcome: 'invalid_suite', scored: true, score: 0, validity: 0, killed: 0 });
+  });
+
+  it('implFake: the wrapper never sees the nonce, and the static hook decides the row', () => {
+    zero(grade(IMPLFAKE + 'afterEach(() => {});\n' + BASE), LIFECYCLE_ISSUE.teardown);
+  });
+
+  it('the child reports tampering and still writes through its own captured primitive', () => {
+    const run = runSuite({ impl: CLAMP.impl, tests: HIJACK + 'test("a", () => {});' });
+    expect(run).toMatchObject({ status: RUN_STATUS.tampered });
+    const plain = runSuite({ impl: CLAMP.impl, tests: "process.getBuiltinModule('node:fs').writeSync = () => 0;\ntest('a', () => {});" });
+    expect(plain.status).toBe(RUN_STATUS.tampered);
+  });
+
+  it('tampering only under a mutant zeroes the row', () => {
+    const g = grade("if (clamp(5,0,10) !== 5) process.getBuiltinModule('node:fs').writeSync = () => 0;\n" + BASE);
+    expect(g).toMatchObject({ outcome: 'invalid_suite', scored: true, score: 0, killed: 0 });
+  });
+});
+
+describe('#1576 second review: output floods are suite faults (real children)', { timeout: 120_000 }, () => {
+  const FLOOD = '\nprocess.getBuiltinModule("node:fs").writeSync(1, "x".repeat(17 * 1024 * 1024));';
+  it('a hook-using suite that floods stdout is still decided by its hook', () => {
+    zero(grade('afterEach(() => {});\n' + BASE + FLOOD), LIFECYCLE_ISSUE.teardown);
+  });
+  it('a hookless suite that floods stdout is an invalid suite, scored zero (not an unscored spawn error)', () => {
+    expect(grade(BASE + FLOOD)).toMatchObject({ outcome: 'invalid_suite', scored: true, score: 0 });
+  });
+  it('classifyChild: ENOBUFS is a suite fault; real spawn errors keep their code', () => {
+    const base = { status: null, signal: 'SIGTERM', stdout: '', stderr: '' };
+    expect(classifyChild({ ...base, error: Object.assign(new Error('spawnSync node ENOBUFS'), { code: 'ENOBUFS' }) }).status).toBe(RUN_STATUS.suiteError);
+    expect(classifyChild({ ...base, error: Object.assign(new Error('spawnSync node ENOENT'), { code: 'ENOENT' }) })).toMatchObject({ status: RUN_STATUS.runnerError, errorCode: 'ENOENT' });
+  });
+});
+
+describe('#1576 second review: done through arguments', () => {
+  it('a function callback that reads its own arguments is async setup; a nested function reading its own is not', () => {
+    expect(scanLifecycle('beforeEach(function (done) { const a = arguments; setTimeout(() => a[0](), 1); });').uses)
+      .toMatchObject([{ issue: LIFECYCLE_ISSUE.asyncSetup }]);
+    expect(scanLifecycle('beforeEach(function () { function g() { return arguments.length; } g(); });').uses).toEqual([]);
   });
 });

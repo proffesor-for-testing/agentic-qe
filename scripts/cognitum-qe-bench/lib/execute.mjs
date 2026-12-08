@@ -13,8 +13,10 @@
 //   impl_syntax      implementation does not parse (malformed fixture/mutant)
 //   impl_setup_error implementation threw while loading (top-level setup error)
 //   suite_syntax     test file does not parse, or clashes with the impl
-//   suite_error      test file threw OUTSIDE any test (top-level), or async tests
-//                    never settled
+//   suite_error      test file threw OUTSIDE any test (top-level), async tests
+//                    never settled, or it flooded stdout/stderr past maxBuffer
+//   tampered         the suite replaced the harness's output primitive
+//                    (fs.writeSync); the harness kept its own copy and said so
 //   timeout          child exceeded timeoutMs
 //   runner_error     anything else: signal, missing results, spawn failure,
 //                    non-zero exit after results — never evidence of behaviour
@@ -41,7 +43,7 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { buildChildSource, harnessFor, PHASE, RESULTS, LIFECYCLE, PROBE_NAME } from './harness.mjs';
+import { buildChildSource, harnessFor, PHASE, RESULTS, LIFECYCLE, TAMPER, PROBE_NAME } from './harness.mjs';
 import { implShape } from './identity.mjs';
 
 export const RUN_STATUS = Object.freeze({
@@ -50,6 +52,7 @@ export const RUN_STATUS = Object.freeze({
   implSetupError: 'impl_setup_error',
   suiteSyntax: 'suite_syntax',
   suiteError: 'suite_error',
+  tampered: 'tampered',
   timeout: 'timeout',
   runnerError: 'runner_error',
 });
@@ -88,7 +91,7 @@ export function runSuite({ impl, tests, timeoutMs = DEFAULT_TIMEOUT_MS, probeNam
     const r = spawnSync(process.execPath, [file], { encoding: 'utf8', timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, cwd: dir, env: childEnv(dir), input: nonce });
     return relativizeSites(classifyChild(r, { impl, tests, dir, nonce }), head.split(LINE_BREAK).length, String(tests ?? '').split(LINE_BREAK).length);
   } catch (e) {
-    return outcome(RUN_STATUS.runnerError, `spawn failed: ${e?.message || e}`, null, null);
+    return { ...outcome(RUN_STATUS.runnerError, `spawn failed: ${e?.message || e}`, null, null), errorCode: 'spawn_failed' };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -102,7 +105,11 @@ export function classifyChild(r, { impl, tests, dir, nonce = '' } = {}) {
   if (r.error && (r.error.code === 'ETIMEDOUT' || /ETIMEDOUT/.test(String(r.error.message)))) {
     return outcome(RUN_STATUS.timeout, 'child exceeded timeout', exitCode, signal);
   }
-  if (r.error) return outcome(RUN_STATUS.runnerError, `spawn error: ${r.error.message}`, exitCode, signal);
+  // Output past maxBuffer is the suite's doing (it printed too much), not the grader's.
+  if (r.error && (r.error.code === 'ENOBUFS' || /ENOBUFS|maxBuffer/.test(String(r.error.message)))) {
+    return outcome(RUN_STATUS.suiteError, 'suite output exceeded the grader buffer (ENOBUFS)', exitCode, signal);
+  }
+  if (r.error) return { ...outcome(RUN_STATUS.runnerError, `spawn error: ${r.error.message}`, exitCode, signal), errorCode: r.error.code ?? null };
 
   const lines = String(r.stdout || '').split(/\r?\n/);
   // Only nonce-authenticated markers count; exactly one results line is accepted.
@@ -112,6 +119,7 @@ export function classifyChild(r, { impl, tests, dir, nonce = '' } = {}) {
   if (resultLines.length === 1 && !resultLines[0].startsWith(RESULTS + nonce)) return outcome(RUN_STATUS.runnerError, 'unauthenticated results line', exitCode, signal);
   const resultLine = resultLines[0] ? RESULTS + resultLines[0].slice(RESULTS.length + nonce.length) : undefined;
   const last = phases[phases.length - 1];
+  if (lines.some((l) => l.startsWith(TAMPER + nonce))) return outcome(RUN_STATUS.tampered, 'suite replaced fs.writeSync (harness output channel)', exitCode, signal);
 
   if (resultLine && exitCode === 0 && !signal) {
     const lifeLines = lines.filter((l) => l.startsWith(LIFECYCLE + nonce));

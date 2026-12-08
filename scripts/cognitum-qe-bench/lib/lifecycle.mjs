@@ -32,6 +32,10 @@
 //     fail a test; it is equivalent to not asserting at all.
 //   * a hook that calls `done` only later (e.g. setTimeout(done)) through a
 //     non-literal callback: the synchronous part ran, the rest is fire-and-forget.
+//   * a literal `(done) => { ... }` that never uses `done`: the harness runs it as
+//     synchronous setup (jest/vitest would wait for done and time out).
+// The harness writes through output primitives it captured before any suite code
+// ran; a suite that replaces fs.writeSync anyway is reported as `tampered`.
 //   * a rest-parameter or otherwise non-literal alias of a hook callback: the
 //     hook has no stable identity (lib/identity.mjs hook_unstable), so no case
 //     it covers can earn a kill.
@@ -97,11 +101,25 @@ function resolvesToHarness(n, checker) {
   } catch { return true; }
 }
 
+// `arguments` read by this function itself (arrows inherit it; nested functions have their own).
+function readsOwnArguments(fn) {
+  const stack = [fn.body];
+  while (stack.length) {
+    const n = stack.pop();
+    if (ts.isIdentifier(n) && n.text === 'arguments') return true;
+    if (ts.isFunctionDeclaration(n) || ts.isFunctionExpression(n) || ts.isMethodDeclaration(n)
+      || ts.isGetAccessorDeclaration(n) || ts.isSetAccessorDeclaration(n) || ts.isConstructorDeclaration(n)) continue;
+    ts.forEachChild(n, (c) => { stack.push(c); });
+  }
+  return false;
+}
+
 function asyncSetupReason(cb, checker) {
   cb = skipParens(cb);
   if (!cb || !(ts.isArrowFunction(cb) || ts.isFunctionExpression(cb))) return null;
   if (cb.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)) return 'async callback';
   if (cb.asteriskToken) return 'generator callback';
+  if (ts.isFunctionExpression(cb) && readsOwnArguments(cb)) return 'callback reads `arguments` (done-style setup)';
   const first = cb.parameters[0];
   if (first && !checker) return 'callback declares a parameter (could not check its use)';
   if (first) {
