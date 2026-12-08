@@ -204,12 +204,16 @@ How these rows count:
 
 **Lifecycle hooks (#1542).** The harness runs one hook: a synchronous,
 `describe`-scoped `beforeEach`. A suite that uses `afterEach`, `beforeAll`,
-`afterAll`, or async setup (a `beforeEach` that returns a promise or takes a
-`done` callback) gets the row outcome `unsupported_lifecycle`. That covers
-nested, aliased and never-executed uses too. The row stays `scored: true` with
-zero validity and zero kills, and its `lifecycle` field names each hook and
-where it was found. Each policy reports an `unsupportedLifecycle` count next to
-its `assigned` rows. The prompt states this subset, and the grader revision is
+`afterAll`, or async setup (a `beforeEach` that returns a promise or uses its
+`done` callback) gets the row outcome `unsupported_lifecycle`. A `beforeEach`
+may declare a parameter it never uses, such as a vitest context. The outcome
+covers nested, aliased and never-executed uses too, and a hook in the suite
+text decides the row even if the suite times out or crashes its own reference
+run. The row stays `scored: true` with zero validity and zero kills, and its
+`lifecycle` field names each hook and where it was found. Each policy reports
+an `unsupportedLifecycle` count next to its `assigned` rows. In `regrade.mjs`
+the legacy column runs without this gate, so the rows it changed show up. The
+prompt states this subset, and the grader revision is
 `mutation-identity-lifecycle.v2`.
 
 This is not a security sandbox. Known gaps, tracked in #1532: a suite can still
