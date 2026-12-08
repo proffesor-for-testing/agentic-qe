@@ -53,12 +53,13 @@ console.log(`regrade · ${source} · ${result.graders.legacy} vs ${result.grader
 console.log('fixture      completion      legacy(score/pass)        current(score/pass)       changed dispositions');
 for (const r of result.rows) {
   if (r.skipped) { console.log(`${r.sampleId.padEnd(12)} ${String(r.label).padEnd(15)} skipped: ${r.skipped}`); continue; }
-  const ch = r.changes.map((c) => `${c.id}:${c.from}→${c.to}`).join(' ');
+  const ch = [r.lifecycle ? `lifecycle:${Object.keys(r.lifecycle.issues).join('+')}` : '', ...r.changes.map((c) => `${c.id}:${c.from}→${c.to}`)].filter(Boolean).join(' ');
   console.log(`${r.sampleId.padEnd(12)} ${String(r.label).padEnd(15)} ${d(r.legacy).padEnd(25)} ${d(r.current).padEnd(25)} ${ch}`);
 }
 const s = result.summary;
 console.log(`\nrows ${s.regraded}/${s.completions} regraded · ${s.changedRows} changed`);
 for (const k of ['legacy', 'current']) console.log(`${k.padEnd(8)} scored ${s[k].scored} · passes ${s[k].passes} · killed ${s[k].killed}/${s[k].qualifiedMutants} qualified mutants · avg score ${s[k].avgScore?.toFixed(3) ?? 'n/a'}`);
 console.log(`transitions ${JSON.stringify(s.transitions)}`);
+console.log(`outcome transitions ${JSON.stringify(s.outcomeTransitions)} · unsupported lifecycle ${s.unsupportedLifecycle.rows} ${JSON.stringify(s.unsupportedLifecycle.byPolicy)} (legacy column: no lifecycle gate, #1542)`);
 if (s.pick) console.log(`pick legacy ${JSON.stringify(s.pick.legacy)}\npick current ${JSON.stringify(s.pick.current)}`);
 }

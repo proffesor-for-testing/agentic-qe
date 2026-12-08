@@ -13,6 +13,12 @@
 // RegradeInputError naming the policy, sample and source row positions.
 // Completion-only rows (no policy) and rows for unqualified samples are not
 // comparison keys: they stay listed for diagnostics and outside the pick.
+//
+// #1542 — the legacy column is the pre-#1529 join WITHOUT the lifecycle gate (the
+// suite keeps executing as the old grader did, on today's harness), and the current
+// column applies it. A row the gate decided carries `lifecycle` (issues + uses), its
+// outcome transition is counted in `summary.outcomeTransitions`, and the summary
+// reports `unsupportedLifecycle` rows overall and per policy.
 import { executeMutationSuite, scoreMutationExecution, JOIN, MUTATION_GRADER_REVISION } from './grade.mjs';
 import { paretoPick } from './report.mjs';
 
@@ -114,12 +120,14 @@ export function regradeCompletions({ samples, completions, bar = 0.6, qualityBar
     const meta = { sampleId: c.sampleId, policy: c.policy ?? null, label: c.label ?? null, costUsd: c.costUsd ?? 0, ...(c.source ? { source: c.source } : {}) };
     const s = byId.get(c.sampleId);
     if (!s) { rows.push({ ...meta, skipped: 'sample is not a qualified fixture' }); continue; }
-    const exec = executeMutationSuite({ testCode: c.text, correctImpl: s.impl, mutants: s.mutants, timeoutMs });
-    const legacy = scoreMutationExecution(exec, { bar, join: JOIN.legacyIndexName });
+    const exec = executeMutationSuite({ testCode: c.text, correctImpl: s.impl, mutants: s.mutants, timeoutMs, keepUngated: true });
+    const legacy = scoreMutationExecution(exec.ungated ?? exec, { bar, join: JOIN.legacyIndexName });
     const current = scoreMutationExecution(exec, { bar, join: JOIN.identity });
-    const changes = (current.mutantOutcomes || []).map((m, i) => ({ id: m.id, from: legacy.mutantOutcomes[i].disposition, to: m.disposition }))
-      .filter((x) => x.from !== x.to);
-    rows.push({ ...meta, legacy: brief(legacy), current: { ...brief(current), identity: current.identity ?? null }, changes });
+    const changes = current.mutantOutcomes && legacy.mutantOutcomes
+      ? current.mutantOutcomes.map((m, i) => ({ id: m.id, from: legacy.mutantOutcomes[i].disposition, to: m.disposition })).filter((x) => x.from !== x.to)
+      : [];
+    const lifecycle = current.lifecycle ? { issues: current.lifecycle.issues, totalUses: current.lifecycle.totalUses, uses: current.lifecycle.uses } : null;
+    rows.push({ ...meta, legacy: brief(legacy), current: { ...brief(current), identity: current.identity ?? null }, lifecycle, changes });
   }
   return { graders: { legacy: JOIN.legacyIndexName, current: MUTATION_GRADER_REVISION }, rows, summary: summarize(rows, samples, qualityBar) };
 }
@@ -137,6 +145,12 @@ function summarize(rows, samples, qualityBar) {
   };
   const transitions = {};
   for (const r of graded) for (const c of r.changes) transitions[`${c.from}→${c.to}`] = (transitions[`${c.from}→${c.to}`] || 0) + 1;
+  const outcomeTransitions = {};
+  for (const r of graded) if (r.legacy.outcome !== r.current.outcome) { const k = `${r.legacy.outcome}→${r.current.outcome}`; outcomeTransitions[k] = (outcomeTransitions[k] || 0) + 1; }
+  const gatedRows = graded.filter((r) => r.lifecycle);
+  const byPolicy = {};
+  for (const r of gatedRows) { const p = r.policy ?? '(none)'; byPolicy[p] = (byPolicy[p] || 0) + 1; }
+  const unsupportedLifecycle = { rows: gatedRows.length, byPolicy };
   const policies = [...new Set(graded.map((r) => r.policy).filter(Boolean))];
   const pick = (k) => {
     if (!policies.length) return null;
@@ -150,7 +164,7 @@ function summarize(rows, samples, qualityBar) {
   return {
     completions: rows.length, regraded: graded.length, skipped: rows.length - graded.length,
     changedRows: graded.filter((r) => r.changes.length || r.legacy.pass !== r.current.pass || r.legacy.score !== r.current.score).length,
-    transitions, legacy: side('legacy'), current: side('current'),
+    transitions, outcomeTransitions, unsupportedLifecycle, legacy: side('legacy'), current: side('current'),
     pick: policies.length ? { legacy: pick('legacy'), current: pick('current') } : null,
   };
 }

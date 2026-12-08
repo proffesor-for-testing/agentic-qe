@@ -21,9 +21,11 @@
 //   async the callback returned a thenable
 // #1542 — the supported lifecycle subset is a SYNCHRONOUS beforeEach (lib/lifecycle.mjs).
 // afterEach, beforeAll and afterAll are never executed; each registration is
-// recorded instead, as is every beforeEach that returns a thenable (its rejection
-// is observed so it cannot crash the child) or declares a `done` parameter. The
-// records go out on a nonce-authenticated lifecycle line just before the results.
+// recorded instead, as is every beforeEach that returns a promise/thenable (a
+// native promise's rejection is observed through the captured then, so it cannot
+// crash the child) or calls the "done" callback it is given. The record is encoded
+// from primitives only (no JSON.stringify, toJSON, Set or Array methods) and goes
+// out on a nonce-authenticated lifecycle line just before the results.
 // Determinism: Math.random is a fixed-seed PRNG per test (AsyncLocalStorage, so
 // awaits keep their own stream), Date is frozen, setTimeout runs on a virtual
 // clock, the RegExp legacy statics are reset before each test, stack traces are
@@ -47,6 +49,7 @@ const __hKind = (e) => (e && (e.name === 'AssertionError' || e.code === 'ERR_ASS
 const __hCst = Error.captureStackTrace, __hApply = Reflect.apply, __hConstruct = Reflect.construct, __hFts = Function.prototype.toString;
 const __hJstr = JSON.stringify, __hIsArr = Array.isArray, __hProto = Object.getPrototypeOf, __hOwn = Reflect.ownKeys;
 const __hDesc = Object.getOwnPropertyDescriptor, __hOP = Object.prototype, __hAP = Array.prototype, __hIsProxy = __hTypes.isProxy;
+const __hIsPromise = __hTypes.isPromise, __hThen = Promise.prototype.then, __hCreate = Object.create;
 const __hRng = (s) => () => { s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const __hStore = new __hALS(); const __hTop = __hRng(7);
 Math.random = () => { const s = __hStore.getStore(); return s ? s.rng() : __hTop(); };
@@ -172,24 +175,35 @@ function __hEach(table) {
 }
 test.each = __hEach; it.each = __hEach;
 function describe(_n, fn) { const s = __hBefore.slice(); try { fn(); } finally { __hBefore = s; } }
-// Unsupported lifecycle uses (#1542): capped list + total count, deduplicated by hook/reason/site.
-const __hLife = []; const __hLifeSeen = new Set(); let __hLifeN = 0;
+// Unsupported lifecycle uses (#1542). The record is built ONLY from primitives held in
+// harness bindings: a null-prototype map for deduplication and a pre-encoded JSON
+// string, so no suite-reachable prototype method (Set/Array/JSON/toJSON...) touches it.
+// hook and reason are always harness string literals without characters JSON escapes.
+const __hLifeSeen = __hCreate(null); let __hLifeN = 0, __hLifeK = 0, __hLifeEnc = '';
+const __hNum = (x) => (typeof x === 'number' && x === x && x !== Infinity && x !== -Infinity ? '' + x : 'null');
 function __hLifeNote(hook, reason, site) {
-  const k = hook + '|' + reason + '|' + (site ? site.join(':') : '-');
-  if (__hLifeSeen.has(k)) return; __hLifeSeen.add(k); __hLifeN += 1;
-  if (__hLife.length < 32) __hLife.push({ hook, reason, site });
+  const ss = site ? '[' + __hNum(site[0]) + ',' + __hNum(site[1]) + ']' : 'null';
+  const k = hook + '|' + reason + '|' + ss;
+  if (__hLifeSeen[k] === true) return;
+  __hLifeSeen[k] = true; __hLifeN += 1;
+  if (__hLifeK >= 32) return;
+  __hLifeEnc += (__hLifeK ? ',' : '') + '{"hook":"' + hook + '","reason":"' + reason + '","site":' + ss + '}'; __hLifeK += 1;
 }
-function beforeEach(fn, ...rest) {
-  const site = __hSite(beforeEach);
-  try { if (typeof fn === 'function' && fn.length > 0) __hLifeNote('beforeEach', 'callback takes a parameter (done-style setup)', site); } catch {}
-  __hBefore.push({ fn, site, src: __hSrc(fn), probe: __hProbe(rest) });
-}
+const __hLifeLine = () => '{"n":' + __hLifeN + ',"uses":[' + __hLifeEnc + ']}';
+function beforeEach(fn, ...rest) { __hBefore.push({ fn, site: __hSite(beforeEach), src: __hSrc(fn), probe: __hProbe(rest) }); }
+// A hook may declare a parameter (vitest passes a context); it receives a "done"
+// function, and calling it marks callback-style async setup.
 function __hRunHook(b) {
-  const r = (0, b.fn)();
-  if (r !== null && (typeof r === 'object' || typeof r === 'function') && typeof r.then === 'function') {
-    __hLifeNote('beforeEach', 'returned a thenable (async setup)', b.site);
-    try { Promise.resolve(r).then(undefined, () => {}); } catch {}
+  const done = function done() { __hLifeNote('beforeEach', 'called its done callback (callback-style async setup)', b.site); };
+  const r = (0, b.fn)(done);
+  if (r === undefined || r === null || (typeof r !== 'object' && typeof r !== 'function')) return;
+  if (__hIsPromise(r)) {
+    __hLifeNote('beforeEach', 'returned a promise (async setup)', b.site);
+    try { __hApply(__hThen, r, [undefined, () => {}]); } catch {}
+    return;
   }
+  let then; try { then = r.then; } catch { then = null; __hLifeNote('beforeEach', 'returned an object with a throwing then (async setup)', b.site); }
+  if (typeof then === 'function') __hLifeNote('beforeEach', 'returned a thenable (async setup)', b.site);
 }
 function afterEach() { __hLifeNote('afterEach', 'teardown is not executed', __hSite(afterEach)); }
 function afterAll() { __hLifeNote('afterAll', 'teardown is not executed', __hSite(afterAll)); }
@@ -249,6 +263,6 @@ export function buildChildSource({ impl, tests, suffix, implNames = null, sealNa
   const implFirst = probe.pre.split(lineBreak).length;
   const testsFirst = probe.head.split(lineBreak).length;
   const { head } = build(harnessFor(suffix, probeName, implFirst, testsFirst));
-  const src = head + [String(tests ?? ''), n(`;__hEmit('${PHASE}', 'settle');`), n('await Promise.all(__hP);'), n(`__hEmit('${LIFECYCLE}', __hJstr({ n: __hLifeN, uses: __hLife }));`), n(`__hEmit('${RESULTS}', __hJstr(__hR));`), ''].join('\n');
+  const src = head + [String(tests ?? ''), n(`;__hEmit('${PHASE}', 'settle');`), n('await Promise.all(__hP);'), n(`__hEmit('${LIFECYCLE}', __hLifeLine());`), n(`__hEmit('${RESULTS}', __hJstr(__hR));`), ''].join('\n');
   return { head, src };
 }

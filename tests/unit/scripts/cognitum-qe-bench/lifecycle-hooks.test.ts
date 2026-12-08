@@ -118,8 +118,20 @@ describe('#1542 async setup is unsupported, never awaited silently (real childre
     expect(sources(rejected)).toEqual(new Set(['static', 'reference']));
   });
 
-  it('done-style setup is typed async_setup', () => {
+  it('done-style setup is typed async_setup, statically and at runtime', () => {
     expectUnsupported(grade(`beforeEach((done) => { done(); });\n${BASE}`), 'beforeEach', LIFECYCLE_ISSUE.asyncSetup);
+    // A non-literal hook that calls its done callback is only visible at runtime.
+    const g = grade(`function setup(cb) { cb(); }\nbeforeEach(setup);\n${BASE}`);
+    expectUnsupported(g, 'beforeEach', LIFECYCLE_ISSUE.asyncSetup);
+    expect(sources(g)).toEqual(new Set(['reference']));
+  });
+
+  it('a synchronous hook that only declares a parameter (vitest context) keeps its credit', () => {
+    expect(grade(`let lo;\nbeforeEach((ctx) => { lo = 0; });\n${BASE}`)).toMatchObject({ outcome: 'scored', killed: 4, validity: 1 });
+    // A non-literal hook has no stable identity (#1529), but it is not a lifecycle violation.
+    const g = grade(`let lo;\nfunction reset(state) { lo = 0; }\nbeforeEach(reset);\n${BASE}`);
+    expect(g).toMatchObject({ outcome: 'scored', validity: 1 });
+    expect(g.lifecycle).toBeUndefined();
   });
 
   it('an aliased beforeEach that returns a promise is caught at runtime', () => {
@@ -147,9 +159,15 @@ describe('#1542 fallbacks preserve the disposition (real children)', { timeout: 
     expectUnsupported(grade(`const e = typeof eval;\n${FAILING_TEARDOWN}\n${BASE}`), 'afterEach', LIFECYCLE_ISSUE.teardown);
   });
 
-  it('a grader-side fault on the reference (timeout) stays unscored even when the suite uses a hook', () => {
+  it('a suite that uses a hook and times out its own reference run is still decided by the hook (scored zero)', () => {
     const g = gradeByMutationScore({ testCode: fence(`${FAILING_TEARDOWN}\nwhile (true) {}\n${BASE}`), correctImpl: CLAMP.impl, mutants: CLAMP.mutants, timeoutMs: 1500 });
-    expect(g).toMatchObject({ outcome: 'timeout', scored: false, score: null, killed: 0 });
+    expectUnsupported(g, 'afterEach', LIFECYCLE_ISSUE.teardown);
+    expect(g.lifecycle?.reference).toEqual({ status: RUN_STATUS.timeout });
+  });
+
+  it('a hookless suite that times out stays unscored (no lifecycle verdict)', () => {
+    const g = gradeByMutationScore({ testCode: fence(`while (true) {}\n${BASE}`), correctImpl: CLAMP.impl, mutants: CLAMP.mutants, timeoutMs: 1500 });
+    expect(g).toMatchObject({ outcome: 'timeout', scored: false, score: null });
     expect(g.lifecycle).toBeUndefined();
   });
 
@@ -241,5 +259,6 @@ describe('#1542 live scoring and offline regrade carry the disposition (real chi
     const sys = task.buildPrompt(CLAMP)[0].content;
     expect(sys).toContain('synchronous `beforeEach`');
     expect(sys).toContain('`afterEach`');
+    expect(sys).toContain('`done` callback');
   });
 });
