@@ -147,6 +147,12 @@ describe('#1542 fallbacks preserve the disposition (real children)', { timeout: 
     expectUnsupported(grade(`const e = typeof eval;\n${FAILING_TEARDOWN}\n${BASE}`), 'afterEach', LIFECYCLE_ISSUE.teardown);
   });
 
+  it('a grader-side fault on the reference (timeout) stays unscored even when the suite uses a hook', () => {
+    const g = gradeByMutationScore({ testCode: fence(`${FAILING_TEARDOWN}\nwhile (true) {}\n${BASE}`), correctImpl: CLAMP.impl, mutants: CLAMP.mutants, timeoutMs: 1500 });
+    expect(g).toMatchObject({ outcome: 'timeout', scored: false, score: null, killed: 0 });
+    expect(g.lifecycle).toBeUndefined();
+  });
+
   it('a suite that crashes outside a test still reports the unsupported hook it used', () => {
     expectUnsupported(grade(`${FAILING_TEARDOWN}\nthrow new Error('top level');\n${BASE}`), 'afterEach', LIFECYCLE_ISSUE.teardown);
   });
