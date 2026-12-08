@@ -225,6 +225,17 @@ describe('#1536 regrade CLI (real process)', { timeout: 120_000 }, () => {
     }
   }
 
+  // A real shell pipe into a consumer that sleeps before reading: pre-fix, `console.log(...); process.exit(2)`
+  // exited while the rest of stdout was still queued, so the consumer got only the first 65535 bytes.
+  it.skipIf(process.platform === 'win32')('a --json rejection larger than the 64 KB pipe buffer reaches a slow piped consumer intact', () => {
+    const rows = Array.from({ length: 2000 }, () => ({ sampleId: 'safeDivide', policy: 'weak', text: 'x', costUsd: COST.weak }));
+    const f = write('big-dup.json', rows);
+    const piped = spawnSync('sh', ['-c', '"$0" "$1" --completions "$2" --json | { sleep 1; cat; }', process.execPath, CLI, f],
+      { encoding: 'utf8', timeout: 90_000, maxBuffer: 64 * 1024 * 1024 });
+    expect(piped.stdout.length).toBeGreaterThan(65_536);
+    expect(JSON.parse(piped.stdout)).toMatchObject({ status: 'rejected', code: 'duplicate_comparison_rows', duplicates: [{ policy: 'weak', sampleId: 'safeDivide' }] });
+  });
+
   it('human-readable mode prints the diagnostic to stderr and exits 2', () => {
     const f = write('dup.json', VARIANTS['exact copy'](base));
     const r = spawnSync(process.execPath, [CLI, '--completions', f], { encoding: 'utf8', timeout: 90_000 });
