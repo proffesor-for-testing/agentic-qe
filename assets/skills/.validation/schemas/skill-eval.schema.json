@@ -145,7 +145,7 @@
       "properties": {
         "id": {
           "type": "string",
-          "pattern": "^tc\\d{3}_[a-z_]+$",
+          "pattern": "^tc\\d{3}_[a-z0-9_]+$",
           "description": "Test case ID (e.g., tc001_sql_injection)"
         },
         "description": {

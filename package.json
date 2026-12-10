@@ -151,7 +151,9 @@
     "sync:embeddings:search": "tsx scripts/generate-embeddings.ts --search",
     "skills:update-manifest": "npx tsx scripts/update-skill-manifest.ts",
     "skills:update-badges": "npx tsx scripts/update-skill-manifest.ts --generate-badges",
-    "skills:validate-tier3": "node scripts/validate-tier3.cjs"
+    "skills:validate-tier3": "node scripts/validate-tier3.cjs",
+    "skills:tier-manifest": "node scripts/generate-trust-tier-manifest.cjs",
+    "skills:tier-manifest:check": "node scripts/generate-trust-tier-manifest.cjs --check"
   },
   "keywords": [
     "quality-engineering",
@@ -313,6 +315,7 @@
     "scripts/validator-lib.cjs",
     "scripts/validate-skill-frontmatter.cjs",
     "scripts/validate-tier3.cjs",
+    "scripts/generate-trust-tier-manifest.cjs",
     "scripts/validate-sfdipot-assessment.ts",
     ".claude/agents/n8n",
     ".claude/helpers",
