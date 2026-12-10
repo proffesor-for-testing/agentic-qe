@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { reconcileRvfWithSqlite } from '../../../src/learning/rvf-reconcile.js';
+import { backfillEmptyRvfFromSqlite, reconcileRvfWithSqlite } from '../../../src/learning/rvf-reconcile.js';
 import {
   createRvfStore,
   isRvfNativeAvailable,
@@ -105,5 +105,52 @@ describe('reconcileRvfWithSqlite (#981 review B2)', () => {
       }
       expect(existsSync(join(dir, 'patterns.rvf'))).toBe(true);
     });
+  });
+});
+
+describe('backfillEmptyRvfFromSqlite (#1188)', () => {
+  const rows = [
+    { patternId: 'active', spaceId: 'space-a', embedding: vec(1) },
+    { patternId: 'other-space', spaceId: 'space-b', embedding: vec(2) },
+    { patternId: 'null-space', spaceId: null, embedding: vec(3) },
+    { patternId: 'active-empty', spaceId: 'space-a', embedding: [] as number[] },
+  ];
+  const ingestingAdapter = () => ({
+    ingest: vi.fn((entries: Array<{ id: string }>) => ({ accepted: entries.length, rejected: 0 })),
+  });
+
+  it('ingests only non-empty active-space vectors, even from a source that ignores spaceId', () => {
+    const adapter = ingestingAdapter();
+    const result = backfillEmptyRvfFromSqlite(adapter, { getRecentEmbeddings: () => rows }, 'space-a', 1000);
+    expect(adapter.ingest.mock.calls[0][0].map((e: { id: string }) => e.id)).toEqual(['active']);
+    expect(result).toEqual({ requested: 1, accepted: 1, rejected: 0, skippedOutsideSpace: 2, cap: 1000, truncated: false });
+  });
+
+  it('passes the space and cap to the LIMIT query and reports the store-wide skipped count', () => {
+    const adapter = ingestingAdapter();
+    const getRecentEmbeddings = vi.fn(() => [rows[0]]);
+    const result = backfillEmptyRvfFromSqlite(
+      adapter,
+      { getRecentEmbeddings, countEmbeddingsOutsideSpace: () => 42 },
+      'space-a',
+      1,
+    );
+    expect(getRecentEmbeddings).toHaveBeenCalledWith(1, 'space-a');
+    expect(result).toMatchObject({ requested: 1, skippedOutsideSpace: 42, truncated: true });
+  });
+
+  it.each([null, undefined, ''])('reads and ingests nothing without an active space id (%s)', (space) => {
+    const adapter = ingestingAdapter();
+    const getRecentEmbeddings = vi.fn(() => rows);
+    expect(backfillEmptyRvfFromSqlite(adapter, { getRecentEmbeddings }, space, 1000)).toBeNull();
+    expect(getRecentEmbeddings).not.toHaveBeenCalled();
+    expect(adapter.ingest).not.toHaveBeenCalled();
+  });
+
+  it('does not call ingest when no active-space vector exists', () => {
+    const adapter = ingestingAdapter();
+    const result = backfillEmptyRvfFromSqlite(adapter, { getRecentEmbeddings: () => rows.slice(1, 3) }, 'space-a', 1000);
+    expect(adapter.ingest).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ requested: 0, accepted: 0, skippedOutsideSpace: 2 });
   });
 });

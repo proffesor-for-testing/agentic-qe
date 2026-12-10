@@ -535,6 +535,17 @@ export class SQLitePatternStore {
        LIMIT ?
     `));
 
+    // #1188: same, one embedding space only, so other-space and NULL-space
+    // rows do not use up the backfill cap.
+    this.prepared.set('getRecentEmbeddingsInSpace', this.db.prepare(`
+      SELECT e.pattern_id, e.embedding, e.dimension, e.space_id
+        FROM qe_pattern_embeddings e
+        LEFT JOIN qe_patterns p ON p.id = e.pattern_id
+       WHERE e.space_id = ?
+       ORDER BY COALESCE(p.last_used_at, p.created_at, e.created_at) DESC
+       LIMIT ?
+    `));
+
     this.prepared.set('countPatterns', this.db.prepare(`
       SELECT COUNT(*) as count FROM qe_patterns
     `));
@@ -813,20 +824,32 @@ export class SQLitePatternStore {
    * Used by the RVF backfill path so an operator-truncated patterns.rvf does
    * not trigger an unbounded re-ingest of every historical embedding (which
    * is what reproduces the "regrew to 59 GB" pathology after `: > patterns.rvf`).
+   *
+   * With `spaceId`, only rows recorded in that embedding space are returned
+   * (#1188), and the limit applies after that filter.
    */
-  getRecentEmbeddings(limit: number): Array<{ patternId: string; embedding: number[]; spaceId: string | null }> {
+  getRecentEmbeddings(limit: number, spaceId?: string): Array<{ patternId: string; embedding: number[]; spaceId: string | null }> {
     if (!this.db) throw new Error('Database not initialized');
     const cap = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 1000;
 
-    const stmt = this.prepared.get('getRecentEmbeddings');
+    const stmt = this.prepared.get(spaceId ? 'getRecentEmbeddingsInSpace' : 'getRecentEmbeddings');
     if (!stmt) throw new Error('Prepared statement not ready');
 
-    const rows = stmt.all(cap) as EmbeddingRow[];
+    const rows = (spaceId ? stmt.all(spaceId, cap) : stmt.all(cap)) as EmbeddingRow[];
     return rows.map(row => ({
       patternId: row.pattern_id,
       embedding: Array.from(new Float32Array(row.embedding.buffer, row.embedding.byteOffset, row.dimension)),
       spaceId: row.space_id,
     }));
+  }
+
+  /** Stored vectors with no recorded space or a space other than `spaceId` (#1188). */
+  countEmbeddingsOutsideSpace(spaceId: string): number {
+    if (!this.db) throw new Error('Database not initialized');
+    const row = this.db.prepare(
+      'SELECT COUNT(*) AS count FROM qe_pattern_embeddings WHERE space_id IS NULL OR space_id <> ?',
+    ).get(spaceId) as { count: number };
+    return row.count;
   }
 
   getEmbeddingSpaceDiagnostics(activeSpaceId = getActiveEmbeddingSpaceIdentity()?.spaceId ?? null): EmbeddingSpaceDiagnostics {

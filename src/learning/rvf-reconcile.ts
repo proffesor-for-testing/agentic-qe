@@ -63,3 +63,75 @@ export function reconcileRvfWithSqlite(
   const { accepted, rejected } = vectors.length > 0 ? adapter.ingest(vectors) : { accepted: 0, rejected: 0 };
   return { missing: missingIds.length, ingested: accepted, rejected, capped: missingIds.length > cap };
 }
+
+/** SQLite reads used by the empty-index backfill (#1188). */
+export interface RvfEmptyBackfillSource {
+  /** Up to `limit` vectors, most recently used first; only `spaceId` rows when given. */
+  getRecentEmbeddings(
+    limit: number,
+    spaceId?: string,
+  ): Array<{ patternId: string; embedding: number[]; spaceId: string | null }>;
+  /** Vectors whose space is NULL or differs from `spaceId`. */
+  countEmbeddingsOutsideSpace?(spaceId: string): number;
+}
+
+export interface RvfEmptyBackfillResult {
+  /** Active-space vectors handed to `ingest()`. */
+  requested: number;
+  accepted: number;
+  rejected: number;
+  /** Stored vectors left out because their space is unknown (NULL) or not the active one. */
+  skippedOutsideSpace: number;
+  cap: number;
+  /** True when the cap was reached; older active-space vectors wait for reconcile. */
+  truncated: boolean;
+}
+
+/**
+ * Fill an EMPTY RVF index from SQLite with vectors of the active embedding
+ * space only (#1188). Same rule as {@link reconcileRvfWithSqlite} (#633,
+ * #981): without an active space id nothing is ingested, and rows from
+ * another space or with no recorded space never reach the index.
+ *
+ * The space filter runs in the LIMIT query, so foreign rows cannot use up the
+ * cap, and again here in case a source ignores `spaceId`.
+ *
+ * Returns null when there is no active space id (nothing was read).
+ */
+export function backfillEmptyRvfFromSqlite(
+  adapter: Pick<RvfNativeAdapter, 'ingest'>,
+  sqlite: RvfEmptyBackfillSource,
+  activeSpaceId: string | null | undefined,
+  limit: number,
+): RvfEmptyBackfillResult | null {
+  if (!activeSpaceId) return null;
+  const cap = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 1000;
+
+  const rows = sqlite.getRecentEmbeddings(cap, activeSpaceId);
+  let foreignInBatch = 0;
+  const vectors: Array<{ id: string; vector: Float32Array }> = [];
+  for (const { patternId, embedding, spaceId } of rows) {
+    if (spaceId !== activeSpaceId) {
+      foreignInBatch++;
+      continue;
+    }
+    if (!embedding || embedding.length === 0) continue;
+    vectors.push({
+      id: patternId,
+      vector: embedding instanceof Float32Array ? embedding : new Float32Array(embedding),
+    });
+  }
+
+  const skippedOutsideSpace = typeof sqlite.countEmbeddingsOutsideSpace === 'function'
+    ? sqlite.countEmbeddingsOutsideSpace(activeSpaceId)
+    : foreignInBatch;
+  const { accepted, rejected } = vectors.length > 0 ? adapter.ingest(vectors) : { accepted: 0, rejected: 0 };
+  return {
+    requested: vectors.length,
+    accepted,
+    rejected,
+    skippedOutsideSpace,
+    cap,
+    truncated: rows.length >= cap,
+  };
+}
