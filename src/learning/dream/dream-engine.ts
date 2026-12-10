@@ -38,6 +38,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { getUnifiedPersistence, type UnifiedPersistenceManager } from '../../kernel/unified-persistence.js';
 import { registerStoreCloser } from '../../kernel/process-lifecycle.js';
 import { ConceptGraph } from './concept-graph.js';
+import { assertDreamExecutionAllowed } from './dream-policy.js';
 import {
   DREAM_LOCK_WAIT_MS,
   DREAM_SHUTDOWN_LOCK_WAIT_MS,
@@ -582,6 +583,8 @@ export class DreamEngine {
    * @returns Dream cycle result with insights and statistics
    */
   async dream(durationMs?: number, options: DreamRunOptions = {}): Promise<DreamCycleResult> {
+    // #1581: operator policy (AQE_DREAM_EXECUTION) refuses before any write.
+    assertDreamExecutionAllowed();
     this.ensureInitialized();
     if (this.closing) throw new Error('Dream engine is closing; no new dream is started');
     // #1060: one dream at a time per engine; a second request is refused.
@@ -732,6 +735,7 @@ export class DreamEngine {
    * blocking the process.
    */
   async commitDreamResult(result: DreamCycleResult): Promise<number> {
+    assertDreamExecutionAllowed(); // #1581
     this.ensureInitialized();
     if (this.closing) {
       throw new Error('Dream engine is closing; nothing is committed');
@@ -844,6 +848,8 @@ export class DreamEngine {
    * @returns Number of patterns successfully loaded
    */
   async loadPatternsAsConcepts(patterns: PatternImportData[]): Promise<number> {
+    // #1581: concept_nodes/concept_edges are dream state; not written while dreams are off.
+    assertDreamExecutionAllowed();
     this.ensureInitialized();
     return this.graph!.loadFromPatterns(patterns);
   }
@@ -854,6 +860,7 @@ export class DreamEngine {
    * calls this automatically from the real qe_pattern_nulls table.
    */
   async loadFailuresAsConcepts(failures: FailureImportData[]): Promise<number> {
+    assertDreamExecutionAllowed(); // #1581
     this.ensureInitialized();
     return this.graph!.loadFailuresAsErrors(failures);
   }
@@ -864,6 +871,7 @@ export class DreamEngine {
    * calls this automatically from the real qe_pattern_usage table.
    */
   async loadSuccessesAsConcepts(successes: SuccessImportData[]): Promise<number> {
+    assertDreamExecutionAllowed(); // #1581
     this.ensureInitialized();
     return this.graph!.loadSuccessesAsOutcomes(successes);
   }
@@ -876,6 +884,7 @@ export class DreamEngine {
    * @returns Number of concepts loaded (0 if already sufficient)
    */
   async ensureConceptsLoaded(): Promise<number> {
+    assertDreamExecutionAllowed(); // #1581
     this.ensureInitialized();
 
     // A8-EXT follow-up fix: this refresh must NOT be gated behind the

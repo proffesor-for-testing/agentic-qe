@@ -687,19 +687,42 @@ export const DEFAULT_DREAM_SCHEDULER_CONFIG: DreamSchedulerConfig = {
 
 ### 6.2 Environment Variable Overrides
 
+Implemented in `src/learning/dream/dream-policy.ts` (#1581). Switches accept
+`false`, `0`, `off`, `no`, `none`, `disable` or `disabled` for off and `true`,
+`1`, `on`, `yes`, `enable` or `enabled` for on (any case, surrounding spaces
+ignored). Unset or empty means the default.
+
 ```bash
-# Disable automatic scheduling
+# No automatic dreams: the kernel does not start its DreamScheduler, a
+# scheduler built elsewhere runs no timed, experience or event-triggered dream,
+# the learning-consolidation worker skips its dream step, and the hook trigger
+# does nothing. Explicit requests (MCP qe/learning/dream, `aqe learning dream`)
+# still run. Any other value keeps automatic dreams on and logs a warning.
 AQE_DREAM_SCHEDULER_ENABLED=false
 
-# Shorter interval for development
+# Refuse every dream, explicit or automatic, with a
+# DreamExecutionDisabledError ("disabled by operator policy") before anything
+# is written to dream_cycles, dream_insights, concept_nodes or concept_edges.
+# Also stops automatic dreams. A value that is neither on nor off is treated as
+# disabled, and the error names it.
+AQE_DREAM_EXECUTION=disabled
+
+# Interval between timed dreams: whole milliseconds, 1000 to 2147483647
 AQE_DREAM_SCHEDULE_INTERVAL_MS=300000
 
-# Higher threshold for production
+# Experiences before an experience-triggered dream: whole number, 1 to 1000000
 AQE_DREAM_EXPERIENCE_THRESHOLD=50
 
-# Disable quality failure trigger
+# Quality-gate failure trigger on/off
 AQE_DREAM_ON_QUALITY_FAILURE=false
 ```
+
+The last three override the config passed to `DreamScheduler` (the operator's
+setting wins). A value that cannot be read (not a whole number, out of range,
+or not on/off) is ignored with a warning logged once per process, and the
+default applies. `AQE_DREAM_SCHEDULER_ENABLED=false` and
+`AQE_DREAM_EXECUTION=disabled` are separate on purpose: the first keeps
+explicit dreams available, the second stops all of them.
 
 ### 6.3 Runtime Configuration Updates
 

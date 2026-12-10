@@ -265,6 +265,39 @@ AQE_DISABLED_WORKERS=learning-consolidation
 AQE_WORKERS_ENABLED=false
 ```
 
+### Dream cycles
+
+Dream cycles write `dream_cycles`, `dream_insights`, `concept_nodes` and
+`concept_edges`. Any long-lived AQE process (the MCP server, the worker daemon)
+starts a dream scheduler that runs them on its own, and `AQE_WORKERS_ENABLED`
+does not stop it. Use these variables instead. They are read from the
+environment of the process that would dream, for example the `env` block in
+`.mcp.json` and the shell that runs `aqe`.
+
+Switches accept `false`, `0`, `off`, `no`, `none`, `disable` or `disabled`
+for off, and `true`, `1`, `on`, `yes`, `enable` or `enabled` for on. Case and
+surrounding spaces do not matter. Unset or empty means the default.
+
+| Variable | Default | Effect |
+|----------|---------|--------|
+| `AQE_DREAM_SCHEDULER_ENABLED` | on | Off stops automatic dreams: the dream scheduler does not start or does not schedule anything, the `learning-consolidation` worker skips its dream step, and nothing triggers a dream from hooks or events. Explicit requests (`aqe learning dream`, the MCP tool `qe/learning/dream`) still run. Any other value keeps automatic dreams on, with a warning. |
+| `AQE_DREAM_EXECUTION` | enabled | `disabled` (or another off value) refuses every dream, explicit or automatic. `aqe learning dream` and `qe/learning/dream` fail with `Dream cycles are disabled by operator policy (AQE_DREAM_EXECUTION="disabled"); no dream ran and nothing was written.` (`--json` also prints `"code": "DREAM_EXECUTION_DISABLED"`), and no dream table is written. Reading past dreams (`--status`, `--history`, `--insights`) and applying an existing insight still work. Any value that is neither on nor off counts as `disabled`, and the error names it. |
+| `AQE_DREAM_SCHEDULE_INTERVAL_MS` | `3600000` | Time between timed dreams, in whole milliseconds from 1000 to 2147483647. |
+| `AQE_DREAM_EXPERIENCE_THRESHOLD` | `20` | Recorded task experiences that trigger a dream, a whole number from 1 to 1000000. |
+| `AQE_DREAM_ON_QUALITY_FAILURE` | on | Off stops the dream that runs after a failed quality gate. |
+
+The last three apply to the dream scheduler and win over the values a caller
+configures in code. A value that cannot be read is ignored with a warning, and
+the default applies.
+
+```bash
+# Dreams only when someone asks for one
+AQE_DREAM_SCHEDULER_ENABLED=false
+
+# No dreams at all
+AQE_DREAM_EXECUTION=disabled
+```
+
 ## Per-Domain Configuration
 
 Configure individual domains:

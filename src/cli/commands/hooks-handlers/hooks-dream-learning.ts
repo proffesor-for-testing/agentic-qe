@@ -89,6 +89,13 @@ export async function checkAndTriggerDream(memoryBackend: MemoryBackend): Promis
   insightsApplied?: number;
 }> {
   try {
+    // #1581: AQE_DREAM_SCHEDULER_ENABLED=false / AQE_DREAM_EXECUTION=disabled.
+    // Loaded on demand: dream-policy only reads the environment (no engine).
+    const { isAutomaticDreamingEnabled } = await import('../../../learning/dream/dream-policy.js');
+    if (!isAutomaticDreamingEnabled()) {
+      return { triggered: false, reason: 'disabled-by-policy' };
+    }
+
     // Load persisted dream state
     const dreamState = await memoryBackend.get<DreamHookState>(DREAM_STATE_KEY);
     if (!dreamState) {

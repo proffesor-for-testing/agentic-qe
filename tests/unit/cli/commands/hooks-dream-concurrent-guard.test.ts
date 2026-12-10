@@ -15,7 +15,7 @@
  * memory layer and asserts both branches (guard fires, guard misses).
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const {
   dreamMock,
@@ -149,5 +149,29 @@ describe('checkAndTriggerDream skips when a recent cycle is still running (#461)
 
     expect(result.triggered).toBe(true);
     expect(dreamMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('checkAndTriggerDream honours the operator dream switches (#1581)', () => {
+  beforeEach(() => {
+    dreamMock.mockReset();
+    initializeMock.mockReset();
+    prepareMock.mockReset();
+  });
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([
+    ['AQE_DREAM_SCHEDULER_ENABLED', 'false'],
+    ['AQE_DREAM_EXECUTION', 'disabled'],
+  ])('%s=%s: no dream even when the triggers are met', async (name, value) => {
+    vi.stubEnv(name, value);
+    const memory = createFakeMemory(2 * 3600_000, 25);
+
+    const result = await checkAndTriggerDream(memory);
+
+    expect(result).toEqual({ triggered: false, reason: 'disabled-by-policy' });
+    expect(initializeMock).not.toHaveBeenCalled();
+    expect(dreamMock).not.toHaveBeenCalled();
   });
 });

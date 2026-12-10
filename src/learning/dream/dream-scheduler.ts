@@ -33,8 +33,17 @@ import {
 // ADR-094 / #488 B.2: record per-tick liveness so `aqe learning loop-health`
 // surfaces the kernel-side dream loop as live.
 import { recordLoopHealth } from '../loop-health.js';
+// #1581: operator switches that stop dreams or override the schedule.
+import {
+  assertDreamExecutionAllowed,
+  isAutomaticDreamingEnabled,
+  resolveDreamSchedulerEnvOverrides,
+} from './dream-policy.js';
 
 const logger: Logger = LoggerFactory.create('DreamScheduler');
+
+/** #1581: each rejected environment value is logged once per process. */
+const loggedEnvWarnings = new Set<string>();
 
 // ============================================================================
 // Configuration Types
@@ -238,6 +247,12 @@ export class DreamScheduler {
   private readonly dreamEngine: DreamEngine;
   private readonly eventBus: EventBus;
   private readonly memoryBackend?: MemoryBackend;
+  /**
+   * #1581: false when AQE_DREAM_SCHEDULER_ENABLED or AQE_DREAM_EXECUTION
+   * turns automatic dreams off. Manual triggers still run (unless
+   * AQE_DREAM_EXECUTION refuses them).
+   */
+  private readonly automaticDreaming: boolean;
 
   // State
   private initialized = false;
@@ -290,7 +305,15 @@ export class DreamScheduler {
     this.dreamEngine = dependencies.dreamEngine;
     this.eventBus = dependencies.eventBus;
     this.memoryBackend = dependencies.memoryBackend;
-    this.config = { ...DEFAULT_DREAM_SCHEDULER_CONFIG, ...config };
+    // #1581: the operator's environment overrides win over the passed config.
+    const env = resolveDreamSchedulerEnvOverrides();
+    for (const warning of env.warnings) {
+      if (loggedEnvWarnings.has(warning)) continue;
+      loggedEnvWarnings.add(warning);
+      logger.warn(warning);
+    }
+    this.config = { ...DEFAULT_DREAM_SCHEDULER_CONFIG, ...config, ...env.overrides };
+    this.automaticDreaming = isAutomaticDreamingEnabled();
 
     // ADR-062: Initialize meta-learning engine
     this.metaLearningEngine = new MetaLearningEngine();
@@ -308,8 +331,9 @@ export class DreamScheduler {
   async initialize(): Promise<void> {
     if (this.initialized) return;
 
-    // Subscribe to quality gate failure events
-    if (this.config.enableQualityGateFailureTrigger) {
+    // Subscribe to quality gate failure events (#1581: automatic triggers only
+    // while automatic dreams are on)
+    if (this.automaticDreaming && this.config.enableQualityGateFailureTrigger) {
       const qualitySubscription = this.eventBus.subscribe<{ passed: boolean }>(
         'quality-assessment:gate:completed',
         this.handleQualityGateEvent.bind(this)
@@ -318,7 +342,7 @@ export class DreamScheduler {
     }
 
     // Subscribe to domain milestone events
-    if (this.config.enableDomainMilestoneTrigger) {
+    if (this.automaticDreaming && this.config.enableDomainMilestoneTrigger) {
       const milestoneSubscription = this.eventBus.subscribe(
         'coordination:milestone:reached',
         this.handleDomainMilestoneEvent.bind(this)
@@ -341,6 +365,11 @@ export class DreamScheduler {
   start(): void {
     this.ensureInitialized();
     if (this.running) return;
+    if (!this.automaticDreaming) {
+      // #1581: nothing is scheduled; manual triggers still work.
+      logger.info('Automatic dreams are off (AQE_DREAM_SCHEDULER_ENABLED / AQE_DREAM_EXECUTION); not started');
+      return;
+    }
 
     this.running = true;
     this.scheduleNextDream();
@@ -399,6 +428,8 @@ export class DreamScheduler {
    */
   async triggerDream(duration?: number): Promise<DreamCycleResult> {
     this.ensureInitialized();
+    // #1581: a policy refusal is reported before any timing check.
+    assertDreamExecutionAllowed();
 
     // Check minimum time between dreams
     if (!this.canDream()) {
@@ -441,6 +472,8 @@ export class DreamScheduler {
    * @param experience - The experience to record
    */
   recordExperience(experience: TaskExperience): void {
+    // #1581: with automatic dreams off nothing would ever drain the buffer.
+    if (!this.automaticDreaming) return;
     this.experienceBuffer.push(experience);
 
     // Check if we should trigger an experience-based dream
@@ -536,6 +569,8 @@ export class DreamScheduler {
    * Execute a dream cycle with the specified duration.
    */
   private async executeDream(durationMs: number): Promise<DreamCycleResult> {
+    // #1581: refused before concepts are loaded, so nothing is written.
+    assertDreamExecutionAllowed();
     if (this.dreaming) {
       throw new Error('A dream is already in progress');
     }

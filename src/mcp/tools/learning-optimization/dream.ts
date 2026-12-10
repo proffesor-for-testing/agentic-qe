@@ -18,6 +18,7 @@ import {
   DreamEngine,
   createDreamEngine,
 } from '../../../learning/dream/index.js';
+import { assertDreamExecutionAllowed } from '../../../learning/dream/dream-policy.js';
 import { DreamAlreadyRunningError, type DreamCycleResult } from '../../../learning/dream/dream-engine.js';
 import { describeDreamRetention } from '../../../learning/learning-retention.js';
 import type { DreamInsight } from '../../../learning/dream/insight-generator.js';
@@ -315,6 +316,10 @@ export class DreamCycleTool extends MCPToolBase<DreamCycleParams, DreamCycleTool
     const durationMs = Math.min(params.durationMs || 30000, 60000);
     const minPatterns = params.minPatterns || 10;
     const loadFromRB = params.loadFromReasoningBank !== false;
+
+    // #1581: AQE_DREAM_EXECUTION=disabled refuses before the engine opens the
+    // database or loads concepts, so nothing is written.
+    assertDreamExecutionAllowed();
 
     this.logger.info(`Starting dream cycle (${durationMs}ms, min: ${minPatterns} patterns)`);
 

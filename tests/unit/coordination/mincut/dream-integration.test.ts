@@ -481,6 +481,22 @@ describe('DreamMinCutController', () => {
       expect(config.minObservationsForDream).toBe(20);
     });
   });
+
+  describe('operator dream policy (#1581)', () => {
+    afterEach(() => vi.unstubAllEnvs());
+
+    it('dream() returns null with an operator-policy warning while AQE_DREAM_EXECUTION=disabled', async () => {
+      vi.stubEnv('AQE_DREAM_EXECUTION', 'disabled');
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+      try {
+        await expect(controller.dream(1000)).resolves.toBeNull();
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('disabled by operator policy'));
+      } finally {
+        warn.mockRestore();
+      }
+    });
+  });
 });
 
 // ============================================================================
