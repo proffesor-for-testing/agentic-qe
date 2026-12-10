@@ -87,18 +87,53 @@ describe('RvfPatternStore — Real Native Benchmarks', () => {
     cleanupBenchFiles();
     if (!existsSync(BENCH_DIR)) mkdirSync(BENCH_DIR, { recursive: true });
 
-    const start = performance.now();
-    const store = new RvfPatternStore(
-      (path, dim) => createRvfStore(path, dim),
-      { rvfPath: RVF_PATH, base: undefined as any, embeddingSpaceId: TEST_SPACE_ID },
-    );
-    await store.initialize();
-    const coldStartMs = performance.now() - start;
-    await store.dispose();
+    const openFresh = async (rvfPath: string): Promise<number> => {
+      for (const ext of ['', '.idmap.json', '.space.json']) {
+        if (existsSync(`${rvfPath}${ext}`)) unlinkSync(`${rvfPath}${ext}`);
+      }
+      const start = performance.now();
+      const store = new RvfPatternStore(
+        (path, dim) => createRvfStore(path, dim),
+        { rvfPath, base: undefined as any, embeddingSpaceId: TEST_SPACE_ID },
+      );
+      await store.initialize();
+      const elapsed = performance.now() - start;
+      await store.dispose();
+      return elapsed;
+    };
 
-    console.log(`[REAL BENCH] Cold-start (create new .rvf): ${coldStartMs.toFixed(2)}ms`);
+    // #1586: the first open in a process also pays one-time process costs
+    // (native and module initialisation). On shared CI runners that single
+    // sample ranged from 700 to 1300 ms while later opens took a few tens of
+    // ms, so it is reported and only held to a loose bound that still catches
+    // a pathological regression.
+    const firstOpenMs = await openFresh(join(BENCH_DIR, 'cold-first.rvf'));
+
+    // The per-store cost of creating a new .rvf file is the median of several
+    // fresh files opened after that first one.
+    const samples: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      samples.push(await openFresh(i === 0 ? RVF_PATH : join(BENCH_DIR, `cold-${i}.rvf`)));
+    }
+    samples.sort((a, b) => a - b);
+    const medianMs = samples[Math.floor(samples.length / 2)];
+
+    console.log(
+      `[REAL BENCH] Cold-start (create new .rvf): first-in-process=${firstOpenMs.toFixed(2)}ms ` +
+      `median of ${samples.length}=${medianMs.toFixed(2)}ms ` +
+      `samples=[${samples.map((s) => s.toFixed(1)).join(', ')}]`,
+    );
+
+    for (const name of ['cold-first.rvf', 'cold-1.rvf', 'cold-2.rvf', 'cold-3.rvf', 'cold-4.rvf']) {
+      for (const ext of ['', '.idmap.json', '.space.json']) {
+        const p = join(BENCH_DIR, `${name}${ext}`);
+        if (existsSync(p)) unlinkSync(p);
+      }
+    }
+
     // Creating a new .rvf file should be fast (no index to rebuild)
-    expect(coldStartMs).toBeLessThan(500);
+    expect(medianMs).toBeLessThan(500);
+    expect(firstOpenMs).toBeLessThan(5000);
   });
 
   it.runIf(nativeAvailable)('ingest 1000 patterns into native HNSW', async () => {
