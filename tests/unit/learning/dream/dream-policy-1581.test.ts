@@ -15,6 +15,7 @@ import {
   isAutomaticDreamingEnabled,
   isDreamExecutionDisabled,
   hookDreamReason,
+  resetDreamPolicyWarnings,
   resolveDreamSchedulerEnvOverrides,
 } from '../../../../src/learning/dream/dream-policy';
 import { DreamScheduler, resetDreamSchedulerProcessGate } from '../../../../src/learning/dream/dream-scheduler';
@@ -87,9 +88,53 @@ describe('#1581 dream policy: env parsing', () => {
       .toBe(false);
   });
 
-  it('warns about an unreadable AQE_DREAM_SCHEDULER_ENABLED', () => {
-    const { warnings } = resolveDreamSchedulerEnvOverrides({ AQE_DREAM_SCHEDULER_ENABLED: 'maybe' });
-    expect(warnings).toEqual([expect.stringMatching(/Invalid AQE_DREAM_SCHEDULER_ENABLED="maybe".*off until this is fixed/)]);
+  describe('invalid switch values are reported once per process, on stderr', () => {
+    let stderr: ReturnType<typeof vi.spyOn>;
+    let stdout: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      resetDreamPolicyWarnings();
+      stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      stdout = vi.spyOn(process.stdout, 'write');
+    });
+    afterEach(() => {
+      stderr.mockRestore();
+      stdout.mockRestore();
+      resetDreamPolicyWarnings();
+    });
+
+    it('AQE_DREAM_SCHEDULER_ENABLED typo: first reader warns (hook path), later readers stay quiet', () => {
+      const env = { AQE_DREAM_SCHEDULER_ENABLED: 'fasle' };
+      expect(hookDreamReason(env)).toBe('disabled-by-policy');
+      expect(isAutomaticDreamingEnabled(env)).toBe(false);
+      expect(isAutomaticDreamingEnabled(env)).toBe(false);
+      expect(stderr).toHaveBeenCalledTimes(1);
+      expect(String(stderr.mock.calls[0][0]))
+        .toMatch(/^\[aqe\] Invalid AQE_DREAM_SCHEDULER_ENABLED="fasle".*Automatic dreams are off until this is fixed\.\n$/);
+      expect(stdout).not.toHaveBeenCalled();
+    });
+
+    it('AQE_DREAM_EXECUTION typo: warns once even though dreams are refused', () => {
+      const env = { AQE_DREAM_EXECUTION: 'disbled' };
+      expect(isDreamExecutionDisabled(env)).toBe(true);
+      expect(() => assertDreamExecutionAllowed(env)).toThrow(DreamExecutionDisabledError);
+      expect(isAutomaticDreamingEnabled(env)).toBe(false);
+      expect(stderr).toHaveBeenCalledTimes(1);
+      expect(String(stderr.mock.calls[0][0]))
+        .toMatch(/^\[aqe\] Invalid AQE_DREAM_EXECUTION="disbled".*Dreams are refused until this is fixed\.\n$/);
+      expect(stdout).not.toHaveBeenCalled();
+    });
+
+    it('a different invalid value is reported too; valid and unset values are silent', () => {
+      isAutomaticDreamingEnabled({ AQE_DREAM_SCHEDULER_ENABLED: 'fasle' });
+      isAutomaticDreamingEnabled({ AQE_DREAM_SCHEDULER_ENABLED: 'maybe' });
+      isAutomaticDreamingEnabled({ AQE_DREAM_SCHEDULER_ENABLED: 'false', AQE_DREAM_EXECUTION: 'enabled' });
+      isAutomaticDreamingEnabled({});
+      expect(stderr).toHaveBeenCalledTimes(2);
+    });
+
+    it('the scheduler overrides no longer repeat the switch warning', () => {
+      expect(resolveDreamSchedulerEnvOverrides({ AQE_DREAM_SCHEDULER_ENABLED: 'maybe' }).warnings).toEqual([]);
+    });
   });
 });
 

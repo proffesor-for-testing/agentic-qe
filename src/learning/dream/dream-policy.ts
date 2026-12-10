@@ -14,8 +14,8 @@
  *   explicit request (MCP `qe/learning/dream`, `aqe learning dream`) still
  *   runs. Unset, empty or an on value (`true`, `1`, `on`, `yes`, `enable`,
  *   `enabled`) keeps automatic dreams on. Any other value turns them off
- *   (this is an off-switch, so a typo does not leave dreams running) and
- *   logs a warning naming the value.
+ *   (this is an off-switch, so a typo does not leave dreams running); the
+ *   first read in a process writes one stderr line naming the value.
  * - `AQE_DREAM_EXECUTION`: `disabled` (or another off value above) refuses
  *   every dream, explicit or automatic, with a `DreamExecutionDisabledError`
  *   before anything is written. It also stops automatic dreams. Unset, empty
@@ -59,6 +59,38 @@ function readSwitch(raw: string | undefined): SwitchValue {
   return 'invalid';
 }
 
+/** Invalid switch values already reported in this process (name=value). */
+const warnedSwitchValues = new Set<string>();
+
+/** @internal Test hook: report invalid switch values again. */
+export function resetDreamPolicyWarnings(): void {
+  warnedSwitchValues.clear();
+}
+
+/**
+ * Read an operator switch. The first time a process reads a value that is
+ * neither on nor off it writes one short line to stderr, whichever consumer
+ * (CLI, hook, worker, MCP server) reads it first. stdout stays untouched, so
+ * `--json` output is unaffected.
+ */
+function readPolicySwitch(name: string, env: DreamEnv, consequence: string): SwitchValue {
+  const raw = env[name];
+  const value = readSwitch(raw);
+  if (value === 'invalid') {
+    const key = `${name}=${raw}`;
+    if (!warnedSwitchValues.has(key)) {
+      warnedSwitchValues.add(key);
+      try {
+        process.stderr.write(`[aqe] Invalid ${name}=${JSON.stringify(raw)}; expected an on or off value ` +
+          `such as "true" or "false". ${consequence}\n`);
+      } catch {
+        // A closed stderr must not change the policy decision.
+      }
+    }
+  }
+  return value;
+}
+
 /** A dream was requested while `AQE_DREAM_EXECUTION` disables dreams. */
 export class DreamExecutionDisabledError extends Error {
   readonly code = 'DREAM_EXECUTION_DISABLED';
@@ -74,7 +106,7 @@ export class DreamExecutionDisabledError extends Error {
 
 /** True when `AQE_DREAM_EXECUTION` refuses dreams (an off value or one that cannot be read). */
 export function isDreamExecutionDisabled(env: DreamEnv = process.env): boolean {
-  const value = readSwitch(env[DREAM_EXECUTION_ENV]);
+  const value = readPolicySwitch(DREAM_EXECUTION_ENV, env, 'Dreams are refused until this is fixed.');
   return value === 'off' || value === 'invalid';
 }
 
@@ -92,7 +124,7 @@ export function assertDreamExecutionAllowed(env: DreamEnv = process.env): void {
  */
 export function isAutomaticDreamingEnabled(env: DreamEnv = process.env): boolean {
   if (isDreamExecutionDisabled(env)) return false;
-  const value = readSwitch(env[DREAM_SCHEDULER_ENABLED_ENV]);
+  const value = readPolicySwitch(DREAM_SCHEDULER_ENABLED_ENV, env, 'Automatic dreams are off until this is fixed.');
   return value === 'on' || value === 'unset';
 }
 
@@ -160,11 +192,8 @@ export function resolveDreamSchedulerEnvOverrides(env: DreamEnv = process.env): 
       'The default applies.');
   }
 
-  const schedulerRaw = env[DREAM_SCHEDULER_ENABLED_ENV];
-  if (readSwitch(schedulerRaw) === 'invalid') {
-    warnings.push(`Invalid ${DREAM_SCHEDULER_ENABLED_ENV}=${JSON.stringify(schedulerRaw)}; expected "true" or "false". ` +
-      'Automatic dreams are off until this is fixed.');
-  }
+  // An invalid AQE_DREAM_SCHEDULER_ENABLED / AQE_DREAM_EXECUTION is reported
+  // by the policy reader itself (readPolicySwitch), once per process.
 
   return { overrides, warnings };
 }
