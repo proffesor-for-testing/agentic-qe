@@ -1387,10 +1387,14 @@ function registerDreamCommand(learning: Command): void {
         return;
       } catch (error) {
         printError(`dream failed: ${error instanceof Error ? error.message : 'unknown'}`);
-        // #1581: an operator policy refusal is not a crash; no stack trace.
-        const policyRefusal = error instanceof Error && error.name === 'DreamExecutionDisabledError';
-        if (options.json && policyRefusal) printJson({ success: false, error: error.message, code: 'DREAM_EXECUTION_DISABLED' });
-        if (!policyRefusal && error instanceof Error && error.stack) console.error(chalk.dim(error.stack));
+        // #1581: an operator policy refusal is not a crash: exit code 1, no
+        // stack trace, and no second "Failed to load command" line.
+        if (error instanceof Error && error.name === 'DreamExecutionDisabledError') {
+          if (options.json) printJson({ success: false, error: error.message, code: 'DREAM_EXECUTION_DISABLED' });
+          process.exitCode = 1;
+          return;
+        }
+        if (error instanceof Error && error.stack) console.error(chalk.dim(error.stack));
         throw error;
       }
     });

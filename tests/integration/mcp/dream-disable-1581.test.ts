@@ -102,14 +102,14 @@ describe('#1581 dream off-switch through MCP and CLI', () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
     try {
-      await expect(cliDream()).rejects.toMatchObject({
-        name: 'DreamExecutionDisabledError',
-        code: 'DREAM_EXECUTION_DISABLED',
-      });
-      // --json prints a machine-readable refusal.
+      await cliDream();
+      // Exit code 1 and a machine-readable refusal with --json.
+      expect(process.exitCode).toBe(1);
       const printed = log.mock.calls.map((c) => String(c[0])).join('\n');
       expect(printed).toContain('"code": "DREAM_EXECUTION_DISABLED"');
+      expect(printed).toContain('disabled by operator policy');
     } finally {
+      process.exitCode = undefined;
       log.mockRestore();
       err.mockRestore();
     }
