@@ -17,8 +17,11 @@
  *   root) off the PATH.
  *
  * Candidates: POSIX `<user cache>/agentic-qe/npx` (macOS `~/Library/Caches`,
- * `$XDG_CACHE_HOME`, `~/.cache`), else `$XDG_RUNTIME_DIR/agentic-qe-npx`;
- * Windows `%LOCALAPPDATA%\agentic-qe\npx`. With none passing, nothing runs.
+ * `$XDG_CACHE_HOME`, `~/.cache`), then `$XDG_RUNTIME_DIR/agentic-qe-npx`, then
+ * `<os.tmpdir()>/agentic-qe-npx` (per-user on macOS; a shared /tmp fails the
+ * checks); Windows `%LOCALAPPDATA%\agentic-qe\npx`. With none passing,
+ * nothing runs: a planted `C:\node_modules\.bin` turns the Windows npx route
+ * off for every user, which is the intended trade for not running it.
  * The neutral dir also gets its own `node` (a `node.cmd` on Windows) that runs
  * this node, found before any other on that PATH.
  *
@@ -42,6 +45,9 @@ export const STALE_NEUTRAL_DIR_MS = 60 * 60 * 1000;
 /** Added to a run's timeout before its dir may be swept. */
 const SWEEP_MARGIN_MS = 5 * 60 * 1000;
 
+/** Longest run timeout a dir name carries (keeps the deadline a plain integer). */
+export const MAX_RUN_TIMEOUT_MS = 24 * 60 * 60 * 1000;
+
 export interface NeutralDirContext extends PlatformContext {
   /** Effective uid/gid (POSIX). Default: process.getuid()/getgid(). */
   uid?: number;
@@ -50,11 +56,15 @@ export interface NeutralDirContext extends PlatformContext {
 
 /** No directory passed the checks: nothing may run. The message leads with the remedy. */
 export class NpxDirUnavailableError extends Error {
-  constructor(problems: string[]) {
+  constructor(problems: string[], platform: NodeJS.Platform = process.platform) {
+    const remedy = platform === 'win32'
+      ? 'Set LOCALAPPDATA to a directory with no node_modules/.bin in it or any parent, or remove the node_modules/.bin '
+        + 'named below. Installing agentic-qe helps the MCP server but not advisor-call.cjs, which always uses npx on Windows.'
+      : 'Set XDG_CACHE_HOME to a directory only you can write, with no node_modules/.bin in it or any parent, '
+        + 'or install agentic-qe.';
     super(
-      'Cannot run agentic-qe through npx: no private directory to run it from. Set XDG_CACHE_HOME '
-      + '(Windows: LOCALAPPDATA) to a directory only you can write, with no node_modules/.bin in it or any parent, '
-      + `or install agentic-qe. Rejected: ${problems.join('; ') || 'no candidate (no home directory)'}`,
+      `Cannot run agentic-qe through npx: no private directory to run it from. ${remedy} `
+      + `Rejected: ${problems.join('; ') || 'no candidate (no home directory)'}`,
     );
     this.name = 'NpxDirUnavailableError';
   }
@@ -78,6 +88,7 @@ export function npxParentCandidates(ctx: NeutralDirContext = currentPlatformCont
   add(ctx.env.XDG_CACHE_HOME, 'agentic-qe', 'npx');
   add(ctx.homedir, '.cache', 'agentic-qe', 'npx');
   add(ctx.env.XDG_RUNTIME_DIR, 'agentic-qe-npx');
+  add(ctx.tmpdir, 'agentic-qe-npx');
   return out;
 }
 
@@ -158,7 +169,7 @@ export function ensureNpxParent(ctx: NeutralDirContext = currentPlatformContext(
       problems.push(`${candidate}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
-  throw new NpxDirUnavailableError(problems);
+  throw new NpxDirUnavailableError(problems, ctx.platform);
 }
 
 /**
@@ -202,7 +213,7 @@ export interface NeutralDir {
  * A fresh neutral dir under the private parent, holding `node_modules/.bin`
  * with this node linked in. Its name carries the time after which other runs
  * may sweep it: `timeoutMs` (the run's own limit) plus a margin, never less
- * than {@link STALE_NEUTRAL_DIR_MS}. `parent` overrides the parent (tests only).
+ * than {@link STALE_NEUTRAL_DIR_MS}; a timeout over {@link MAX_RUN_TIMEOUT_MS} counts as that. `parent` overrides the parent (tests only).
  */
 export function createNeutralDir(options: {
   execPath?: string;
@@ -214,7 +225,8 @@ export function createNeutralDir(options: {
   const platform = options.platform ?? process.platform;
   const parent = options.parent ?? ensureNpxParent(options.ctx ?? { ...currentPlatformContext(), platform });
   sweepStaleNeutralDirs(parent);
-  const deadline = Date.now() + Math.max(STALE_NEUTRAL_DIR_MS, (options.timeoutMs ?? 0) + SWEEP_MARGIN_MS);
+  const timeoutMs = Math.min(Number(options.timeoutMs) || 0, MAX_RUN_TIMEOUT_MS);
+  const deadline = Date.now() + Math.max(STALE_NEUTRAL_DIR_MS, timeoutMs + SWEEP_MARGIN_MS);
   const dir = fs.mkdtempSync(path.join(parent, `${NPX_NEUTRAL_DIR_PREFIX}${deadline}-`));
   let removed = false;
   const cleanup = (): void => {

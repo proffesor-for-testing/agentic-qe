@@ -374,6 +374,16 @@ describe.runIf(POSIX)('advisor-call.cjs runs npx from a neutral cwd (#1534)', { 
     for (const d of [live, legacyNew, other]) rmSync(d, { recursive: true });
   });
 
+  it('caps AQE_ADVISOR_TIMEOUT_MS at 24h, so the deadline in the name still parses', async () => {
+    const before = Date.now();
+    const res = await runHelper(project, { AQE_ADVISOR_TIMEOUT_MS: '1e21' });
+    expect(res.status).toBe(0);
+    const m = /aqe-npx-(\d+)-/.exec(res.report!.cwd);
+    expect(m).not.toBeNull();
+    expect(Number(m![1])).toBeGreaterThanOrEqual(before + 24 * 3600e3);
+    expect(Number(m![1])).toBeLessThanOrEqual(Date.now() + 24 * 3600e3 + 300e3);
+  });
+
   it('names its neutral dir with a deadline past AQE_ADVISOR_TIMEOUT_MS', async () => {
     const before = Date.now();
     const res = await runHelper(project, { AQE_ADVISOR_TIMEOUT_MS: String(3 * 3600e3) });

@@ -13,7 +13,7 @@
  * and npx.cmd.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 const NPX_CMD_DIR = 'C:\\Program Files\\nodejs';
@@ -55,6 +55,7 @@ vi.mock('../../../src/shared/npm-cli-invocation.js', async (importOriginal) => {
 });
 
 import { createMCPProtocolServer, type MCPProtocolServer } from '../../../src/mcp/protocol-server.js';
+import { privateTestDir } from '../../fixtures/npx-hostile-project';
 
 const ownVersion = (JSON.parse(readFileSync(join(__dirname, '..', '..', '..', 'package.json'), 'utf-8')) as { version: string }).version;
 const NPX_CLI = join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npx-cli.js');
@@ -71,7 +72,14 @@ describe('advisor_consult npx fallback on win32 (#1528)', () => {
     return JSON.parse(result.content[0].text) as Record<string, unknown>;
   }
 
+  // The npx fallback makes (and sweeps) neutral dirs: keep them out of the real ~/.cache (#1541).
+  let npxCache: string;
+
   beforeAll(() => {
+    npxCache = privateTestDir('advisor-consult-cache-');
+    vi.stubEnv('XDG_CACHE_HOME', npxCache);
+    vi.stubEnv('XDG_RUNTIME_DIR', undefined);
+    vi.stubEnv('LOCALAPPDATA', npxCache);
     // A cwd entry and a relative entry first: the resolver must skip both.
     vi.stubEnv('PATH', `.;node_modules\\.bin;${NPX_CMD_DIR};C:\\Windows\\system32`);
     // Some hosts (CI shells, agent harnesses) already export this flag; remove it
@@ -83,6 +91,7 @@ describe('advisor_consult npx fallback on win32 (#1528)', () => {
   afterAll(async () => {
     await server?.stop();
     vi.unstubAllEnvs();
+    rmSync(npxCache, { recursive: true, force: true });
   });
 
   beforeEach(() => {

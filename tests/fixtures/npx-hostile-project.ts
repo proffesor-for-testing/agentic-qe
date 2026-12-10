@@ -10,8 +10,9 @@ import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
+import { npxParentProblem } from '../../src/shared/npx-neutral-dir.js';
 
 export interface HostileProject {
   /** Written by the project's .npmrc script-shell when npm uses it. */
@@ -109,14 +110,23 @@ export function writeHostileTempDir(dir: string, shell: string): string {
 /**
  * A fresh directory the npx routes accept as a parent (#1541): no other user
  * can write it or any ancestor, and no ancestor holds a `node_modules/.bin`.
- * That rules out the OS temp dir (shared) and the repository (it has
- * node_modules/.bin), so it lives under `~/.cache/aqe-tests`. Use it as
- * XDG_CACHE_HOME in tests and remove it afterwards.
+ * That rules out a shared temp dir and the repository (it has
+ * node_modules/.bin). The first base that passes the same checks the routes
+ * make: `~/.cache/aqe-tests`, `$XDG_RUNTIME_DIR/aqe-tests`, `<tmpdir>/aqe-tests`.
+ * Use it as XDG_CACHE_HOME in tests and remove it afterwards.
  */
 export function privateTestDir(prefix: string): string {
-  const base = join(homedir(), '.cache', 'aqe-tests');
-  mkdirSync(base, { recursive: true, mode: 0o700 });
-  return realpathSync(mkdtempSync(join(base, prefix)));
+  const bases = [join(homedir(), '.cache', 'aqe-tests'), join(tmpdir(), 'aqe-tests')];
+  const runtime = process.env.XDG_RUNTIME_DIR;
+  if (runtime && isAbsolute(runtime)) bases.splice(1, 0, join(runtime, 'aqe-tests'));
+  const problems: string[] = [];
+  for (const base of bases) {
+    const problem = npxParentProblem(base);
+    if (problem) { problems.push(`${base}: ${problem}`); continue; }
+    mkdirSync(base, { recursive: true, mode: 0o700 });
+    return realpathSync(mkdtempSync(join(base, prefix)));
+  }
+  throw new Error(`No private test directory available: ${problems.join('; ')}`);
 }
 
 /** What the registry's agentic-qe stub prints: where and how it was started. */

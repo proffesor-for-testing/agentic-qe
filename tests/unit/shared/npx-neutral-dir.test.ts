@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { currentPlatformContext } from '../../../src/kernel/shared-dirs.js';
 import {
   createNeutralDir, ensureNpxParent, foreignWritableAncestor, linkNode, nodeModulesBinAbove, NPX_NEUTRAL_DIR_PREFIX,
-  npxParentCandidates, npxParentProblem, NpxDirUnavailableError, STALE_NEUTRAL_DIR_MS, sweepStaleNeutralDirs, type NeutralDirContext,
+  MAX_RUN_TIMEOUT_MS, npxParentCandidates, npxParentProblem, NpxDirUnavailableError, STALE_NEUTRAL_DIR_MS, sweepStaleNeutralDirs, type NeutralDirContext,
 } from '../../../src/shared/npx-neutral-dir.js';
 import { privateTestDir } from '../../fixtures/npx-hostile-project';
 
@@ -37,19 +37,19 @@ describe('npx neutral dir (#1541)', () => {
   const ctx = (over: Partial<NeutralDirContext>): NeutralDirContext => ({ ...currentPlatformContext(), env: {}, ...over });
 
   describe('npxParentCandidates', () => {
-    it('Linux: XDG_CACHE_HOME, then ~/.cache, then XDG_RUNTIME_DIR; never the temp dir', () => {
+    it('Linux: XDG_CACHE_HOME, ~/.cache, XDG_RUNTIME_DIR, and the temp dir last (checked like the rest)', () => {
       expect(npxParentCandidates(ctx({
         platform: 'linux', homedir: '/home/u', tmpdir: '/tmp', env: { XDG_CACHE_HOME: '/x/cache', XDG_RUNTIME_DIR: '/run/user/1' },
-      }))).toEqual(['/x/cache/agentic-qe/npx', '/home/u/.cache/agentic-qe/npx', '/run/user/1/agentic-qe-npx']);
+      }))).toEqual(['/x/cache/agentic-qe/npx', '/home/u/.cache/agentic-qe/npx', '/run/user/1/agentic-qe-npx', '/tmp/agentic-qe-npx']);
     });
 
-    it('ignores relative XDG paths and an empty home', () => {
-      expect(npxParentCandidates(ctx({ platform: 'linux', homedir: '', env: { XDG_CACHE_HOME: 'rel', XDG_RUNTIME_DIR: 'r' } }))).toEqual([]);
+    it('ignores relative XDG paths, an empty home and an empty temp dir', () => {
+      expect(npxParentCandidates(ctx({ platform: 'linux', homedir: '', tmpdir: '', env: { XDG_CACHE_HOME: 'rel', XDG_RUNTIME_DIR: 'r' } }))).toEqual([]);
     });
 
-    it('macOS: ~/Library/Caches first, XDG_CACHE_HOME still honoured', () => {
-      expect(npxParentCandidates(ctx({ platform: 'darwin', homedir: '/Users/u', env: { XDG_CACHE_HOME: '/x' } })))
-        .toEqual(['/Users/u/Library/Caches/agentic-qe/npx', '/x/agentic-qe/npx', '/Users/u/.cache/agentic-qe/npx']);
+    it('macOS: ~/Library/Caches first, XDG_CACHE_HOME still honoured, the per-user temp dir last', () => {
+      expect(npxParentCandidates(ctx({ platform: 'darwin', homedir: '/Users/u', tmpdir: '/var/folders/ab/xyz/T', env: { XDG_CACHE_HOME: '/x' } })))
+        .toEqual(['/Users/u/Library/Caches/agentic-qe/npx', '/x/agentic-qe/npx', '/Users/u/.cache/agentic-qe/npx', '/var/folders/ab/xyz/T/agentic-qe-npx']);
     });
 
     it('Windows: %LOCALAPPDATA%\\agentic-qe\\npx', () => {
@@ -107,10 +107,24 @@ describe('npx neutral dir (#1541)', () => {
       }))).toThrow(new RegExp(`no private directory to run it from.*${s}.*is writable by other users`));
     });
 
+    it('falls back to a private temp dir (macOS /var/folders) when the home cache is refused', () => {
+      const s = shared();
+      const tmp = priv();
+      expect(ensureNpxParent(ctx({ platform: 'darwin', homedir: join(s, 'home'), tmpdir: tmp, env: {} })))
+        .toBe(join(tmp, 'agentic-qe-npx'));
+    });
+
+    it('refuses a shared temp dir (Linux /tmp, mode 1777) as the last candidate too', () => {
+      const s = shared();
+      expect(() => ensureNpxParent(ctx({ platform: 'linux', homedir: join(s, 'home'), tmpdir: s, env: {} })))
+        .toThrow(`${join(s, 'agentic-qe-npx')}: ${s} is writable by other users`);
+      expect(readdirSync(s)).toEqual([]);
+    });
+
     it('the error leads with the remedy, and is an NpxDirUnavailableError', () => {
       const s = shared();
       let err: unknown;
-      try { ensureNpxParent(ctx({ platform: 'linux', homedir: join(s, 'home'), env: {} })); } catch (e) { err = e; }
+      try { ensureNpxParent(ctx({ platform: 'linux', homedir: join(s, 'home'), tmpdir: s, env: {} })); } catch (e) { err = e; }
       expect(err).toBeInstanceOf(NpxDirUnavailableError);
       expect((err as Error).message.indexOf('Set XDG_CACHE_HOME')).toBeLessThan(120);
     });
@@ -137,6 +151,14 @@ describe('npx neutral dir (#1541)', () => {
       expect(parent).toBe(join(home, '.cache', 'agentic-qe', 'npx'));
       expect(readdirSync(join(s, 'sharedx'))).toEqual([]);
     });
+  });
+
+  it('Windows refusal: says only LOCALAPPDATA or removing the node_modules/.bin helps the helper', () => {
+    const msg = new NpxDirUnavailableError(['C:\\x: C:\\node_modules\\.bin exists'], 'win32').message;
+    expect(msg).toContain('Set LOCALAPPDATA');
+    expect(msg).toContain('not advisor-call.cjs, which always uses npx on Windows');
+    expect(msg).not.toContain('XDG_CACHE_HOME');
+    expect(new NpxDirUnavailableError([], 'linux').message).toContain('Set XDG_CACHE_HOME');
   });
 
   describe('node_modules/.bin above the parent', () => {
@@ -228,6 +250,19 @@ describe('npx neutral dir (#1541)', () => {
     expect(existsSync(long.dir)).toBe(true);
     expect(existsSync(short.dir)).toBe(false);
     long.cleanup();
+  });
+
+  it('createNeutralDir: an absurd timeout (1e21, Infinity) is capped, so the name still parses', () => {
+    const parent = priv();
+    for (const timeoutMs of [1e21, Infinity]) {
+      const before = Date.now();
+      const nd = createNeutralDir({ parent, timeoutMs });
+      const m = /^aqe-npx-(\d+)-/.exec(nd.dir.slice(parent.length + 1));
+      expect(m).not.toBeNull();
+      expect(Number(m![1])).toBeGreaterThanOrEqual(before + MAX_RUN_TIMEOUT_MS);
+      expect(Number(m![1])).toBeLessThanOrEqual(Date.now() + MAX_RUN_TIMEOUT_MS + 5 * 60e3);
+      nd.cleanup();
+    }
   });
 
   it('createNeutralDir: fresh dir with node_modules/.bin, removed by cleanup; nothing left on failure', () => {

@@ -44,7 +44,7 @@
  *     the timeout and was killed; `timed_out: true`), 125 (agentic-qe was
  *     killed by a signal; `signal`).
  *   - "aqe-cli": agentic-qe ran and failed; exit_code is its own exit status.
- * The timeout is 60s, or AQE_ADVISOR_TIMEOUT_MS milliseconds when set.
+ * The timeout is 60s, or AQE_ADVISOR_TIMEOUT_MS milliseconds when set (at most 24h).
  * The older usage/provider errors (exit 1, 4, 6) predate `source` and omit it.
  */
 
@@ -419,6 +419,7 @@ function ensureNpxParent() {
     join(cacheBase(), 'agentic-qe', 'npx'), join(process.env.XDG_CACHE_HOME || '.', 'agentic-qe', 'npx'),
     ...(HOME ? [join(HOME, '.cache', 'agentic-qe', 'npx')] : []),
     ...(isAbsolute(process.env.XDG_RUNTIME_DIR || '') ? [join(process.env.XDG_RUNTIME_DIR, 'agentic-qe-npx')] : []),
+    join(tmpdir(), 'agentic-qe-npx'), // per-user on macOS; a shared /tmp fails the checks
   ])].filter((c) => isAbsolute(c));
   const problems = [];
   for (const candidate of candidates) {
@@ -433,13 +434,21 @@ function ensureNpxParent() {
       problems.push(`${candidate}: ${after}`);
     } catch (err) { problems.push(`${candidate}: ${err.message}`); }
   }
-  throw new Error('Cannot run agentic-qe through npx: no private directory to run it from. Set XDG_CACHE_HOME '
-    + '(Windows: LOCALAPPDATA) to a directory only you can write, with no node_modules/.bin in it or any parent, '
-    + `or install agentic-qe. Rejected: ${problems.join('; ') || 'no candidate (no home directory)'}`);
+  // On Windows this helper always uses npx, so a node_modules/.bin at the drive
+  // root turns it off for every user: the intended trade for not running it.
+  const remedy = isWin
+    ? 'Set LOCALAPPDATA to a directory with no node_modules/.bin in it or any parent, or remove the node_modules/.bin '
+      + 'named below. Installing agentic-qe helps the MCP server but not advisor-call.cjs, which always uses npx on Windows.'
+    : 'Set XDG_CACHE_HOME to a directory only you can write, with no node_modules/.bin in it or any parent, '
+      + 'or install agentic-qe.';
+  throw new Error(`Cannot run agentic-qe through npx: no private directory to run it from. ${remedy} `
+    + `Rejected: ${problems.join('; ') || 'no candidate (no home directory)'}`);
 }
 
 // A first npx run installs agentic-qe, which can take longer than the default.
-const TIMEOUT_MS = Number(process.env.AQE_ADVISOR_TIMEOUT_MS) > 0 ? Number(process.env.AQE_ADVISOR_TIMEOUT_MS) : 60000;
+// Capped at 24h, so the deadline in the neutral dir's name stays a plain integer.
+const TIMEOUT_MS = Number(process.env.AQE_ADVISOR_TIMEOUT_MS) > 0
+  ? Math.min(Number(process.env.AQE_ADVISOR_TIMEOUT_MS), 24 * 3600e3) : 60000;
 
 if (aqeBin !== 'aqe') {
   try {
