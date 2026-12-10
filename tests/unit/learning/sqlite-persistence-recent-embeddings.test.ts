@@ -138,4 +138,35 @@ describe('SQLitePatternStore.getRecentEmbeddings()', () => {
       unverifiedVectors: 1,
     });
   });
+
+  it('with a spaceId returns only that space, and the limit applies after the filter (#1188)', async () => {
+    const store = createSQLitePatternStore({ dbPath, useUnified: false });
+    await store.initialize();
+    const old = makePattern('active-old', 30);
+    store.storePattern(old, old.embedding, 'active');
+    for (let i = 0; i < 4; i++) {
+      const p = makePattern(`foreign-${i}`, 0);
+      store.storePattern(p, p.embedding, 'other');
+    }
+    const legacy = makePattern('legacy', 0);
+    store.storePattern(legacy, legacy.embedding, 'active');
+    // backfillEmbeddings() never re-embeds bench rows, so they are not counted.
+    const bench = makePattern('bench-1', 0);
+    store.storePattern(bench, bench.embedding, 'other');
+
+    const raw = new Database(dbPath);
+    raw.prepare('UPDATE qe_pattern_embeddings SET space_id = NULL WHERE pattern_id = ?').run('legacy');
+    raw.prepare('UPDATE qe_patterns SET last_used_at = ? WHERE id = ?').run('2020-01-01T00:00:00Z', 'active-old');
+    raw.prepare('UPDATE qe_patterns SET last_used_at = ? WHERE id <> ?').run('2026-12-01T00:00:00Z', 'active-old');
+    raw.close();
+
+    // Without a space the newest rows (all foreign or unlabelled) fill the cap.
+    expect(store.getRecentEmbeddings(2).map((r) => r.patternId)).not.toContain('active-old');
+    // With the space, the older active row is returned and nothing else.
+    expect(store.getRecentEmbeddings(2, 'active')).toEqual([
+      expect.objectContaining({ patternId: 'active-old', spaceId: 'active' }),
+    ]);
+    expect(store.countEmbeddingsOutsideSpace('active')).toBe(5);
+    expect(store.countEmbeddingsOutsideSpace('other')).toBe(2);
+  });
 });

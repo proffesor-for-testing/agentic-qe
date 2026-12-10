@@ -53,7 +53,7 @@ import { getWitnessChain } from '../audit/witness-chain.js';
 import type { RvfDualWriter } from '../integrations/ruvector/rvf-dual-writer.js';
 import { getActiveEmbeddingSpaceIdentity } from './real-embeddings.js';
 import { EmbedderRecovery } from './embedder-recovery.js';
-import { reconcileRvfWithSqlite, type RvfReconcileResult } from './rvf-reconcile.js';
+import { backfillEmptyRvfFromSqlite, reconcileRvfWithSqlite, type RvfReconcileResult } from './rvf-reconcile.js';
 import { PatternMutationError } from './pattern-mutation-error.js';
 
 // Import extracted modules
@@ -268,7 +268,10 @@ export class QEReasoningBank implements IQEReasoningBank {
       const env = Number(process.env.AQE_RVF_BACKFILL_LIMIT);
       const limit = Number.isFinite(env) && env > 0 ? Math.floor(env) : 1000;
       const result = reconcileRvfWithSqlite(adapter, this.getSqliteStore(), spaceId, limit);
-      if (result.missing > 0) {
+      if (result.purgedOutsideSpace > 0) {
+        // #1188: these vectors leave vector search until they are re-embedded.
+        logger.warn('Removed vectors from another or unrecorded embedding space from the RVF index; run `aqe learning backfill-embeddings` to re-embed and restore them', { ...result });
+      } else if (result.missing > 0 || result.replaced > 0) {
         logger.info('Reconciled RVF index with SQLite vectors', { ...result });
       }
       this.lastVectorReconcile = result;
@@ -309,25 +312,30 @@ export class QEReasoningBank implements IQEReasoningBank {
             return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 1000;
           })();
 
-          const embeddings = this.getSqliteStore().getRecentEmbeddings(limit);
-          const vectors = embeddings
-            .filter(({ embedding }) => embedding && embedding.length > 0)
-            .map(({ patternId, embedding }) => ({
-              id: patternId,
-              vector: embedding instanceof Float32Array
-                ? embedding
-                : new Float32Array(embedding),
-            }));
-          if (vectors.length > 0) {
-            const { accepted, rejected } = adapter.ingest(vectors);
-            logger.info('Backfilled RVF from SQLite', {
-              requested: vectors.length,
-              accepted,
-              cap: limit,
-              truncated: vectors.length >= limit,
-            });
-            if (rejected > 0) {
-              logger.warn('RVF backfill partially rejected', { accepted, rejected });
+          // #1188: active embedding space only, the same rule as
+          // reconcileVectorIndex() (#633, #981). Without an active space id
+          // nothing is ingested; the index stays empty and the next start
+          // tries again.
+          const spaceId = getActiveEmbeddingSpaceIdentity()?.spaceId;
+          const result = backfillEmptyRvfFromSqlite(adapter, this.getSqliteStore(), spaceId, limit);
+          if (!result) {
+            logger.debug('RVF backfill skipped: no active embedding space');
+          } else {
+            if (result.requested > 0) {
+              logger.info('Backfilled RVF from SQLite', {
+                requested: result.requested,
+                accepted: result.accepted,
+                cap: result.cap,
+                truncated: result.truncated,
+              });
+            }
+            if (result.skippedOutsideSpace > 0) {
+              logger.info('RVF backfill skipped vectors from another or unrecorded embedding space; run `aqe learning backfill-embeddings` to re-embed them', {
+                skipped: result.skippedOutsideSpace,
+              });
+            }
+            if (result.rejected > 0) {
+              logger.warn('RVF backfill partially rejected', { accepted: result.accepted, rejected: result.rejected });
             }
           }
         } catch (err) {

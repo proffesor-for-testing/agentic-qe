@@ -36,6 +36,8 @@ import { recordPatternUsage } from './pattern-usage-recorder.js';
 import { MEASURED_USAGE_SQL, USAGE_RUN_SQL } from './usage-outcome.js';
 import { OBSERVED_ROUTING_OUTCOME_SQL } from '../routing/routing-outcomes-migration.js';
 import { legacyHookUsageColumnsSql } from './hook-outcome-provenance.js';
+import { RVF_REINDEX_QUEUE_TABLE, ensureRvfReindexQueueSchema } from './rvf-reindex-queue.js';
+export { RVF_REINDEX_QUEUE_TABLE, ensureRvfReindexQueueSchema } from './rvf-reindex-queue.js';
 
 /**
  * SQLite persistence configuration
@@ -448,6 +450,7 @@ export class SQLitePatternStore {
   private ensureEmbeddingSpaceSchema(): void {
     if (!this.db) throw new Error('Database not initialized');
     ensurePatternEmbeddingSpaceSchema(this.db);
+    ensureRvfReindexQueueSchema(this.db);
   }
 
   private prepareStatements(): void {
@@ -531,6 +534,17 @@ export class SQLitePatternStore {
       SELECT e.pattern_id, e.embedding, e.dimension, e.space_id
         FROM qe_pattern_embeddings e
         LEFT JOIN qe_patterns p ON p.id = e.pattern_id
+       ORDER BY COALESCE(p.last_used_at, p.created_at, e.created_at) DESC
+       LIMIT ?
+    `));
+
+    // #1188: same, one embedding space only, so other-space and NULL-space
+    // rows do not use up the backfill cap.
+    this.prepared.set('getRecentEmbeddingsInSpace', this.db.prepare(`
+      SELECT e.pattern_id, e.embedding, e.dimension, e.space_id
+        FROM qe_pattern_embeddings e
+        LEFT JOIN qe_patterns p ON p.id = e.pattern_id
+       WHERE e.space_id = ?
        ORDER BY COALESCE(p.last_used_at, p.created_at, e.created_at) DESC
        LIMIT ?
     `));
@@ -813,20 +827,63 @@ export class SQLitePatternStore {
    * Used by the RVF backfill path so an operator-truncated patterns.rvf does
    * not trigger an unbounded re-ingest of every historical embedding (which
    * is what reproduces the "regrew to 59 GB" pathology after `: > patterns.rvf`).
+   *
+   * With `spaceId`, only rows recorded in that embedding space are returned
+   * (#1188), and the limit applies after that filter.
    */
-  getRecentEmbeddings(limit: number): Array<{ patternId: string; embedding: number[]; spaceId: string | null }> {
+  getRecentEmbeddings(limit: number, spaceId?: string): Array<{ patternId: string; embedding: number[]; spaceId: string | null }> {
     if (!this.db) throw new Error('Database not initialized');
     const cap = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 1000;
 
-    const stmt = this.prepared.get('getRecentEmbeddings');
+    const stmt = this.prepared.get(spaceId ? 'getRecentEmbeddingsInSpace' : 'getRecentEmbeddings');
     if (!stmt) throw new Error('Prepared statement not ready');
 
-    const rows = stmt.all(cap) as EmbeddingRow[];
+    const rows = (spaceId ? stmt.all(spaceId, cap) : stmt.all(cap)) as EmbeddingRow[];
     return rows.map(row => ({
       patternId: row.pattern_id,
       embedding: Array.from(new Float32Array(row.embedding.buffer, row.embedding.byteOffset, row.dimension)),
       spaceId: row.space_id,
     }));
+  }
+
+  /**
+   * Stored vectors with no recorded space or a space other than `spaceId` that
+   * `backfillEmbeddings()` would re-embed (#1188): same filter, so bench rows
+   * and vectors without a pattern row are not counted.
+   */
+  countEmbeddingsOutsideSpace(spaceId: string): number {
+    if (!this.db) throw new Error('Database not initialized');
+    const row = this.db.prepare(`
+      SELECT COUNT(*) AS count FROM qe_pattern_embeddings e
+        JOIN qe_patterns p ON p.id = e.pattern_id
+       WHERE (e.space_id IS NULL OR e.space_id <> ?) AND p.id NOT LIKE 'bench-%'
+    `).get(spaceId) as { count: number };
+    return row.count;
+  }
+
+  /** Pattern ids whose stored vector has no recorded space or another space (#1188). */
+  getEmbeddingIdsOutsideSpace(spaceId: string): string[] {
+    if (!this.db) throw new Error('Database not initialized');
+    const rows = this.db.prepare(
+      'SELECT pattern_id FROM qe_pattern_embeddings WHERE space_id IS NULL OR space_id <> ?',
+    ).all(spaceId) as Array<{ pattern_id: string }>;
+    return rows.map(row => row.pattern_id);
+  }
+
+  /** Up to `limit` ids whose SQLite vector was rewritten after the RVF index took it (#1188). */
+  getRvfReindexQueue(limit: number): string[] {
+    if (!this.db) throw new Error('Database not initialized');
+    const cap = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 1000;
+    const rows = this.db.prepare(
+      `SELECT pattern_id FROM ${RVF_REINDEX_QUEUE_TABLE} ORDER BY queued_at, pattern_id LIMIT ?`,
+    ).all(cap) as Array<{ pattern_id: string }>;
+    return rows.map(row => row.pattern_id);
+  }
+
+  clearRvfReindexQueue(ids: string[]): void {
+    if (!this.db || ids.length === 0) return;
+    const stmt = this.db.prepare(`DELETE FROM ${RVF_REINDEX_QUEUE_TABLE} WHERE pattern_id = ?`);
+    this.db.transaction(() => { for (const id of ids) stmt.run(id); })();
   }
 
   getEmbeddingSpaceDiagnostics(activeSpaceId = getActiveEmbeddingSpaceIdentity()?.spaceId ?? null): EmbeddingSpaceDiagnostics {
@@ -1396,6 +1453,11 @@ export class SQLitePatternStore {
 
       // Insert computed embeddings in a sync transaction
       const embeddingTag = method === 'transformer' ? 'transformer-backfill' : 'hash-backfill';
+      // #1188: the RVF index may still hold the old vector under this id;
+      // reconcile only adds missing ids, so queue a replace.
+      const queueReindex = this.db!.prepare(
+        `INSERT OR IGNORE INTO ${RVF_REINDEX_QUEUE_TABLE} (pattern_id) VALUES (?)`,
+      );
       const insertBatch = this.db!.transaction(() => {
         for (let j = 0; j < textsWithIds.length; j++) {
           try {
@@ -1406,6 +1468,7 @@ export class SQLitePatternStore {
             }
             const buffer = Buffer.from(new Float32Array(embedding).buffer);
             insertEmbedding.run(textsWithIds[j].id, buffer, dimension, embeddingTag, activeSpaceId);
+            queueReindex.run(textsWithIds[j].id);
             processed++;
           } catch (e) {
             errors++;

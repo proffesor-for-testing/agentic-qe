@@ -27,6 +27,7 @@ import {
   getActiveEmbeddingSpaceIdentity,
   type EmbeddingConfig,
 } from './real-embeddings.js';
+import { enqueueRvfReindex } from './rvf-reindex-queue.js';
 
 /**
  * Compute an embedding for a pattern (`name + description + tags`) and persist
@@ -61,10 +62,18 @@ export async function ensurePatternEmbedding(
     if (!spaceId) throw new Error('VECTOR_SPACE_UNVERIFIED: embedder has no runtime provenance');
 
     // #1283: queued on the shared connection so a locked memory.db does not freeze the MCP server.
-    await writeWhenUnlockedOn(db, () => db.prepare(
-      `INSERT OR REPLACE INTO qe_pattern_embeddings (pattern_id, embedding, dimension, model, space_id)
-       VALUES (?, ?, ?, ?, ?)`,
-    ).run(patternId, buffer, embedding.length, fullConfig.modelName, spaceId));
+    // IMMEDIATE takes the write lock before the SELECT: a deferred transaction
+    // would read first and then fail with SQLITE_BUSY when another process
+    // committed meanwhile, instead of waiting on busy_timeout.
+    await writeWhenUnlockedOn(db, () => db.transaction(() => {
+      const replacing = db.prepare('SELECT 1 FROM qe_pattern_embeddings WHERE pattern_id = ?').get(patternId);
+      db.prepare(
+        `INSERT OR REPLACE INTO qe_pattern_embeddings (pattern_id, embedding, dimension, model, space_id)
+         VALUES (?, ?, ?, ?, ?)`,
+      ).run(patternId, buffer, embedding.length, fullConfig.modelName, spaceId);
+      // #1188: the RVF index may hold the old vector under this id.
+      if (replacing) enqueueRvfReindex(db, patternId);
+    }).immediate());
   } catch (error) {
     // Non-fatal: pattern row already persisted; embedding can be backfilled later.
     console.debug(
