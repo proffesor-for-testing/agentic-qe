@@ -81,6 +81,15 @@ async function persistCapturedExperienceEmbedding(
  *
  * Guard: minimum 5 minutes between dreams
  */
+/**
+ * #1581: whether automatic dreams (and the hook-side insight apply) may run.
+ * Loaded on demand: dream-policy only reads the environment.
+ */
+async function automaticDreamingEnabled(): Promise<boolean> {
+  const { isAutomaticDreamingEnabled } = await import('../../../learning/dream/dream-policy.js');
+  return isAutomaticDreamingEnabled();
+}
+
 export async function checkAndTriggerDream(memoryBackend: MemoryBackend): Promise<{
   triggered: boolean;
   reason?: string;
@@ -89,6 +98,11 @@ export async function checkAndTriggerDream(memoryBackend: MemoryBackend): Promis
   insightsApplied?: number;
 }> {
   try {
+    // #1581: AQE_DREAM_SCHEDULER_ENABLED=false / AQE_DREAM_EXECUTION=disabled.
+    if (!(await automaticDreamingEnabled())) {
+      return { triggered: false, reason: 'disabled-by-policy' };
+    }
+
     // Load persisted dream state
     const dreamState = await memoryBackend.get<DreamHookState>(DREAM_STATE_KEY);
     if (!dreamState) {
@@ -747,7 +761,10 @@ export async function persistTaskOutcome(opts: {
   // checkAndTriggerDream already uses — no second, disconnected "applied"
   // writer. Self-limiting: short-circuits at the query below once the
   // backlog is drained, so steady-state cost is one indexed SELECT.
-  if (opts.success) {
+  // #1581: applying an insight writes dream_insights and qe_patterns on every
+  // successful task, an automatic learning write; skipped while
+  // AQE_DREAM_SCHEDULER_ENABLED or AQE_DREAM_EXECUTION turns automatic dreams off.
+  if (opts.success && (await automaticDreamingEnabled())) {
     try {
       const pending = db.prepare(`
         SELECT id FROM dream_insights

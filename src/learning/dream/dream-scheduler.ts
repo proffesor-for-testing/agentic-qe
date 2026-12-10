@@ -33,8 +33,29 @@ import {
 // ADR-094 / #488 B.2: record per-tick liveness so `aqe learning loop-health`
 // surfaces the kernel-side dream loop as live.
 import { recordLoopHealth } from '../loop-health.js';
+// #1581: operator switches that stop dreams or override the schedule.
+import {
+  assertDreamExecutionAllowed,
+  isAutomaticDreamingEnabled,
+  resolveDreamSchedulerEnvOverrides,
+} from './dream-policy.js';
 
 const logger: Logger = LoggerFactory.create('DreamScheduler');
+
+/** #1581: each rejected environment value is logged once per process. */
+const loggedEnvWarnings = new Set<string>();
+
+/**
+ * #1581: start of the last dream attempt by any DreamScheduler in this
+ * process. The kernel and the learning-optimization coordinator each run a
+ * scheduler; without a shared gate both timers fire together.
+ */
+let processLastDreamAttempt = 0;
+
+/** @internal Test hook: forget the process-wide last attempt. */
+export function resetDreamSchedulerProcessGate(): void {
+  processLastDreamAttempt = 0;
+}
 
 // ============================================================================
 // Configuration Types
@@ -238,6 +259,12 @@ export class DreamScheduler {
   private readonly dreamEngine: DreamEngine;
   private readonly eventBus: EventBus;
   private readonly memoryBackend?: MemoryBackend;
+  /**
+   * #1581: false when AQE_DREAM_SCHEDULER_ENABLED or AQE_DREAM_EXECUTION
+   * turns automatic dreams off. Manual triggers still run (unless
+   * AQE_DREAM_EXECUTION refuses them).
+   */
+  private readonly automaticDreaming: boolean;
 
   // State
   private initialized = false;
@@ -249,6 +276,8 @@ export class DreamScheduler {
 
   // Timing
   private lastDreamTime: Date | null = null;
+  /** #1581: start of the last dream attempt, successful or not. */
+  private lastAttemptTime: Date | null = null;
   private scheduledDreamTimer: ReturnType<typeof setTimeout> | null = null;
   private totalDreamsCompleted = 0;
 
@@ -290,7 +319,15 @@ export class DreamScheduler {
     this.dreamEngine = dependencies.dreamEngine;
     this.eventBus = dependencies.eventBus;
     this.memoryBackend = dependencies.memoryBackend;
-    this.config = { ...DEFAULT_DREAM_SCHEDULER_CONFIG, ...config };
+    // #1581: the operator's environment overrides win over the passed config.
+    const env = resolveDreamSchedulerEnvOverrides();
+    for (const warning of env.warnings) {
+      if (loggedEnvWarnings.has(warning)) continue;
+      loggedEnvWarnings.add(warning);
+      logger.warn(warning);
+    }
+    this.config = { ...DEFAULT_DREAM_SCHEDULER_CONFIG, ...config, ...env.overrides };
+    this.automaticDreaming = isAutomaticDreamingEnabled();
 
     // ADR-062: Initialize meta-learning engine
     this.metaLearningEngine = new MetaLearningEngine();
@@ -308,8 +345,9 @@ export class DreamScheduler {
   async initialize(): Promise<void> {
     if (this.initialized) return;
 
-    // Subscribe to quality gate failure events
-    if (this.config.enableQualityGateFailureTrigger) {
+    // Subscribe to quality gate failure events (#1581: automatic triggers only
+    // while automatic dreams are on)
+    if (this.automaticDreaming && this.config.enableQualityGateFailureTrigger) {
       const qualitySubscription = this.eventBus.subscribe<{ passed: boolean }>(
         'quality-assessment:gate:completed',
         this.handleQualityGateEvent.bind(this)
@@ -318,7 +356,7 @@ export class DreamScheduler {
     }
 
     // Subscribe to domain milestone events
-    if (this.config.enableDomainMilestoneTrigger) {
+    if (this.automaticDreaming && this.config.enableDomainMilestoneTrigger) {
       const milestoneSubscription = this.eventBus.subscribe(
         'coordination:milestone:reached',
         this.handleDomainMilestoneEvent.bind(this)
@@ -341,6 +379,11 @@ export class DreamScheduler {
   start(): void {
     this.ensureInitialized();
     if (this.running) return;
+    if (!this.automaticDreaming) {
+      // #1581: nothing is scheduled; manual triggers still work.
+      logger.info('Automatic dreams are off (AQE_DREAM_SCHEDULER_ENABLED / AQE_DREAM_EXECUTION); not started');
+      return;
+    }
 
     this.running = true;
     this.scheduleNextDream();
@@ -399,6 +442,8 @@ export class DreamScheduler {
    */
   async triggerDream(duration?: number): Promise<DreamCycleResult> {
     this.ensureInitialized();
+    // #1581: a policy refusal is reported before any timing check.
+    assertDreamExecutionAllowed();
 
     // Check minimum time between dreams
     if (!this.canDream()) {
@@ -441,6 +486,8 @@ export class DreamScheduler {
    * @param experience - The experience to record
    */
   recordExperience(experience: TaskExperience): void {
+    // #1581: with automatic dreams off nothing would ever drain the buffer.
+    if (!this.automaticDreaming) return;
     this.experienceBuffer.push(experience);
 
     // Check if we should trigger an experience-based dream
@@ -536,11 +583,15 @@ export class DreamScheduler {
    * Execute a dream cycle with the specified duration.
    */
   private async executeDream(durationMs: number): Promise<DreamCycleResult> {
+    // #1581: refused before concepts are loaded, so nothing is written.
+    assertDreamExecutionAllowed();
     if (this.dreaming) {
       throw new Error('A dream is already in progress');
     }
 
     this.dreaming = true;
+    this.lastAttemptTime = new Date();
+    processLastDreamAttempt = this.lastAttemptTime.getTime();
     logger.info('Starting dream cycle', { durationMs });
 
     let dreamError: Error | undefined;
@@ -800,6 +851,15 @@ export class DreamScheduler {
     const nextDreamDelay = this.calculateNextDreamDelay();
     this.scheduledDreamTimer = setTimeout(async () => {
       if (!this.running || this.dreaming) return;
+      // #1581: a timed dream also respects minTimeBetweenDreamsMs, so a short
+      // AQE_DREAM_SCHEDULE_INTERVAL_MS cannot run dreams back to back: not
+      // after this scheduler's last attempt, another scheduler's in this
+      // process, or the newest cycle in the store (another process). All
+      // checks are synchronous, so two timers firing together cannot both pass.
+      if (!this.timedDreamDue() || this.storeDreamedRecently()) {
+        if (this.running && !this.dreaming) this.scheduleNextDream();
+        return;
+      }
 
       try {
         await this.executeDream(this.config.defaultDreamDurationMs);
@@ -829,12 +889,18 @@ export class DreamScheduler {
    * Calculate delay until next scheduled dream.
    */
   private calculateNextDreamDelay(): number {
-    if (!this.lastDreamTime) {
+    // #1581: a failed attempt counts too, or a dream that keeps failing
+    // would be retried every interval with no minimum gap.
+    const last = [this.lastDreamTime, this.lastAttemptTime]
+      .filter((d): d is Date => d !== null)
+      .reduce<Date | null>((a, b) => (a && a.getTime() >= b.getTime() ? a : b), null);
+    if (!last) {
       // First dream - wait full interval
       return this.config.autoScheduleIntervalMs;
     }
 
-    const timeSinceLastDream = Date.now() - this.lastDreamTime.getTime();
+    // A clock that moved backwards never stretches the wait past one interval.
+    const timeSinceLastDream = Math.max(0, Date.now() - last.getTime());
     const remainingTime = this.config.autoScheduleIntervalMs - timeSinceLastDream;
 
     // Ensure minimum delay
@@ -860,6 +926,29 @@ export class DreamScheduler {
     if (!this.lastDreamTime) return true;
     const timeSinceLastDream = Date.now() - this.lastDreamTime.getTime();
     return timeSinceLastDream >= this.config.minTimeBetweenDreamsMs;
+  }
+
+  /** #1581: the minimum gap holds for this scheduler and for the whole process. */
+  private timedDreamDue(): boolean {
+    if (this.dreaming || !this.canDream()) return false;
+    const since = Date.now() - processLastDreamAttempt;
+    // A clock that moved backwards does not block dreams forever.
+    return since < 0 || since >= this.config.minTimeBetweenDreamsMs;
+  }
+
+  /**
+   * #1581: whether the store's newest dream cycle (from any process) started
+   * less than minTimeBetweenDreamsMs ago. A read error does not block dreams.
+   */
+  private storeDreamedRecently(): boolean {
+    try {
+      const latest = this.dreamEngine.getLatestCycleStartMs?.() ?? null;
+      if (latest === null) return false;
+      const since = Date.now() - latest;
+      return since >= 0 && since < this.config.minTimeBetweenDreamsMs;
+    } catch {
+      return false;
+    }
   }
 
   /**

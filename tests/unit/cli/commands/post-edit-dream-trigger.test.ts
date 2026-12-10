@@ -138,4 +138,21 @@ describe('post-edit dream trigger contract (ADR-094)', () => {
     expect(payload.success).toBe(true);
     expect(payload.dreamReason).toBe('deferred-to-kernel');
   });
+
+  it('reports dreamReason "disabled-by-policy" while AQE_DREAM_SCHEDULER_ENABLED=false (#1581)', async () => {
+    vi.stubEnv('AQE_DREAM_SCHEDULER_ENABLED', 'false');
+    try {
+      const hooks = new Command('hooks');
+      registerEditingHooks(hooks);
+
+      await hooks.parseAsync(
+        ['post-edit', '--file', '/tmp/test.ts', '--outcome', 'success', '--json'],
+        { from: 'user' },
+      );
+
+      expect(printJsonMock.mock.calls[0][0]).toMatchObject({ dreamTriggered: false, dreamReason: 'disabled-by-policy' });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });

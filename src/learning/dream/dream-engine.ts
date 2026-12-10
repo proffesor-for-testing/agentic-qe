@@ -38,6 +38,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { getUnifiedPersistence, type UnifiedPersistenceManager } from '../../kernel/unified-persistence.js';
 import { registerStoreCloser } from '../../kernel/process-lifecycle.js';
 import { ConceptGraph } from './concept-graph.js';
+import { assertDreamExecutionAllowed, isDreamExecutionDisabled } from './dream-policy.js';
 import {
   DREAM_LOCK_WAIT_MS,
   DREAM_SHUTDOWN_LOCK_WAIT_MS,
@@ -484,19 +485,9 @@ export class DreamEngine {
       // #1060: a process that exited mid-dream left its cycle 'running'.
       // #1253: housekeeping, so a locked database skips it after a short
       // wait instead of blocking the process; the next initialize() retries.
-      const db = this.db;
-      try {
-        const abandoned = withBusyTimeout(db, DREAM_LOCK_WAIT_MS, () => markAbandonedCycles(
-          db,
-          Math.max(this.config.maxDurationMs, MAX_TOOL_DREAM_MS) + ABANDONED_CYCLE_GRACE_MS,
-        ));
-        if (abandoned > 0) {
-          dreamLogger.info('Marked abandoned dream cycles as interrupted', { abandoned });
-        }
-      } catch (error) {
-        if (!isBusyError(error)) throw error;
-        dreamLogger.warn('Abandoned dream cycle sweep skipped: database is locked', { error: toErrorMessage(error) });
-      }
+      // #1581: skipped while AQE_DREAM_EXECUTION refuses dreams, so reading
+      // status or history writes nothing to dream_cycles.
+      if (!isDreamExecutionDisabled()) this.sweepAbandonedCycles(this.db);
 
       this.initialized = true;
       this.closing = false;
@@ -582,6 +573,8 @@ export class DreamEngine {
    * @returns Dream cycle result with insights and statistics
    */
   async dream(durationMs?: number, options: DreamRunOptions = {}): Promise<DreamCycleResult> {
+    // #1581: operator policy (AQE_DREAM_EXECUTION) refuses before any write.
+    assertDreamExecutionAllowed();
     this.ensureInitialized();
     if (this.closing) throw new Error('Dream engine is closing; no new dream is started');
     // #1060: one dream at a time per engine; a second request is refused.
@@ -732,6 +725,7 @@ export class DreamEngine {
    * blocking the process.
    */
   async commitDreamResult(result: DreamCycleResult): Promise<number> {
+    assertDreamExecutionAllowed(); // #1581
     this.ensureInitialized();
     if (this.closing) {
       throw new Error('Dream engine is closing; nothing is committed');
@@ -803,6 +797,25 @@ export class DreamEngine {
   }
 
   /**
+   * #1060: a process that exited mid-dream left its cycle 'running'; mark
+   * such cycles interrupted. #1253: a locked database skips the sweep.
+   */
+  private sweepAbandonedCycles(db: DatabaseType): void {
+    try {
+      const abandoned = withBusyTimeout(db, DREAM_LOCK_WAIT_MS, () => markAbandonedCycles(
+        db,
+        Math.max(this.config.maxDurationMs, MAX_TOOL_DREAM_MS) + ABANDONED_CYCLE_GRACE_MS,
+      ));
+      if (abandoned > 0) {
+        dreamLogger.info('Marked abandoned dream cycles as interrupted', { abandoned });
+      }
+    } catch (error) {
+      if (!isBusyError(error)) throw error;
+      dreamLogger.warn('Abandoned dream cycle sweep skipped: database is locked', { error: toErrorMessage(error) });
+    }
+  }
+
+  /**
    * #1060: build a synchronous handler that stops a still-running dream and
    * records its cycle as 'interrupted'. It runs from close() and from a
    * process store closer, which runs before the shared database closes
@@ -844,6 +857,8 @@ export class DreamEngine {
    * @returns Number of patterns successfully loaded
    */
   async loadPatternsAsConcepts(patterns: PatternImportData[]): Promise<number> {
+    // #1581: concept_nodes/concept_edges are dream state; not written while dreams are off.
+    assertDreamExecutionAllowed();
     this.ensureInitialized();
     return this.graph!.loadFromPatterns(patterns);
   }
@@ -854,6 +869,7 @@ export class DreamEngine {
    * calls this automatically from the real qe_pattern_nulls table.
    */
   async loadFailuresAsConcepts(failures: FailureImportData[]): Promise<number> {
+    assertDreamExecutionAllowed(); // #1581
     this.ensureInitialized();
     return this.graph!.loadFailuresAsErrors(failures);
   }
@@ -864,6 +880,7 @@ export class DreamEngine {
    * calls this automatically from the real qe_pattern_usage table.
    */
   async loadSuccessesAsConcepts(successes: SuccessImportData[]): Promise<number> {
+    assertDreamExecutionAllowed(); // #1581
     this.ensureInitialized();
     return this.graph!.loadSuccessesAsOutcomes(successes);
   }
@@ -876,6 +893,7 @@ export class DreamEngine {
    * @returns Number of concepts loaded (0 if already sufficient)
    */
   async ensureConceptsLoaded(): Promise<number> {
+    assertDreamExecutionAllowed(); // #1581
     this.ensureInitialized();
 
     // A8-EXT follow-up fix: this refresh must NOT be gated behind the
@@ -1106,6 +1124,21 @@ export class DreamEngine {
    * @param limit - Maximum number of cycles to return (default: 20)
    * @returns Array of dream cycles
    */
+  /**
+   * #1581: start time (ms) of the newest dream cycle in the store, from any
+   * process, or null when there is none. Synchronous so the scheduler can
+   * check it without yielding between its gap checks and the dream start.
+   */
+  getLatestCycleStartMs(): number | null {
+    this.ensureInitialized();
+    const row = this.db!.prepare('SELECT MAX(start_time) AS latest FROM dream_cycles').get() as
+      | { latest: string | null }
+      | undefined;
+    if (!row?.latest) return null;
+    const ms = new Date(row.latest).getTime();
+    return Number.isNaN(ms) ? null : ms;
+  }
+
   async getDreamHistory(limit?: number): Promise<DreamCycle[]> {
     this.ensureInitialized();
 

@@ -165,6 +165,20 @@ export {
 } from './dream-scheduler.js';
 
 // ============================================================================
+// Operator policy (#1581)
+// ============================================================================
+
+export {
+  DreamExecutionDisabledError,
+  assertDreamExecutionAllowed,
+  isDreamExecutionDisabled,
+  isAutomaticDreamingEnabled,
+  resolveDreamSchedulerEnvOverrides,
+  type DreamEnv,
+  type DreamSchedulerEnvOverrides,
+} from './dream-policy.js';
+
+// ============================================================================
 // RVCOWBranchManager (ADR-069)
 // ============================================================================
 

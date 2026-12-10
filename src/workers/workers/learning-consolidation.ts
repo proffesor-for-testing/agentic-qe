@@ -28,6 +28,7 @@ import {
 } from '../../domains/learning-optimization/plugin';
 import { TimeRange } from '../../shared/value-objects/index.js';
 import { DreamEngine, type EngineResult as DreamCycleResult, type PatternImportData } from '../../learning/dream/index.js';
+import { isAutomaticDreamingEnabled } from '../../learning/dream/dream-policy.js';
 import {
   PatternLifecycleManager,
   createPatternLifecycleManagerWhenUnlocked,
@@ -1026,6 +1027,13 @@ export class LearningConsolidationWorker extends BaseWorker {
     findings: WorkerFinding[],
     recommendations: WorkerRecommendation[]
   ): Promise<{ insights: number; patternsCreated: number }> {
+    // #1581: automatic dreams are off (AQE_DREAM_SCHEDULER_ENABLED=false or
+    // AQE_DREAM_EXECUTION=disabled); the rest of consolidation still runs.
+    if (!isAutomaticDreamingEnabled()) {
+      context.logger.debug('Skipping dream cycle - automatic dreams are off by operator policy');
+      return { insights: 0, patternsCreated: 0 };
+    }
+
     // Skip dream cycle if we don't have enough patterns
     if (patterns.length < 10) {
       context.logger.debug('Skipping dream cycle - insufficient patterns', {

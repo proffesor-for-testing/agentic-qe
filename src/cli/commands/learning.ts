@@ -1196,6 +1196,7 @@ function registerDreamCommand(learning: Command): void {
         if ((options.status || options.history || options.insights)
           && !requireInitializedProject({ json: options.json })) return;
         const { createDreamEngine } = await import('../../learning/dream/index.js');
+        const { assertDreamExecutionAllowed } = await import('../../learning/dream/dream-policy.js');
 
         if (options.status) {
           const engine = createDreamEngine();
@@ -1301,6 +1302,9 @@ function registerDreamCommand(learning: Command): void {
         }
 
         // --- Run Dream Cycle ---
+        // #1581: AQE_DREAM_EXECUTION=disabled refuses before the engine opens
+        // the database, so nothing is written.
+        assertDreamExecutionAllowed();
         let durationMs = parseInt(options.duration, 10);
         if (options.quick) durationMs = 5000;
         if (options.full) durationMs = 30000;
@@ -1383,6 +1387,13 @@ function registerDreamCommand(learning: Command): void {
         return;
       } catch (error) {
         printError(`dream failed: ${error instanceof Error ? error.message : 'unknown'}`);
+        // #1581: an operator policy refusal is not a crash: exit code 1, no
+        // stack trace, and no second "Failed to load command" line.
+        if (error instanceof Error && error.name === 'DreamExecutionDisabledError') {
+          if (options.json) printJson({ success: false, error: error.message, code: 'DREAM_EXECUTION_DISABLED' });
+          process.exitCode = 1;
+          return;
+        }
         if (error instanceof Error && error.stack) console.error(chalk.dim(error.stack));
         throw error;
       }

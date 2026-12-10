@@ -156,7 +156,8 @@ export function registerEditingHooks(hooks: Command): void {
             outcomeBasis,
             patternsLearned,
             dreamTriggered: false,
-            dreamReason: 'deferred-to-kernel',
+            // #1581: 'disabled-by-policy' while automatic dreams are off
+            dreamReason: (await import('../../../learning/dream/dream-policy.js')).hookDreamReason(),
           });
         } else if (success === null) {
           printSuccess(`Edit outcome not observed for ${filePath || '(unknown file)'}: nothing recorded`);
