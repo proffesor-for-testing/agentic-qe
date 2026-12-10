@@ -2,6 +2,12 @@
 
 Newest first. One `## <version> — <date>` heading per version, then `feat:`, `fix:`, `breaking:` and `chore:` bullets. Since 3.15.0 the plugin version tracks the `agentic-qe` npm package version (see [ADR-0001](docs/adrs/0001-agentic-qe-fleet-contract.md)). Built from git history.
 
+## 3.15.26 — 2026-12-10
+
+- fix: the advisor helper's npx fallback works on Windows, using npm's `npx-cli.js` with the current Node binary instead of the `npx.cmd` shim (#1528).
+- fix: the advisor helper's npx fallback runs from a private per-user directory, so the project's `.npmrc`, a committed `node_modules` or a planted `node_modules/.bin` can't change what runs. The helper uses the same project-root rules as the CLI (#1534).
+- chore: MCP server pin and mod version move to `agentic-qe@3.15.26` (MCP advisor runs its own CLI, dream cycles can be turned off, vector index limited to the active embedding model; see the root CHANGELOG).
+
 ## 3.15.25 — 2026-12-01
 
 - fix: the advisor step in qe-coverage-specialist, qe-fleet-commander and qe-test-architect works in a plugin-only install. The plugin ships `helpers/advisor-call.cjs`, called through `${CLAUDE_PLUGIN_ROOT}`, and its npx fallback runs `agentic-qe` instead of the unrelated `aqe` package (#1506).
