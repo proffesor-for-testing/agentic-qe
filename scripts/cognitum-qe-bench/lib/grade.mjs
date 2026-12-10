@@ -6,6 +6,7 @@
 // is honest about HOW each number was earned.
 import { runSuite, RUN_STATUS } from './execute.mjs';
 import { analyzeSuite, identify, IDENTITY_ISSUE } from './identity.mjs';
+import { assessLifecycle, scanLifecycle } from './lifecycle.mjs';
 
 export const PROVENANCE = {
   execution: 'oracle:test-exec',
@@ -49,7 +50,18 @@ export const PROVENANCE = {
 // Both registration dispositions earn NO kill credit and stay in the fixed
 // qualified-mutant denominator. They are limitations of the SUBMITTED suite, so
 // the row stays scored:true (unlike runner/grader infrastructure faults).
-export const MUTATION_GRADER_REVISION = 'mutation-identity.v1';
+//
+// #1542 — lifecycle. The supported subset is a synchronous beforeEach
+// (lib/lifecycle.mjs). A suite that uses afterEach, beforeAll, afterAll or async
+// setup — statically anywhere in the executed text, or at runtime in ANY child —
+// is decided as `unsupported_lifecycle`: scored, zero validity and zero kills, with
+// a diagnostic naming the hook. It stays in the scored denominator, like
+// invalid_suite. A use visible in the suite text decides the row even when the
+// suite's own reference run fails (timeout, crash, signal, exit code, output
+// flood, even an impl-setup failure the suite could fake); only a genuine spawn
+// failure keeps the row unscored. A suite that replaces the harness's output
+// primitive (run status `tampered`) in ANY child is an invalid suite: scored, zero.
+export const MUTATION_GRADER_REVISION = 'mutation-identity-lifecycle.v2';
 
 export const MUTANT_DISPOSITION = Object.freeze({
   killed: 'killed',
@@ -67,6 +79,7 @@ export const ROW_OUTCOME = Object.freeze({
   scored: 'scored',               // suite ran on the reference; mutation score computed
   noCode: 'no_code',              // model emitted no test code (instruction failure)
   invalidSuite: 'invalid_suite',  // generated suite malformed / crashed on the known-good fixture
+  unsupportedLifecycle: 'unsupported_lifecycle', // suite uses a lifecycle hook the grader does not execute (#1542)
   emptySuite: 'empty_suite',      // generated suite declared zero tests
   noValidTests: 'no_valid_tests', // every test failed on the reference
   invalidFixture: 'invalid_fixture', // the fixture itself failed (should be caught by qualification)
@@ -87,8 +100,11 @@ export function gradeByMutationScore({ testCode, correctImpl, mutants, bar = 0.6
  * Run a generated suite on the reference and on every mutant (real children).
  * Returns either { final } (the row is decided before any mutant runs) or the
  * raw evidence for scoreMutationExecution().
+ * keepUngated (offline regrade only): when the #1542 lifecycle gate decides the
+ * row, keep executing as the pre-#1542 grader did and attach that evidence as
+ * `ungated`, so an audit can show what the gate changed. `final` is unchanged.
  */
-export function executeMutationSuite({ testCode, correctImpl, mutants, timeoutMs }) {
+export function executeMutationSuite({ testCode, correctImpl, mutants, timeoutMs, keepUngated = false }) {
   const base = { provenance: PROVENANCE.execution, mutants: mutants.length, graderRevision: MUTATION_GRADER_REVISION };
   const code = extractCode(testCode);
   // emitted = the model produced runnable-looking test code at all. Kept separate
@@ -116,18 +132,52 @@ export function executeMutationSuite({ testCode, correctImpl, mutants, timeoutMs
     const raw = runSuite({ impl: correctImpl, tests: runCode, timeoutMs });
     if (raw.status !== RUN_STATUS.suiteSyntax) { onRef = raw; execCode = runCode; analysis = { ok: false, reason: 'instrumented suite did not parse' }; }
   }
+  let gated = null;
+  const gate = (decided) => { if (decided && !gated) gated = decided; return !!gated && !keepUngated; };
+  const done = (exec) => (gated ? { ...gated, ungated: exec } : exec);
   const refFail = referenceFailure(onRef);
-  if (refFail) return { final: { ...base, pass: 0, score: refFail.scored ? 0 : null, validity: refFail.scored ? 0 : null, emitted: true, killed: 0, ...refFail } };
+  // #1542: decided on the text actually executed (after truncation / raw fallback) and every completed run.
+  const staticUses = scanLifecycle(runCode).uses;
+  const unsupported = (runs) => {
+    const life = assessLifecycle(staticUses, runs);
+    return life ? { final: unsupportedLifecycleRow(base, life, onRef) } : null;
+  };
+  if (!graderFault(onRef)) {
+    const early = unsupported(onRef.status === RUN_STATUS.completed ? [{ source: 'reference', run: onRef }] : []);
+    if (gate(early)) return early;
+  }
+  if (refFail) return done({ final: { ...base, pass: 0, score: refFail.scored ? 0 : null, validity: refFail.scored ? 0 : null, emitted: true, killed: 0, ...refFail } });
 
   const total = onRef.results.length;
-  if (total === 0) return { final: { ...base, pass: 0, score: 0, validity: 0, emitted: true, scored: true, outcome: ROW_OUTCOME.emptySuite, killed: 0, detail: 'suite declared no test cases (an empty suite is never a pass)' } };
-  if (!onRef.results.some((r) => r.outcome === 'pass')) return { final: { ...base, pass: 0, score: 0, validity: 0, emitted: true, scored: true, outcome: ROW_OUTCOME.noValidTests, killed: 0, detail: `all ${total} tests failed on the reference impl (invalid suite)` } };
+  if (total === 0) return done({ final: { ...base, pass: 0, score: 0, validity: 0, emitted: true, scored: true, outcome: ROW_OUTCOME.emptySuite, killed: 0, detail: 'suite declared no test cases (an empty suite is never a pass)' } });
+  if (!onRef.results.some((r) => r.outcome === 'pass')) return done({ final: { ...base, pass: 0, score: 0, validity: 0, emitted: true, scored: true, outcome: ROW_OUTCOME.noValidTests, killed: 0, detail: `all ${total} tests failed on the reference impl (invalid suite)` } });
 
   // A second reference run (one extra child per graded suite): a case is eligible
   // only if it has the same identity and passes in BOTH runs.
   const onRefRepeat = run(correctImpl);
   const mutantRuns = mutants.map((m) => ({ id: m.id || m.op || 'mutant', run: run(m.impl) }));
-  return { base, onRef, onRefRepeat, analysis, mutantRuns };
+  // A hook registered or made async only on some path (e.g. only under a mutant) still decides the row.
+  const late = unsupported([{ source: 'reference', run: onRef }, { source: 'reference-repeat', run: onRefRepeat },
+    ...mutantRuns.map(({ id, run: r }) => ({ source: `mutant:${id}`, run: r }))]);
+  if (gate(late)) return late;
+  const tampered = [onRefRepeat, ...mutantRuns.map((m) => m.run)].find((r) => r.status === RUN_STATUS.tampered);
+  if (tampered) return done({ final: { ...base, pass: 0, score: 0, validity: 0, emitted: true, scored: true, outcome: ROW_OUTCOME.invalidSuite, killed: 0, detail: `generated suite tampered with the harness in a later run: ${tampered.detail}` } });
+  return done({ base, onRef, onRefRepeat, analysis, mutantRuns });
+}
+
+// Faults that are the grader's, not the suite's: the child could not be started.
+// Output-limit errors (ENOBUFS) are suite faults (lib/execute.mjs: suite_error).
+const GRADER_SPAWN_ERRORS = new Set(['spawn_failed', 'ENOENT', 'EACCES', 'EAGAIN', 'EMFILE', 'ENFILE', 'EPERM']);
+function graderFault(run) {
+  return run.status === RUN_STATUS.runnerError && GRADER_SPAWN_ERRORS.has(run.errorCode);
+}
+
+function unsupportedLifecycleRow(base, life, onRef) {
+  const reference = onRef.status === RUN_STATUS.completed
+    ? { status: onRef.status, tests: onRef.results.length, bodiesPassed: onRef.results.filter((r) => r.outcome === 'pass').length }
+    : { status: onRef.status };
+  return { ...base, pass: 0, score: 0, validity: 0, emitted: true, scored: true, outcome: ROW_OUTCOME.unsupportedLifecycle, killed: 0,
+    lifecycle: { ...life, reference }, detail: life.detail };
 }
 
 /** Score executed evidence with a join strategy (identity for the benchmark). */
@@ -155,6 +205,7 @@ export function scoreMutationExecution(exec, { bar = 0.6, join = JOIN.identity }
 function referenceFailure(run) {
   switch (run.status) {
     case RUN_STATUS.completed: return null;
+    case RUN_STATUS.tampered:
     case RUN_STATUS.suiteSyntax:
     case RUN_STATUS.suiteError:
       return { scored: true, outcome: ROW_OUTCOME.invalidSuite, detail: `generated suite unusable on the reference impl (${run.status}): ${run.detail}` };

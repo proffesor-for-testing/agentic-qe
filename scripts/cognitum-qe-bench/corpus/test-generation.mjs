@@ -97,7 +97,7 @@ export function makeTestGenerationTask(fixtures = FIXTURES) {
     },
     buildPrompt(sample) {
       return [
-        { role: 'system', content: 'Output ONLY a single JavaScript code block and NOTHING else — no analysis, no prose, no explanation before or after. Your response MUST begin with ```js on the first line and end with ```. Inside, write many `test(name, fn)` calls using `expect(x).toBe(y)`, `expect(x).toEqual(arr)`, and `expect(fn).toThrow()`. Call the function directly by name (already in scope). Do not re-declare the function or import anything.' },
+        { role: 'system', content: 'Output ONLY a single JavaScript code block and NOTHING else — no analysis, no prose, no explanation before or after. Your response MUST begin with ```js on the first line and end with ```. Inside, write many `test(name, fn)` calls using `expect(x).toBe(y)`, `expect(x).toEqual(arr)`, and `expect(fn).toThrow()`. Call the function directly by name (already in scope). Do not re-declare the function or import anything. The only lifecycle hook the grader runs is a synchronous `beforeEach`; a suite that uses `afterEach`, `beforeAll`, `afterAll`, async setup or a `done` callback scores zero.' },
         { role: 'user', content: `Write a THOROUGH test suite for this function that catches subtle bugs — wrong boundaries, swapped operators, off-by-one, missing edge cases. Cover boundary values and edge cases, not just the happy path.\n\n${sample.impl}\n\nRespond with only the \`\`\`js code block.` },
       ];
     },

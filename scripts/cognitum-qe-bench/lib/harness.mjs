@@ -19,6 +19,13 @@
 //         false when not capturable; '' when the callback reads none
 //   hooks active beforeEach hooks as { site, src, data }
 //   async the callback returned a thenable
+// #1542 — the supported lifecycle subset is a SYNCHRONOUS beforeEach (lib/lifecycle.mjs).
+// afterEach, beforeAll and afterAll are never executed; each registration is
+// recorded instead, as is every beforeEach that returns a promise/thenable (a
+// native promise's rejection is observed through the captured then, so it cannot
+// crash the child) or calls the "done" callback it is given. The record is encoded
+// from primitives only (no JSON.stringify, toJSON, Set or Array methods) and goes
+// out on a nonce-authenticated lifecycle line just before the results.
 // Determinism: Math.random is a fixed-seed PRNG per test (AsyncLocalStorage, so
 // awaits keep their own stream), Date is frozen, setTimeout runs on a virtual
 // clock, the RegExp legacy statics are reset before each test, stack traces are
@@ -28,22 +35,30 @@
 // source (and the harness's), so a test cannot compare source text.
 export const PHASE = '__AQE_PHASE__';
 export const RESULTS = '__AQE_RESULTS__';
+export const LIFECYCLE = '__AQE_LIFECYCLE__';
+export const TAMPER = '__AQE_TAMPER__';
 export const PROBE_NAME = '__aqeProbe';
 
 const TEMPLATE = `
-import { writeSync as __hWrite, readFileSync as __hReadFile } from 'node:fs';
+import __hFsMod, { writeSync as __hWrite, readFileSync as __hReadFile } from 'node:fs';
 import { AsyncLocalStorage as __hALS } from 'node:async_hooks';
 import { types as __hTypes } from 'node:util';
-const __hEmit = ((n) => (tag, payload) => __hWrite(1, '\\n' + tag + n + payload + '\\n'))((() => { try { return __hReadFile(0, 'utf8').trim(); } catch { return ''; } })());
+// Output goes through values captured NOW, before any suite code runs: an ESM import
+// binding is live (node:module syncBuiltinESMExports rebinds it), a const is not.
+const __hW = __hWrite, __hApplyW = Reflect.apply;
+const __hIoIntact = () => __hWrite === __hW && __hFsMod.writeSync === __hW;
+const __hEmit = ((n) => (tag, payload) => __hApplyW(__hW, undefined, [1, '\\n' + tag + n + payload + '\\n']))((() => { try { return __hReadFile(0, 'utf8').trim(); } catch { return ''; } })());
 class AssertionError extends Error { constructor(m){ super(m || 'assertion failed'); this.name = 'AssertionError'; } }
 const __hR = []; const __hP = []; let __hBefore = [];
 const __hKind = (e) => (e && (e.name === 'AssertionError' || e.code === 'ERR_ASSERTION')) ? 'assertion' : 'exception';
 const __hCst = Error.captureStackTrace, __hApply = Reflect.apply, __hConstruct = Reflect.construct, __hFts = Function.prototype.toString;
 const __hJstr = JSON.stringify, __hIsArr = Array.isArray, __hProto = Object.getPrototypeOf, __hOwn = Reflect.ownKeys;
 const __hDesc = Object.getOwnPropertyDescriptor, __hOP = Object.prototype, __hAP = Array.prototype, __hIsProxy = __hTypes.isProxy;
+const __hIsPromise = __hTypes.isPromise, __hThen = Promise.prototype.then, __hCreate = Object.create;
 const __hRng = (s) => () => { s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const __hStore = new __hALS(); const __hTop = __hRng(7);
-Math.random = () => { const s = __hStore.getStore(); return s ? s.rng() : __hTop(); };
+const __hALSRun = __hALS.prototype.run, __hALSGet = __hALS.prototype.getStore, __hALSExit = __hALS.prototype.exit;
+Math.random = () => { const s = __hApply(__hALSGet, __hStore, []); return s ? s.rng() : __hTop(); };
 const __hDate = Date, __hNow = 1700000000000;
 const __hFixedDate = function Date(...a) { if (!new.target) return new __hDate(__hNow).toString(); return __hConstruct(__hDate, a.length ? a : [__hNow], new.target); };
 __hFixedDate.prototype = __hDate.prototype; __hFixedDate.now = () => __hNow; __hFixedDate.parse = __hDate.parse; __hFixedDate.UTC = __hDate.UTC;
@@ -56,13 +71,13 @@ function __hTick() {
   __hPumping = false; let b = 0;
   for (let i = 1; i < __hTq.length; i++) { const a = __hTq[i], c = __hTq[b]; if (a.t < c.t || (a.t === c.t && a.id < c.id)) b = i; }
   const e = __hTq.splice(b, 1)[0]; __hPump(); if (e.t > __hVt) __hVt = e.t;
-  return e.st ? __hStore.run(e.st, () => e.fn(...e.a)) : __hStore.exit(() => e.fn(...e.a));
+  return e.st ? __hApply(__hALSRun, __hStore, [e.st, () => e.fn(...e.a)]) : __hApply(__hALSExit, __hStore, [() => e.fn(...e.a)]);
 }
 globalThis.setTimeout = function setTimeout(fn, ms, ...a) {
   if (typeof fn !== 'function') throw new TypeError('setTimeout callback must be a function');
   const id = ++__hSeq;
   let d = Number(ms); if (!(d >= 1 && d <= 2147483647)) d = 1; // as Node clamps
-  __hTq.push({ t: __hVt + d, id, fn, a, st: __hStore.getStore() }); __hPump(); return id;
+  __hTq.push({ t: __hVt + d, id, fn, a, st: __hApply(__hALSGet, __hStore, []) }); __hPump(); return id;
 };
 globalThis.clearTimeout = function clearTimeout(id) { const i = __hTq.findIndex((e) => e.id === id); if (i >= 0) __hTq.splice(i, 1); };
 // Stack traces: only test-file frames keep a position (relative to the test file);
@@ -145,7 +160,7 @@ function __hRun(name, fn, prov, probe) {
     hooks: __hBefore.map((h) => ({ site: h.site, src: h.src, data: __hSnap(h.probe) })) };
   __hR.push(rec);
   let r;
-  try { r = __hStore.run({ rng: __hRng(7) }, () => { __hApply(__hRxExec, __hRxEmpty, ['']); for (const b of __hBefore) (0, b.fn)(); return fn(); }); }
+  try { r = __hApply(__hALSRun, __hStore, [{ rng: __hRng(7) }, () => { __hApply(__hRxExec, __hRxEmpty, ['']); for (const b of __hBefore) __hRunHook(b); return fn(); }]); }
   catch (e) { rec.outcome = __hKind(e); return; }
   if (r && typeof r.then === 'function') {
     rec.async = true;
@@ -166,8 +181,39 @@ function __hEach(table) {
 }
 test.each = __hEach; it.each = __hEach;
 function describe(_n, fn) { const s = __hBefore.slice(); try { fn(); } finally { __hBefore = s; } }
+// Unsupported lifecycle uses (#1542). The record is built ONLY from primitives held in
+// harness bindings: a null-prototype map for deduplication and a pre-encoded JSON
+// string, so no suite-reachable prototype method (Set/Array/JSON/toJSON...) touches it.
+// hook and reason are always harness string literals without characters JSON escapes.
+const __hLifeSeen = __hCreate(null); let __hLifeN = 0, __hLifeK = 0, __hLifeEnc = '';
+const __hNum = (x) => (typeof x === 'number' && x === x && x !== Infinity && x !== -Infinity ? '' + x : 'null');
+function __hLifeNote(hook, reason, site) {
+  const ss = site ? '[' + __hNum(site[0]) + ',' + __hNum(site[1]) + ']' : 'null';
+  const k = hook + '|' + reason + '|' + ss;
+  if (__hLifeSeen[k] === true) return;
+  __hLifeSeen[k] = true; __hLifeN += 1;
+  if (__hLifeK >= 32) return;
+  __hLifeEnc += (__hLifeK ? ',' : '') + '{"hook":"' + hook + '","reason":"' + reason + '","site":' + ss + '}'; __hLifeK += 1;
+}
+const __hLifeLine = () => '{"n":' + __hLifeN + ',"uses":[' + __hLifeEnc + ']}';
 function beforeEach(fn, ...rest) { __hBefore.push({ fn, site: __hSite(beforeEach), src: __hSrc(fn), probe: __hProbe(rest) }); }
-function afterEach() {}
+// A hook may declare a parameter (vitest passes a context); it receives a "done"
+// function, and calling it marks callback-style async setup.
+function __hRunHook(b) {
+  const done = function done() { __hLifeNote('beforeEach', 'called its done callback (callback-style async setup)', b.site); };
+  const r = (0, b.fn)(done);
+  if (r === undefined || r === null || (typeof r !== 'object' && typeof r !== 'function')) return;
+  if (__hIsPromise(r)) {
+    __hLifeNote('beforeEach', 'returned a promise (async setup)', b.site);
+    try { __hApply(__hThen, r, [undefined, () => {}]); } catch {}
+    return;
+  }
+  let then; try { then = r.then; } catch { then = null; __hLifeNote('beforeEach', 'returned an object with a throwing then (async setup)', b.site); }
+  if (typeof then === 'function') __hLifeNote('beforeEach', 'returned a thenable (async setup)', b.site);
+}
+function afterEach() { __hLifeNote('afterEach', 'teardown is not executed', __hSite(afterEach)); }
+function afterAll() { __hLifeNote('afterAll', 'teardown is not executed', __hSite(afterAll)); }
+function beforeAll() { __hLifeNote('beforeAll', 'suite-level setup is not executed', __hSite(beforeAll)); }
 const __hFail = (m) => { throw new AssertionError(m); };
 const __hEq = (a, b) => __hJstr(a) === __hJstr(b);
 function expect(actual) { return {
@@ -223,6 +269,6 @@ export function buildChildSource({ impl, tests, suffix, implNames = null, sealNa
   const implFirst = probe.pre.split(lineBreak).length;
   const testsFirst = probe.head.split(lineBreak).length;
   const { head } = build(harnessFor(suffix, probeName, implFirst, testsFirst));
-  const src = head + [String(tests ?? ''), n(`;__hEmit('${PHASE}', 'settle');`), n('await Promise.all(__hP);'), n(`__hEmit('${RESULTS}', __hJstr(__hR));`), ''].join('\n');
+  const src = head + [String(tests ?? ''), n(`;__hEmit('${PHASE}', 'settle');`), n('await Promise.all(__hP);'), n(`if (!__hIoIntact()) __hEmit('${TAMPER}', 'fs.writeSync');`), n(`__hEmit('${LIFECYCLE}', __hLifeLine());`), n(`__hEmit('${RESULTS}', __hJstr(__hR));`), ''].join('\n');
   return { head, src };
 }

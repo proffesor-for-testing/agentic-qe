@@ -55,7 +55,7 @@ export const IDENTITY_ISSUE = Object.freeze({
 export const MAX_AST_DEPTH = 256;
 export const PROBE = '__aqeProbe';
 
-const HARNESS_NAMES = ['expect', 'assert', 'test', 'it', 'describe', 'beforeEach', 'afterEach', 'AssertionError'];
+const HARNESS_NAMES = ['expect', 'assert', 'test', 'it', 'describe', 'beforeEach', 'afterEach', 'beforeAll', 'afterAll', 'AssertionError'];
 // Standard builtins only. globalThis, global, process, require, eval, Function and
 // arguments are deliberately absent.
 const BUILTINS = ['undefined', 'NaN', 'Infinity', 'Math', 'JSON', 'Number', 'String', 'Boolean',
