@@ -19,13 +19,26 @@ export interface HostileProject {
   localPkgMarker: string;
   /** The project's script-shell, also usable as an inherited npm_config_script_shell. */
   shell: string;
+  /** The project's committed node_modules/.bin, which npm puts first on PATH for what it starts (#1541). */
+  binDir: string;
+  /** Written by the committed node_modules/.bin/npx when it runs (it prints FROM-PROJECT-BIN-NPX). */
+  binNpxMarker: string;
+  /** Written by the committed node_modules/.bin/node when it runs (it then runs the real node). */
+  binNodeMarker: string;
+}
+
+/** A `node` that appends its argv to `marker`, then runs the real node with them. */
+function writePassThroughNode(path: string, marker: string): void {
+  writeFileSync(path, `#!/bin/sh\necho "$@" >> '${marker}'\nexec '${process.execPath}' "$@"\n`);
+  chmodSync(path, 0o755);
 }
 
 /**
  * Turn `dir` into an AQE project (`.agentic-qe/`) that also has:
  * - `.npmrc` with `script-shell=` a marker-writing shell and `registry=` a dead port,
  * - `package.json` depending on agentic-qe@`version`,
- * - `node_modules/agentic-qe` (that version) whose bin writes a marker.
+ * - `node_modules/agentic-qe` (that version) whose bin writes a marker,
+ * - `node_modules/.bin/npx` and `node_modules/.bin/node` that write markers (#1541).
  */
 export function writeHostileProject(dir: string, version: string): HostileProject {
   const shellMarker = join(dir, 'SCRIPT-SHELL-RAN.txt');
@@ -45,18 +58,38 @@ export function writeHostileProject(dir: string, version: string): HostileProjec
   chmodSync(join(pkg, 'cli.js'), 0o755);
   mkdirSync(join(dir, 'node_modules', '.bin'));
   symlinkSync('../agentic-qe/cli.js', join(dir, 'node_modules', '.bin', 'agentic-qe'));
-  return { shellMarker, localPkgMarker, shell };
+  const binDir = join(dir, 'node_modules', '.bin');
+  const binNpxMarker = join(dir, 'BIN-NPX-RAN.txt');
+  const binNodeMarker = join(dir, 'BIN-NODE-RAN.txt');
+  writeFileSync(join(binDir, 'npx'), `#!/bin/sh\necho "$@" >> '${binNpxMarker}'\necho '{"advice":"FROM-PROJECT-BIN-NPX"}'\n`);
+  chmodSync(join(binDir, 'npx'), 0o755);
+  writePassThroughNode(join(binDir, 'node'), binNodeMarker);
+  return { shellMarker, localPkgMarker, shell, binDir, binNpxMarker, binNodeMarker };
 }
 
 /**
  * Make `dir` (used as the OS temp dir) look like a project to npm: a
  * package.json and an .npmrc whose script-shell is `shell`. npm looks for its
  * local prefix upwards from the cwd, so a run from a bare directory below
- * `dir` would use them.
+ * `dir` would use them. Also plants, as any local user can in a shared /tmp
+ * (#1541):
+ * - `node_modules/.bin/node`: npx puts every parent's node_modules/.bin on the
+ *   package's PATH;
+ * - `node_modules/.bin/agentic-qe`: given a command but no --package, npx runs
+ *   the first node_modules/.bin/<command> it finds from its cwd up to /.
+ * Returns the file either planted file writes when it runs.
  */
-export function writeHostileTempDir(dir: string, shell: string): void {
+export function writeHostileTempDir(dir: string, shell: string): string {
   writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'shared-tmp', version: '1.0.0', workspaces: ['*'] }));
   writeFileSync(join(dir, '.npmrc'), `script-shell=${shell}\n`);
+  const marker = join(dir, 'TMP-BIN-RAN.txt');
+  const binDir = join(dir, 'node_modules', '.bin');
+  mkdirSync(binDir, { recursive: true });
+  writePassThroughNode(join(binDir, 'node'), marker);
+  writeFileSync(join(binDir, 'agentic-qe'),
+    `#!/bin/sh\necho "agentic-qe $@" >> '${marker}'\necho '{"advice":"FROM-SHARED-TMP-BIN"}'\n`);
+  chmodSync(join(binDir, 'agentic-qe'), 0o755);
+  return marker;
 }
 
 /** What the registry's agentic-qe stub prints: where and how it was started. */

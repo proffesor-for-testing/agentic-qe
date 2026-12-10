@@ -40,6 +40,7 @@ vi.mock('node:fs', async (importOriginal) => {
 });
 
 import { createMCPProtocolServer, type MCPProtocolServer } from '../../../src/mcp/protocol-server.js';
+import { nodeBundledNpmCli } from '../../../src/shared/npm-cli-invocation.js';
 
 const ownVersion = (JSON.parse(readFileSync(join(__dirname, '..', '..', '..', 'package.json'), 'utf-8')) as { version: string }).version;
 
@@ -91,8 +92,12 @@ describe('advisor_consult runs its own CLI, never `npx aqe` (#1518)', () => {
     state.bundlePresent = false;
     await consult();
     const call = advisorCall();
-    expect(call.command).toBe('npx');
-    expect(call.args.slice(0, 5)).toEqual(['-y', '--allow-scripts=better-sqlite3,hnswlib-node', `agentic-qe@${ownVersion}`, 'llm', 'advise']);
+    // #1541: npm's npx-cli.js installed with this node when there is one, else bare npx.
+    const npxCli = nodeBundledNpmCli('npx');
+    expect(call.command).toBe(npxCli ? process.execPath : 'npx');
+    const npxArgs = npxCli ? call.args.slice(1) : call.args;
+    if (npxCli) expect(call.args[0]).toBe(npxCli);
+    expect(npxArgs.slice(0, 6)).toEqual(['-y', '--allow-scripts=better-sqlite3,hnswlib-node', `--package=agentic-qe@${ownVersion}`, 'agentic-qe', 'llm', 'advise']);
     expect(call.args).toEqual(expect.arrayContaining(['--agent', 'qe-test-architect', '--json']));
   });
 

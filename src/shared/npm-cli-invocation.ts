@@ -29,9 +29,32 @@ export function npmCliInvocation(
   exists: (path: string) => boolean = existsSync,
 ): [string, string[]] | null {
   if (platform !== 'win32') return [tool, []];
-  // Host path module: it is path.win32 whenever this branch runs for real.
-  const cli = join(dirname(execPath), 'node_modules', 'npm', 'bin', `${tool}-cli.js`);
-  return exists(cli) ? [execPath, [cli]] : null;
+  const cli = nodeBundledNpmCli(tool, platform, execPath, exists);
+  return cli ? [execPath, [cli]] : null;
+}
+
+/**
+ * npm's JavaScript CLI (`npm-cli.js` / `npx-cli.js`) installed with the node
+ * binary at `execPath`, or undefined when that layout is absent (e.g. a distro
+ * node with npm packaged elsewhere):
+ * - Windows: `<node dir>\node_modules\npm\bin\<tool>-cli.js`
+ * - POSIX:   `<prefix>/lib/node_modules/npm/bin/<tool>-cli.js`, where node is `<prefix>/bin/node`
+ *
+ * Running it with `execPath` avoids a PATH lookup of `npm`/`npx`, which a
+ * project's `node_modules/.bin` can answer when the caller was started by npm
+ * (#1541).
+ */
+export function nodeBundledNpmCli(
+  tool: NpmCliTool,
+  platform: NodeJS.Platform = process.platform,
+  execPath: string = process.execPath,
+  exists: (path: string) => boolean = existsSync,
+): string | undefined {
+  // Host path module: it is path.win32 whenever the Windows branch runs for real.
+  const cli = platform === 'win32'
+    ? join(dirname(execPath), 'node_modules', 'npm', 'bin', `${tool}-cli.js`)
+    : join(dirname(dirname(execPath)), 'lib', 'node_modules', 'npm', 'bin', `${tool}-cli.js`);
+  return exists(cli) ? cli : undefined;
 }
 
 /**

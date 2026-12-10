@@ -101,7 +101,7 @@ describe.runIf(POSIX)('advisor-call.cjs on win32 (#1528)', () => {
     // #1534: npx runs from a throwaway dir under the temp dir, not the project.
     expect(cwd.startsWith(join(scratch, 'aqe-npx-'))).toBe(true);
     expect(existsSync(cwd)).toBe(false);
-    expect(args.slice(0, 5)).toEqual(['-y', '--allow-scripts=better-sqlite3,hnswlib-node', 'agentic-qe', 'llm', 'advise']);
+    expect(args.slice(0, 6)).toEqual(['-y', '--allow-scripts=better-sqlite3,hnswlib-node', '--package=agentic-qe', 'agentic-qe', 'llm', 'advise']);
     expect(args[args.indexOf('--provider') + 1]).toBe('claude');
     // The task travels in the transcript file, not on any command line.
     expect(args.join(' ')).not.toContain(task);

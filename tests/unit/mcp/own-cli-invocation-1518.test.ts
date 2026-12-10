@@ -40,8 +40,9 @@ describe('resolveOwnCliInvocation (#1518)', () => {
   it('falls back to npx agentic-qe pinned to its own package.json version when the bundle is missing', () => {
     const root = fakePackageRoot({ bundle: false, version: '3.99.1' });
     try {
-      const inv = resolveOwnCliInvocation(ARGS, { packageRoot: root });
-      expect(inv).toEqual({ command: 'npx', args: ['-y', NPX_ALLOW_SCRIPTS, 'agentic-qe@3.99.1', ...ARGS], source: 'npx-pinned' });
+      // A node with no npm installed next to it: bare npx (see the #1541 cases below).
+      const inv = resolveOwnCliInvocation(ARGS, { packageRoot: root, execPath: join(root, 'no-npm', 'bin', 'node'), platform: 'linux' });
+      expect(inv).toEqual({ command: 'npx', args: ['-y', NPX_ALLOW_SCRIPTS, '--package=agentic-qe@3.99.1', 'agentic-qe', ...ARGS], source: 'npx-pinned' });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -49,14 +50,14 @@ describe('resolveOwnCliInvocation (#1518)', () => {
 
   it('uses an explicit version over package.json', () => {
     const inv = resolveOwnCliInvocation(ARGS, { packageRoot: '/nonexistent', version: '1.2.3', exists: () => false });
-    expect(inv.args.slice(0, 3)).toEqual(['-y', NPX_ALLOW_SCRIPTS, 'agentic-qe@1.2.3']);
+    expect(inv.args.slice(0, 4)).toEqual(['-y', NPX_ALLOW_SCRIPTS, '--package=agentic-qe@1.2.3', 'agentic-qe']);
   });
 
   it('does not pin a version read from a package.json that is not agentic-qe', () => {
     const root = fakePackageRoot({ bundle: false, name: 'aqe', version: '0.0.0' });
     try {
       const inv = resolveOwnCliInvocation(ARGS, { packageRoot: root });
-      expect(inv.args[2]).toBe('agentic-qe');
+      expect(inv.args[inv.args.indexOf(NPX_ALLOW_SCRIPTS) + 1]).toBe('--package=agentic-qe');
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -68,6 +69,22 @@ describe('resolveOwnCliInvocation (#1518)', () => {
       expect(inv.command).not.toBe('aqe');
       expect(inv.args.filter((a) => a === 'aqe' || a.startsWith('aqe@'))).toEqual([]);
     }
+  });
+
+  it('POSIX: runs npm\'s npx-cli.js installed with node, not `npx` from PATH (#1541)', () => {
+    const npxCli = join('/opt/node', 'lib', 'node_modules', 'npm', 'bin', 'npx-cli.js');
+    const exists = (p: string) => p === npxCli;
+    for (const platform of ['linux', 'darwin'] as const) {
+      const inv = resolveOwnCliInvocation(ARGS, { packageRoot: '/pkg', version: '1.2.3', execPath: '/opt/node/bin/node', exists, platform });
+      expect(inv).toEqual({
+        command: '/opt/node/bin/node', args: [npxCli, '-y', NPX_ALLOW_SCRIPTS, '--package=agentic-qe@1.2.3', 'agentic-qe', ...ARGS], source: 'npx-pinned',
+      });
+    }
+  });
+
+  it('POSIX: falls back to bare npx only when node has no npm installed next to it (#1541)', () => {
+    const inv = resolveOwnCliInvocation(ARGS, { packageRoot: '/pkg', version: '1.2.3', execPath: '/usr/bin/node', exists: () => false, platform: 'linux' });
+    expect(inv).toEqual({ command: 'npx', args: ['-y', NPX_ALLOW_SCRIPTS, '--package=agentic-qe@1.2.3', 'agentic-qe', ...ARGS], source: 'npx-pinned' });
   });
 
   it('accepts an injected node binary', () => {

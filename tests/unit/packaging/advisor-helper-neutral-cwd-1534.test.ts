@@ -10,10 +10,14 @@
  * (tests/fixtures/npx-hostile-project.ts), so no network and no LLM call.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import {
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clearProjectRootCache, findProjectRoot } from '../../../src/kernel/project-root.js';
+import { currentPlatformContext, scratchRootPath } from '../../../src/kernel/shared-dirs.js';
 import {
   cleanNpmEnv, startRegistryStub, writeHostileProject, writeHostileTempDir,
   type HostileProject, type RegistryStub, type RegistryStubReport,
@@ -30,6 +34,8 @@ describe.runIf(POSIX)('advisor-call.cjs runs npx from a neutral cwd (#1534)', { 
   let bin: string;
   let hostile: HostileProject;
   let registry: RegistryStub;
+  let tmpNodeMarker: string;
+  let cache: string;
 
   beforeAll(async () => {
     scratch = realpathSync(mkdtempSync(join(tmpdir(), 'aqe-helper-npx-cwd-1534-')));
@@ -38,7 +44,8 @@ describe.runIf(POSIX)('advisor-call.cjs runs npx from a neutral cwd (#1534)', { 
     project = join(scratch, 'project');
     hostile = writeHostileProject(project, '9.9.9');
     // The helper's temp dir looks like a project too: npm must not walk up into it.
-    writeHostileTempDir(helperTmp, hostile.shell);
+    tmpNodeMarker = writeHostileTempDir(helperTmp, hostile.shell);
+    cache = join(scratch, 'xdg-cache');
     mkdirSync(join(project, 'src', 'deep'), { recursive: true });
     registry = await startRegistryStub(scratch, '9.9.9');
     // PATH with node and npx but no `aqe`, so the helper takes its npx route.
@@ -58,7 +65,32 @@ describe.runIf(POSIX)('advisor-call.cjs runs npx from a neutral cwd (#1534)', { 
   beforeEach(() => {
     rmSync(hostile.shellMarker, { force: true });
     rmSync(hostile.localPkgMarker, { force: true });
+    rmSync(hostile.binNpxMarker, { force: true });
+    rmSync(hostile.binNodeMarker, { force: true });
+    rmSync(tmpNodeMarker, { force: true });
   });
+
+  /** What the CLI's own findProjectRoot answers from `cwd` with os.tmpdir() = `tmp` (and $HOME = `home`). */
+  function cliProjectRoot(cwd: string, tmp: string, home?: string): string {
+    vi.stubEnv('TMPDIR', tmp);
+    vi.stubEnv('AQE_PROJECT_ROOT', undefined);
+    vi.stubEnv('XDG_CACHE_HOME', cache);
+    if (home) vi.stubEnv('HOME', home);
+    clearProjectRootCache();
+    try {
+      return findProjectRoot(cwd);
+    } finally {
+      vi.unstubAllEnvs();
+      clearProjectRootCache();
+    }
+  }
+
+  /** No hostile file ran: script-shell, local package, committed npx/node, node planted in the temp dir. */
+  function expectNothingHostileRan(): void {
+    for (const marker of [hostile.shellMarker, hostile.localPkgMarker, hostile.binNpxMarker, hostile.binNodeMarker, tmpNodeMarker]) {
+      expect(existsSync(marker), marker).toBe(false);
+    }
+  }
 
   /** Async on purpose: the registry stub answers from this process's event loop. */
   function run(command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv) {
@@ -73,10 +105,16 @@ describe.runIf(POSIX)('advisor-call.cjs runs npx from a neutral cwd (#1534)', { 
     });
   }
 
-  async function runHelper(cwd: string, env: Record<string, string> = {}) {
-    const res = await run(process.execPath, [HELPER, '--agent', 'qe-test-architect', '--task', 'plan tests'], cwd,
+  /**
+   * Run the helper from `cwd`. PATH starts with the project's committed
+   * node_modules/.bin, as when npm started the agent (#1541). `nodeArgs` go
+   * before the helper (e.g. a --require preload).
+   */
+  async function runHelper(cwd: string, env: Record<string, string> = {}, nodeArgs: string[] = []) {
+    const res = await run(process.execPath, [...nodeArgs, HELPER, '--agent', 'qe-test-architect', '--task', 'plan tests'], cwd,
       cleanNpmEnv(registry.userConfig, {
-        PATH: `${bin}:/usr/bin:/bin`, TMPDIR: helperTmp, ANTHROPIC_API_KEY: 'test-key-1534', ...env,
+        PATH: `${hostile.binDir}:${bin}:/usr/bin:/bin`, TMPDIR: helperTmp, ANTHROPIC_API_KEY: 'test-key-1534',
+        XDG_CACHE_HOME: cache, ...env,
       }));
     return { ...res, report: res.status === 0 ? JSON.parse(res.stdout) as RegistryStubReport : undefined };
   }
@@ -90,8 +128,7 @@ describe.runIf(POSIX)('advisor-call.cjs runs npx from a neutral cwd (#1534)', { 
     expect(res.status).toBe(0);
     expect(res.report?.advice).toBe('FROM-REGISTRY');
     expect(res.report?.argv.slice(0, 2)).toEqual(['llm', 'advise']);
-    expect(existsSync(hostile.shellMarker)).toBe(false);
-    expect(existsSync(hostile.localPkgMarker)).toBe(false);
+    expectNothingHostileRan();
     expect(res.report?.scriptShell).toBeNull();
     expect(res.report?.projectRoot).toBe(project);
     expect(dirname(res.report!.cwd)).toBe(helperTmp);
@@ -114,12 +151,169 @@ describe.runIf(POSIX)('advisor-call.cjs runs npx from a neutral cwd (#1534)', { 
     expect(res.report?.configRoot).toBe(join(project, 'cfg'));
   });
 
-  it('leaves AQE_PROJECT_ROOT unset when the cwd has no project marker below the temp dir', async () => {
+  it('with no project marker below the temp dir, passes the cwd, as the CLI would pick from there', async () => {
+    // Unset, the CLI would resolve from its own cwd: the neutral dir, removed afterwards.
     const loose = join(helperTmp, 'loose');
     mkdirSync(loose, { recursive: true });
     const res = await runHelper(loose);
     expect(res.status).toBe(0);
-    expect(res.report?.projectRoot).toBeNull();
+    expect(res.report?.projectRoot).toBe(loose);
+    expect(res.report?.projectRoot).toBe(cliProjectRoot(loose, helperTmp));
+  });
+
+  // #1541 review: the helper picked the root itself with only a literal temp-dir
+  // stop, bypassing the #1006 shared-dir rules the CLI's findProjectRoot applies.
+  describe('picks the same AQE_PROJECT_ROOT as the CLI\'s findProjectRoot (#1006, #1541)', () => {
+    let shared: string;
+
+    beforeAll(() => {
+      // A sticky world-writable dir (like /tmp) holding a stray store and no .git.
+      shared = join(scratch, 'shared-1777');
+      mkdirSync(join(shared, '.agentic-qe'), { recursive: true });
+      mkdirSync(join(shared, 'victim', 'sub'), { recursive: true });
+      chmodSync(shared, 0o1777);
+    });
+
+    afterAll(() => {
+      chmodSync(shared, 0o755);
+    });
+
+    it('does not adopt a stray store in a sticky world-writable parent', async () => {
+      const sub = join(shared, 'victim', 'sub');
+      const res = await runHelper(sub);
+      expect(res.status).toBe(0);
+      expect(res.report?.projectRoot).toBe(sub);
+      expect(res.report?.projectRoot).toBe(cliProjectRoot(sub, helperTmp));
+      expectNothingHostileRan();
+    });
+
+    it('run from the sticky dir itself: the per-user scratch root, never the shared dir', async () => {
+      const res = await runHelper(shared);
+      expect(res.status).toBe(0);
+      const expected = scratchRootPath(shared, { ...currentPlatformContext(), tmpdir: helperTmp, env: { XDG_CACHE_HOME: cache } });
+      expect(res.report?.projectRoot).toBe(expected);
+      expect(res.stderr).toContain(`using the private scratch root "${expected}"`);
+    });
+
+    it('stops at the temp dir when TMPDIR is a symlink to it (macOS /var -> /private/var)', async () => {
+      const realTmp = join(scratch, 'real-tmp');
+      const linkTmp = join(scratch, 'link-tmp');
+      const loose = join(realTmp, 'loose');
+      mkdirSync(join(realTmp, '.agentic-qe'), { recursive: true });
+      mkdirSync(loose, { recursive: true });
+      symlinkSync(realTmp, linkTmp);
+      const res = await runHelper(loose, { TMPDIR: linkTmp });
+      expect(res.status).toBe(0);
+      expect(res.report?.projectRoot).toBe(loose);
+      expect(res.report?.projectRoot).toBe(cliProjectRoot(loose, linkTmp));
+      expect(readdirSync(realTmp).filter((n) => n.startsWith('aqe-npx-'))).toEqual([]);
+    });
+  });
+
+  // #1541 review: the helper's own copy of findProjectRoot (it cannot import
+  // dist/) must answer exactly what the CLI's answers, on every rule of
+  // src/kernel/project-root.ts and the #1006 rules of src/kernel/shared-dirs.ts.
+  // A fake `npx` (bare-npx route) reports the AQE_PROJECT_ROOT it was given,
+  // so each case is one fast helper run.
+  describe('AQE_PROJECT_ROOT parity with findProjectRoot across tricky cwds (#1006, #1541)', () => {
+    let par: string;
+    let home: string;
+    let fakeBin: string;
+    let preload: string;
+    const sticky: string[] = [];
+
+    beforeAll(() => {
+      par = join(scratch, 'parity');
+      home = join(par, 'home');
+      const mk = (...dirs: string[]) => dirs.forEach((d) => mkdirSync(join(par, d), { recursive: true }));
+      mk('repo/.agentic-qe', 'repo/.git', 'repo/src/deep',
+        'outer/.agentic-qe', 'outer/inner/.git', 'outer/inner/x',
+        'outer2/.git', 'outer2/inner/.agentic-qe', 'outer2/inner/x',
+        'mono/packages/a/src',
+        'home/.agentic-qe/sub', 'home/proj/sub',
+        'githome/.git', 'githome/.agentic-qe', 'githome/x',
+        'sticky-stray/.agentic-qe', 'sticky-stray/victim/sub',
+        'sticky-repo/.git', 'sticky-repo/.agentic-qe', 'sticky-repo/x',
+        'sticky-empty',
+        'open-777/.agentic-qe', 'open-777/x');
+      writeFileSync(join(par, 'mono', 'package.json'), '{}');
+      writeFileSync(join(par, 'mono', 'packages', 'a', 'package.json'), '{}');
+      for (const d of ['sticky-stray', 'sticky-repo', 'sticky-empty']) {
+        chmodSync(join(par, d), 0o1777);
+        sticky.push(join(par, d));
+      }
+      chmodSync(join(par, 'open-777'), 0o777);
+      fakeBin = join(par, 'fake-bin');
+      mkdirSync(fakeBin);
+      writeFileSync(join(fakeBin, 'npx'), '#!/bin/sh\nexec node -e \'console.log(JSON.stringify({ advice: "FROM-REGISTRY", '
+        + 'cwd: process.cwd(), projectRoot: process.env.AQE_PROJECT_ROOT ?? null }))\'\n');
+      chmodSync(join(fakeBin, 'npx'), 0o755);
+      // process.execPath with no npm beside it: the helper takes the bare-npx route.
+      const noNpm = join(par, 'no-npm', 'bin');
+      mkdirSync(noNpm, { recursive: true });
+      symlinkSync(process.execPath, join(noNpm, 'node'));
+      preload = join(par, 'exec-path.cjs');
+      writeFileSync(preload, `process.execPath = ${JSON.stringify(join(noNpm, 'node'))};\n`);
+    });
+
+    afterAll(() => {
+      for (const d of sticky) chmodSync(d, 0o755);
+    });
+
+    it.each([
+      ['.agentic-qe and .git at the repo root, from a deep subdirectory', 'repo/src/deep', 'repo'],
+      ['a store above the nearest .git is not adopted', 'outer/inner/x', 'outer/inner'],
+      ['a store below the .git root wins', 'outer2/inner/x', 'outer2/inner'],
+      ['no store or .git: the topmost package.json', 'mono/packages/a/src', 'mono'],
+      ['a store directly in $HOME never claims a descendant', 'home/proj/sub', 'home/proj/sub'],
+      ['run from $HOME itself: its store', 'home', 'home'],
+      ['inside $HOME/.agentic-qe: $HOME', 'home/.agentic-qe/sub', 'home'],
+      ['a stray store in a sticky world-writable parent is not adopted', 'sticky-stray/victim/sub', 'sticky-stray/victim/sub'],
+      ['a sticky world-writable repo root with .git keeps its store', 'sticky-repo/x', 'sticky-repo'],
+      ['a sticky dir with no marker: the per-user scratch root', 'sticky-empty', null],
+      ['a plain 0777 dir (no sticky bit) is a real project', 'open-777/x', 'open-777'],
+      ['the temp dir itself: the per-user scratch root', '<tmp>', null],
+      ['below the temp dir: its package.json and .npmrc are not adopted', '<tmp>/loose', '<tmp>/loose'],
+    ])('%s', async (_name, rel, expectedRel) => {
+      const at = (r: string) => (r.startsWith('<tmp>') ? join(helperTmp, r.slice(5)) : join(par, r));
+      const cwd = at(rel);
+      mkdirSync(cwd, { recursive: true });
+      const res = await runHelper(cwd, { PATH: `${fakeBin}:${bin}:/usr/bin:/bin`, HOME: home }, ['--require', preload]);
+      expect(res.status, res.stderr).toBe(0);
+      const cliRoot = cliProjectRoot(cwd, helperTmp, home);
+      expect(res.report?.projectRoot).toBe(cliRoot);
+      if (expectedRel !== null) {
+        expect(cliRoot).toBe(at(expectedRel));
+      } else {
+        expect(cliRoot).toBe(scratchRootPath(cwd, { ...currentPlatformContext(), tmpdir: helperTmp, env: { XDG_CACHE_HOME: cache } }));
+        expect(res.stderr).toContain(`using the private scratch root "${cliRoot}"`);
+      }
+    });
+
+    it('$HOME with .git and a store: the git root, from a subdirectory', async () => {
+      const cwd = join(par, 'githome', 'x');
+      const homeDir = join(par, 'githome');
+      const res = await runHelper(cwd, { PATH: `${fakeBin}:${bin}:/usr/bin:/bin`, HOME: homeDir }, ['--require', preload]);
+      expect(res.status, res.stderr).toBe(0);
+      expect(res.report?.projectRoot).toBe(homeDir);
+      expect(cliProjectRoot(cwd, helperTmp, homeDir)).toBe(homeDir);
+    });
+  });
+
+  // #1541 review: on POSIX the helper ran `npx` from PATH, which npm starts with
+  // the project's node_modules/.bin.
+  it('ignores a committed node_modules/.bin/npx even when node has no npm next to it (bare npx route)', async () => {
+    // process.execPath without lib/node_modules/npm beside it, as with a distro node.
+    const noNpm = join(scratch, 'no-npm', 'bin');
+    mkdirSync(noNpm, { recursive: true });
+    symlinkSync(process.execPath, join(noNpm, 'node'));
+    const preload = join(scratch, 'no-npm', 'exec-path.cjs');
+    writeFileSync(preload, `process.execPath = ${JSON.stringify(join(noNpm, 'node'))};\n`);
+    const res = await runHelper(project, {}, ['--require', preload]);
+    expect(res.stderr).toBe('');
+    expect(res.status).toBe(0);
+    expect(res.report?.advice).toBe('FROM-REGISTRY');
+    expectNothingHostileRan();
   });
 
   it('control: the old route (npx from the project) is taken over by the project', async () => {

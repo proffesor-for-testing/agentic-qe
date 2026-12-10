@@ -12,7 +12,7 @@
  * local registry stub (tests/fixtures/npx-hostile-project.ts), so no network.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -46,6 +46,7 @@ vi.mock('node:fs', async (importOriginal) => {
 import { createMCPProtocolServer, type MCPProtocolServer } from '../../../src/mcp/protocol-server.js';
 import { resolveOwnCliInvocation } from '../../../src/mcp/own-cli-invocation.js';
 import { clearProjectRootCache } from '../../../src/kernel/project-root.js';
+import { nodeBundledNpmCli } from '../../../src/shared/npm-cli-invocation.js';
 
 const ownVersion = (JSON.parse(readFileSync(join(__dirname, '..', '..', '..', 'package.json'), 'utf-8')) as { version: string }).version;
 const POSIX = process.platform !== 'win32';
@@ -56,6 +57,7 @@ describe.runIf(POSIX)('advisor_consult npx fallback runs from a neutral cwd (#15
   let hostile: HostileProject;
   let registry: RegistryStub;
   let server: MCPProtocolServer;
+  let tmpNodeMarker: string;
   const originalCwd = process.cwd();
 
   beforeAll(async () => {
@@ -67,7 +69,7 @@ describe.runIf(POSIX)('advisor_consult npx fallback runs from a neutral cwd (#15
     // not walk up into it from the neutral dir.
     const serverTmp = join(scratch, 'tmp');
     mkdirSync(serverTmp);
-    writeHostileTempDir(serverTmp, hostile.shell);
+    tmpNodeMarker = writeHostileTempDir(serverTmp, hostile.shell);
     for (const key of Object.keys(process.env)) {
       if (/^npm_config_/i.test(key) || key.startsWith('AQE_')) vi.stubEnv(key, undefined);
     }
@@ -78,6 +80,9 @@ describe.runIf(POSIX)('advisor_consult npx fallback runs from a neutral cwd (#15
     vi.stubEnv('npm_config_local_prefix', project);
     vi.stubEnv('npm_config_registry', 'http://127.0.0.1:9/');
     vi.stubEnv('TMPDIR', serverTmp);
+    // #1541: npm puts the project's node_modules/.bin first on PATH for a server
+    // it starts; the project has committed an `npx` and a `node` there.
+    vi.stubEnv('PATH', `${hostile.binDir}:${process.env.PATH}`);
     process.chdir(project);
     clearProjectRootCache();
     server = createMCPProtocolServer();
@@ -105,6 +110,9 @@ describe.runIf(POSIX)('advisor_consult npx fallback runs from a neutral cwd (#15
     expect(existsSync(hostile.localPkgMarker)).toBe(true);
     rmSync(hostile.shellMarker);
     rmSync(hostile.localPkgMarker);
+    // From the project, npm also puts its node_modules/.bin (committed `node`) on the bin's PATH.
+    expect(existsSync(hostile.binNodeMarker)).toBe(true);
+    rmSync(hostile.binNodeMarker);
     calls.length = 0;
   }, 90_000);
 
@@ -122,9 +130,18 @@ describe.runIf(POSIX)('advisor_consult npx fallback runs from a neutral cwd (#15
     expect(report.projectRoot).toBe(project);
     expect(report.argv.slice(0, 2)).toEqual(['llm', 'advise']);
 
+    // #1541: neither the project's committed npx/node nor a node planted in the temp dir ran.
+    expect(existsSync(hostile.binNpxMarker)).toBe(false);
+    expect(existsSync(hostile.binNodeMarker)).toBe(false);
+    expect(existsSync(tmpNodeMarker)).toBe(false);
+
     expect(calls).toHaveLength(1);
     const [call] = calls;
-    expect(call.args.slice(0, 3)).toEqual(['-y', '--allow-scripts=better-sqlite3,hnswlib-node', `agentic-qe@${ownVersion}`]);
+    const npxCli = nodeBundledNpmCli('npx');
+    expect(npxCli).toBeDefined();
+    expect(call.command).toBe(process.execPath);
+    expect(call.args.slice(0, 5)).toEqual([npxCli, '-y', '--allow-scripts=better-sqlite3,hnswlib-node', `--package=agentic-qe@${ownVersion}`, 'agentic-qe']);
+    expect(call.env?.PATH?.split(':')).not.toContain(hostile.binDir);
     expect(call.cwd).toBeDefined();
     expect(report.cwd).toBe(call.cwd);
     expect(call.cwd!.startsWith(join(tmpdir(), 'aqe-npx-'))).toBe(true);
@@ -134,5 +151,29 @@ describe.runIf(POSIX)('advisor_consult npx fallback runs from a neutral cwd (#15
     // The server's own environment is untouched.
     expect(process.env.npm_config_script_shell).toBe(hostile.shell);
     expect(process.env.AQE_PROJECT_ROOT).toBeUndefined();
+  }, 90_000);
+
+  it('passes the root findProjectRoot picks: a stray store in a sticky world-writable parent is not adopted (#1006, #1541)', async () => {
+    const shared = join(scratch, 'shared-1777');
+    const sub = join(shared, 'victim', 'sub');
+    mkdirSync(join(shared, '.agentic-qe'), { recursive: true });
+    mkdirSync(sub, { recursive: true });
+    chmodSync(shared, 0o1777);
+    calls.length = 0;
+    process.chdir(sub);
+    clearProjectRootCache();
+    try {
+      const result = await server['handleRequest']({
+        jsonrpc: '2.0', id: 2, method: 'tools/call',
+        params: { name: 'advisor_consult', arguments: { agent: 'qe-test-architect', task: 'plan tests' } },
+      }) as { content: Array<{ text: string }> };
+      const report = JSON.parse(result.content[0].text) as RegistryStubReport;
+      expect(report.advice).toBe('FROM-REGISTRY');
+      expect(report.projectRoot).toBe(sub);
+    } finally {
+      process.chdir(project);
+      clearProjectRootCache();
+      chmodSync(shared, 0o755);
+    }
   }, 90_000);
 });

@@ -95,7 +95,7 @@ describe('advisor_consult npx fallback on win32 (#1528)', () => {
     expect(state.calls).toHaveLength(1);
     const [call] = state.calls;
     expect(call.command).toBe(process.execPath);
-    expect(call.args.slice(0, 6)).toEqual([NPX_CLI, '-y', '--allow-scripts=better-sqlite3,hnswlib-node', `agentic-qe@${ownVersion}`, 'llm', 'advise']);
+    expect(call.args.slice(0, 7)).toEqual([NPX_CLI, '-y', '--allow-scripts=better-sqlite3,hnswlib-node', `--package=agentic-qe@${ownVersion}`, 'agentic-qe', 'llm', 'advise']);
     expect(call.args.slice(-4)).toEqual(['--provider', 'claude', '--model', 'meta-llama/llama-3.1-8b-instruct:free']);
     expect(call.opts.shell).toBe(false);
     expect(process.env.NoDefaultCurrentDirectoryInExePath).toBeUndefined();
@@ -110,7 +110,7 @@ describe('advisor_consult npx fallback on win32 (#1528)', () => {
     expect(call.opts.shell).toBe(true);
     expect(call.opts.env?.NoDefaultCurrentDirectoryInExePath).toBe('1');
     expect(call.args).toEqual([]);
-    expect(call.command.startsWith(`"${NPX_CMD}" "-y" "--allow-scripts=better-sqlite3,hnswlib-node" "agentic-qe@${ownVersion}" "llm" "advise" "--transcript" "`)).toBe(true);
+    expect(call.command.startsWith(`"${NPX_CMD}" "-y" "--allow-scripts=better-sqlite3,hnswlib-node" "--package=agentic-qe@${ownVersion}" "agentic-qe" "llm" "advise" "--transcript" "`)).toBe(true);
     expect(call.command.endsWith('"--provider" "openrouter" "--model" "anthropic/claude-sonnet-4"')).toBe(true);
   });
 

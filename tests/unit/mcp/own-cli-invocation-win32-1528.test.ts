@@ -44,7 +44,7 @@ describe('resolveOwnCliInvocation on win32 (#1528)', () => {
   it('runs npm\'s npx-cli.js with node.exe, never the npx.cmd shim, and stops cmd.exe searching the cwd', () => {
     expect(resolveWin32(true)).toEqual({
       command: NODE_EXE,
-      args: [NPX_CLI, '-y', NPX_ALLOW_SCRIPTS, 'agentic-qe@3.15.25', ...ARGS],
+      args: [NPX_CLI, '-y', NPX_ALLOW_SCRIPTS, '--package=agentic-qe@3.15.25', 'agentic-qe', ...ARGS],
       source: 'npx-pinned',
       env: NO_CWD_SEARCH,
     });
@@ -71,7 +71,7 @@ describe('resolveOwnCliInvocation on win32 (#1528)', () => {
     expect(inv.args).toEqual([]);
     expect(inv.env).toEqual(NO_CWD_SEARCH);
     expect(inv.command).toBe(
-      `"${NPX_CMD}" "-y" "${NPX_ALLOW_SCRIPTS}" "agentic-qe@3.15.25" "llm" "advise" `
+      `"${NPX_CMD}" "-y" "${NPX_ALLOW_SCRIPTS}" "--package=agentic-qe@3.15.25" "agentic-qe" "llm" "advise" `
       + `"--transcript" "${TRANSCRIPT}" "--agent" "qe-test-architect" "--json"`,
     );
   });
@@ -80,6 +80,17 @@ describe('resolveOwnCliInvocation on win32 (#1528)', () => {
     expect(findOnWindowsPath('npx.cmd', PATH_ENV, (p) => PLANTED.has(p) || p === NPX_CMD)).toBe(NPX_CMD);
     expect(findOnWindowsPath('npx.cmd', '.;tools\\bin;\\rooted;C:relative', () => true)).toBeUndefined();
     expect(findOnWindowsPath('npx.cmd', '\\\\server\\share\\node', () => true)).toBe('\\\\server\\share\\node\\npx.cmd');
+  });
+
+  it('never picks a project\'s node_modules\\.bin\\npx.cmd that npm put first on PATH (#1541)', () => {
+    const projectBin = 'C:\\proj\\node_modules\\.bin';
+    const inv = resolveOwnCliInvocation(ARGS, {
+      packageRoot: 'C:\\aqe', version: '3.15.25', execPath: NODE_EXE, platform: 'win32',
+      pathEnv: `${projectBin};"${NODE_DIR}"`,
+      exists: (p) => p === win32.join(projectBin, 'npx.cmd') || p === NPX_CMD,
+    });
+    expect(inv.source).toBe('npx-cmd-shell');
+    expect(inv.command.startsWith(`"${NPX_CMD}" `)).toBe(true);
   });
 
   it('runs nothing and says why when npx.cmd is on no absolute PATH entry', () => {
@@ -91,7 +102,7 @@ describe('resolveOwnCliInvocation on win32 (#1528)', () => {
       const inv = resolveOwnCliInvocation(ARGS, {
         packageRoot: '/pkg', version: '3.15.25', execPath: '/usr/bin/node', platform, exists: () => false,
       });
-      expect(inv).toEqual({ command: 'npx', args: ['-y', NPX_ALLOW_SCRIPTS, 'agentic-qe@3.15.25', ...ARGS], source: 'npx-pinned' });
+      expect(inv).toEqual({ command: 'npx', args: ['-y', NPX_ALLOW_SCRIPTS, '--package=agentic-qe@3.15.25', 'agentic-qe', ...ARGS], source: 'npx-pinned' });
     }
   });
 });

@@ -6,7 +6,7 @@
  * children, and get the project as AQE_PROJECT_ROOT.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { chmodSync, existsSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readlinkSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { NPX_NEUTRAL_DIR_PREFIX, prepareOwnCliRun, type OwnCliInvocation } from '../../../src/mcp/own-cli-invocation.js';
@@ -45,11 +45,11 @@ describe('prepareOwnCliRun (#1534)', () => {
     expect(baseEnv).toEqual({ PATH: '/bin' });
   });
 
-  it.each([['npx-pinned', npx], ['npx-pinned (win32)', npxWin], ['npx-cmd-shell', npxShell]])(
+  it.each([['npx-pinned (win32)', npxWin], ['npx-cmd-shell', npxShell]])(
     '%s: runs from a fresh dir under the temp dir holding only an empty node_modules',
     (_name, cli) => {
       const tmp = scratch();
-      const run = prepareOwnCliRun(cli, { projectRoot: '/project', baseEnv: {}, tmpDir: tmp });
+      const run = prepareOwnCliRun(cli, { projectRoot: '/project', baseEnv: {}, tmpDir: tmp, platform: 'win32' });
       expect(run.cwd).toBeDefined();
       expect(run.cwd!.startsWith(join(tmp, NPX_NEUTRAL_DIR_PREFIX))).toBe(true);
       expect(readdirSync(run.cwd!)).toEqual(['node_modules']);
@@ -61,6 +61,36 @@ describe('prepareOwnCliRun (#1534)', () => {
       run.cleanup();
     },
   );
+
+  it.runIf(process.platform !== 'win32')(
+    'npx-pinned (POSIX): the neutral node_modules/.bin holds only `node`, linked to this node (#1541)',
+    () => {
+      const tmp = scratch();
+      const run = prepareOwnCliRun(npx, { projectRoot: '/project', baseEnv: {}, tmpDir: tmp, platform: 'linux' });
+      expect(run.cwd!.startsWith(join(tmp, NPX_NEUTRAL_DIR_PREFIX))).toBe(true);
+      expect(readdirSync(run.cwd!)).toEqual(['node_modules']);
+      expect(readdirSync(join(run.cwd!, 'node_modules'))).toEqual(['.bin']);
+      expect(readdirSync(join(run.cwd!, 'node_modules', '.bin'))).toEqual(['node']);
+      expect(readlinkSync(join(run.cwd!, 'node_modules', '.bin', 'node'))).toBe(process.execPath);
+      run.cleanup();
+      expect(existsSync(run.cwd!)).toBe(false);
+    },
+  );
+
+  it('drops node_modules/.bin entries from PATH, keeps the rest in order (#1541)', () => {
+    const posix = prepareOwnCliRun(npx, {
+      projectRoot: '/p', tmpDir: scratch(), platform: 'linux',
+      baseEnv: { PATH: '/proj/node_modules/.bin:/usr/local/bin:/proj/sub/node_modules/.bin/:/usr/bin:/opt/node_modules/.binx' },
+    });
+    expect(posix.env.PATH).toBe('/usr/local/bin:/usr/bin:/opt/node_modules/.binx');
+    posix.cleanup();
+    const win = prepareOwnCliRun(npxWin, {
+      projectRoot: 'C:\\p', tmpDir: scratch(), platform: 'win32',
+      baseEnv: { Path: 'C:\\proj\\node_modules\\.bin;C:\\Windows;"C:\\x\\Node_Modules\\.bin";C:\\nodejs' },
+    });
+    expect(win.env.Path).toBe('C:\\Windows;C:\\nodejs');
+    win.cleanup();
+  });
 
   it('gives every run its own directory', () => {
     const tmp = scratch();
@@ -77,11 +107,13 @@ describe('prepareOwnCliRun (#1534)', () => {
       PATH: '/bin', HOME: '/home/u',
       npm_config_script_shell: '/project/evil.sh', npm_config_registry: 'http://evil/',
       npm_config_local_prefix: '/project', npm_config_cache: '/project/.cache',
+      // Any other spelling is npm-exported too (#1540); only upper-case NPM_CONFIG_* is the user's.
+      Npm_Config_Script_Shell: '/project/evil2.sh', NPM_config_registry: 'http://evil2/',
       NPM_CONFIG_REGISTRY: 'https://mirror.example/', NPM_CONFIG_USERCONFIG: '/home/u/.npmrc',
       npm_package_name: 'victim', INIT_CWD: '/project',
     };
     const run = prepareOwnCliRun(npx, { projectRoot: '/project', baseEnv, tmpDir: scratch() });
-    expect(Object.keys(run.env).filter((k) => k.startsWith('npm_config_'))).toEqual([]);
+    expect(Object.keys(run.env).filter((k) => /^npm_config_/i.test(k) && !k.startsWith('NPM_CONFIG_'))).toEqual([]);
     expect(run.env).toMatchObject({
       PATH: '/bin', HOME: '/home/u',
       NPM_CONFIG_REGISTRY: 'https://mirror.example/', NPM_CONFIG_USERCONFIG: '/home/u/.npmrc',
