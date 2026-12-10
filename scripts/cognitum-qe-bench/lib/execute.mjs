@@ -15,8 +15,9 @@
 //   suite_syntax     test file does not parse, or clashes with the impl
 //   suite_error      test file threw OUTSIDE any test (top-level), async tests
 //                    never settled, or it flooded stdout/stderr past maxBuffer
-//   tampered         the suite replaced the harness's output primitive
-//                    (fs.writeSync); the harness kept its own copy and said so
+//   tampered         the suite replaced a harness primitive it detects (fs.writeSync,
+//                    or a Promise species that breaks the captured then); the
+//                    harness kept its own copy and said so on a TAMPER line
 //   timeout          child exceeded timeoutMs
 //   runner_error     anything else: signal, missing results, spawn failure,
 //                    non-zero exit after results — never evidence of behaviour
@@ -119,7 +120,8 @@ export function classifyChild(r, { impl, tests, dir, nonce = '' } = {}) {
   if (resultLines.length === 1 && !resultLines[0].startsWith(RESULTS + nonce)) return outcome(RUN_STATUS.runnerError, 'unauthenticated results line', exitCode, signal);
   const resultLine = resultLines[0] ? RESULTS + resultLines[0].slice(RESULTS.length + nonce.length) : undefined;
   const last = phases[phases.length - 1];
-  if (lines.some((l) => l.startsWith(TAMPER + nonce))) return outcome(RUN_STATUS.tampered, 'suite replaced fs.writeSync (harness output channel)', exitCode, signal);
+  const tamper = lines.find((l) => l.startsWith(TAMPER + nonce));
+  if (tamper !== undefined) return outcome(RUN_STATUS.tampered, tamperDetail(tamper.slice(TAMPER.length + nonce.length)), exitCode, signal);
 
   if (resultLine && exitCode === 0 && !signal) {
     const lifeLines = lines.filter((l) => l.startsWith(LIFECYCLE + nonce));
@@ -157,6 +159,12 @@ function parses(code, dir, name) {
   writeFileSync(f, code);
   const r = spawnSync(process.execPath, ['--check', f], { encoding: 'utf8', timeout: DEFAULT_TIMEOUT_MS, env: childEnv(dir) });
   return r.status === 0;
+}
+
+// The TAMPER payload is a harness literal; anything else is reduced to a safe token.
+function tamperDetail(what) {
+  const w = String(what).replace(/[^\w. -]/g, '').slice(0, 40);
+  return w === 'fs.writeSync' || !w ? 'suite replaced fs.writeSync (harness output channel)' : `suite tampered with a harness primitive (${w})`;
 }
 
 function firstErrorLine(stderr) {

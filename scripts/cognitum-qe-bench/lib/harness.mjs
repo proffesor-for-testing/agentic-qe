@@ -26,6 +26,9 @@
 // crash the child) or calls the "done" callback it is given. The record is encoded
 // from primitives only (no JSON.stringify, toJSON, Set or Array methods) and goes
 // out on a nonce-authenticated lifecycle line just before the results.
+// #1578 — the per-test records get the same treatment: harness-owned null-prototype
+// structures, intrinsics captured before any suite code runs, test promises settled
+// through the captured then, and a results line encoded by hand from primitives.
 // Determinism: Math.random is a fixed-seed PRNG per test (AsyncLocalStorage, so
 // awaits keep their own stream), Date is frozen, setTimeout runs on a virtual
 // clock, the RegExp legacy statics are reset before each test, stack traces are
@@ -49,12 +52,22 @@ const __hW = __hWrite, __hApplyW = Reflect.apply;
 const __hIoIntact = () => __hWrite === __hW && __hFsMod.writeSync === __hW;
 const __hEmit = ((n) => (tag, payload) => __hApplyW(__hW, undefined, [1, '\\n' + tag + n + payload + '\\n']))((() => { try { return __hReadFile(0, 'utf8').trim(); } catch { return ''; } })());
 class AssertionError extends Error { constructor(m){ super(m || 'assertion failed'); this.name = 'AssertionError'; } }
-const __hR = []; const __hP = []; let __hBefore = [];
-const __hKind = (e) => (e && (e.name === 'AssertionError' || e.code === 'ERR_ASSERTION')) ? 'assertion' : 'exception';
 const __hCst = Error.captureStackTrace, __hApply = Reflect.apply, __hConstruct = Reflect.construct, __hFts = Function.prototype.toString;
 const __hJstr = JSON.stringify, __hIsArr = Array.isArray, __hProto = Object.getPrototypeOf, __hOwn = Reflect.ownKeys;
 const __hDesc = Object.getOwnPropertyDescriptor, __hOP = Object.prototype, __hAP = Array.prototype, __hIsProxy = __hTypes.isProxy;
 const __hIsPromise = __hTypes.isPromise, __hThen = Promise.prototype.then, __hCreate = Object.create;
+const __hPromise = Promise, __hPResolve = Promise.resolve, __hDefine = Object.defineProperty, __hHasOwn = Object.prototype.hasOwnProperty;
+const __hStr = String, __hNumber = Number, __hErr = Error, __hIncludes = String.prototype.includes;
+const __hWsHas = WeakSet.prototype.has, __hWsAdd = WeakSet.prototype.add;
+// #1578 — harness state never goes through a suite-reachable hook once suite code runs:
+// lists are null-prototype objects with a count (index writes cannot hit an inherited
+// setter, no Array.prototype method or iterator is called), every intrinsic is called
+// through a copy captured above, and the results line is encoded by hand from
+// primitives (JSON.stringify is applied only to string primitives, which have no toJSON).
+const __hList = () => { const l = __hCreate(null); l.n = 0; return l; };
+const __hAdd = (l, v) => { l[l.n] = v; l.n += 1; };
+const __hR = __hList(); let __hBefore = __hList(); let __hPending = 0, __hSettleRes = null;
+const __hKind = (e) => { try { return (e && (e.name === 'AssertionError' || e.code === 'ERR_ASSERTION')) ? 'assertion' : 'exception'; } catch { return 'exception'; } };
 const __hRng = (s) => () => { s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const __hStore = new __hALS(); const __hTop = __hRng(7);
 const __hALSRun = __hALS.prototype.run, __hALSGet = __hALS.prototype.getStore, __hALSExit = __hALS.prototype.exit;
@@ -65,21 +78,23 @@ __hFixedDate.prototype = __hDate.prototype; __hFixedDate.now = () => __hNow; __h
 globalThis.Date = __hFixedDate;
 for (const f of [function () {}, async function () {}, function* () {}, async function* () {}]) Object.defineProperty(__hProto(f), 'constructor', { value: undefined, writable: false, configurable: false });
 // Virtual clock: timers fire one per macrotask in (time, sequence) order, never on wall time.
-const __hSetImm = setImmediate; const __hTq = []; let __hVt = 0, __hSeq = 0, __hPumping = false;
-const __hPump = () => { if (!__hPumping && __hTq.length) { __hPumping = true; __hSetImm(__hTick); } };
+const __hSetImm = setImmediate; const __hTq = __hList(); let __hVt = 0, __hSeq = 0, __hPumping = false;
+const __hPump = () => { if (!__hPumping && __hTq.n) { __hPumping = true; __hSetImm(__hTick); } };
+const __hDel = (l, i) => { for (let j = i + 1; j < l.n; j++) l[j - 1] = l[j]; l.n -= 1; l[l.n] = undefined; };
 function __hTick() {
-  __hPumping = false; let b = 0;
-  for (let i = 1; i < __hTq.length; i++) { const a = __hTq[i], c = __hTq[b]; if (a.t < c.t || (a.t === c.t && a.id < c.id)) b = i; }
-  const e = __hTq.splice(b, 1)[0]; __hPump(); if (e.t > __hVt) __hVt = e.t;
-  return e.st ? __hApply(__hALSRun, __hStore, [e.st, () => e.fn(...e.a)]) : __hApply(__hALSExit, __hStore, [() => e.fn(...e.a)]);
+  __hPumping = false; if (!__hTq.n) return; let b = 0;
+  for (let i = 1; i < __hTq.n; i++) { const a = __hTq[i], c = __hTq[b]; if (a.t < c.t || (a.t === c.t && a.id < c.id)) b = i; }
+  const e = __hTq[b]; __hDel(__hTq, b); __hPump(); if (e.t > __hVt) __hVt = e.t;
+  return e.st ? __hApply(__hALSRun, __hStore, [e.st, () => __hApply(e.fn, undefined, e.a)]) : __hApply(__hALSExit, __hStore, [() => __hApply(e.fn, undefined, e.a)]);
 }
 globalThis.setTimeout = function setTimeout(fn, ms, ...a) {
   if (typeof fn !== 'function') throw new TypeError('setTimeout callback must be a function');
   const id = ++__hSeq;
-  let d = Number(ms); if (!(d >= 1 && d <= 2147483647)) d = 1; // as Node clamps
-  __hTq.push({ t: __hVt + d, id, fn, a, st: __hApply(__hALSGet, __hStore, []) }); __hPump(); return id;
+  let d = __hNumber(ms); if (!(d >= 1 && d <= 2147483647)) d = 1; // as Node clamps
+  const e = __hCreate(null); e.t = __hVt + d; e.id = id; e.fn = fn; e.a = a; e.st = __hApply(__hALSGet, __hStore, []);
+  __hAdd(__hTq, e); __hPump(); return id;
 };
-globalThis.clearTimeout = function clearTimeout(id) { const i = __hTq.findIndex((e) => e.id === id); if (i >= 0) __hTq.splice(i, 1); };
+globalThis.clearTimeout = function clearTimeout(id) { for (let i = 0; i < __hTq.n; i++) if (__hTq[i].id === id) { __hDel(__hTq, i); return; } };
 // Stack traces: only test-file frames keep a position (relative to the test file);
 // implementation frames keep only their name; harness and runtime frames are dropped.
 let __hRawStack = false; const __hUrl = import.meta.url;
@@ -87,41 +102,47 @@ function __hStackText(e, cs) {
   if (__hRawStack) return cs;
   try {
     let head = 'Error';
-    try { const n = e && e.name, m = e && e.message; head = (n === undefined ? 'Error' : String(n)) + (m === undefined || m === '' ? '' : ': ' + String(m)); } catch {}
-    const out = [head];
-    for (const c of cs) {
-      const f = c.getFileName(), l = c.getLineNumber(), fn = c.getFunctionName() || '<anonymous>';
+    try { const n = e && e.name, m = e && e.message; head = (n === undefined ? 'Error' : __hStr(n)) + (m === undefined || m === '' ? '' : ': ' + __hStr(m)); } catch {}
+    // Index loop, no iterator: a suite-defined Array.prototype[Symbol.iterator] would
+    // otherwise receive the raw call sites (harness function names carry the suffix).
+    let out = head;
+    for (let i = 0; i < cs.length; i++) {
+      const c = cs[i], f = c.getFileName(), l = c.getLineNumber(), fn = c.getFunctionName() || '<anonymous>';
       if (f !== __hUrl || l < __IMPL_FIRST__) continue;
-      out.push(l < __TESTS_FIRST__ ? '    at ' + fn + ' (impl)' : '    at ' + fn + ' (suite.mjs:' + (l - __TESTS_FIRST__ + 1) + ':' + c.getColumnNumber() + ')');
+      out += '\\n' + (l < __TESTS_FIRST__ ? '    at ' + fn + ' (impl)' : '    at ' + fn + ' (suite.mjs:' + (l - __TESTS_FIRST__ + 1) + ':' + c.getColumnNumber() + ')');
     }
-    return out.join('\\n');
+    return out;
   } catch { return 'Error'; }
 }
 Object.defineProperty(Error, 'prepareStackTrace', { value: __hStackText, writable: false, configurable: false, enumerable: false });
 function __hSite(above) {
-  const L = Error.stackTraceLimit;
+  // The limit is read and written OUTSIDE the raw window: a suite-defined
+  // Error.stackTraceLimit accessor runs suite code, which must never see raw call sites.
+  let L, c = null;
+  try { L = __hErr.stackTraceLimit; __hErr.stackTraceLimit = 1; } catch {}
+  try { __hRawStack = true; const o = __hCreate(null); __hCst(o, above); const s = o.stack; c = __hIsArr(s) ? s[0] : null; }
+  catch { c = null; } finally { __hRawStack = false; }
+  try { __hErr.stackTraceLimit = L; } catch {}
   try {
-    __hRawStack = true; Error.stackTraceLimit = 1;
-    const o = {}; __hCst(o, above); const c = __hIsArr(o.stack) ? o.stack[0] : null;
     if (!c || c.isEval() || c.getFileName() !== __hUrl) return null;
     return [c.getLineNumber(), c.getColumnNumber()];
-  } catch { return null; } finally { __hRawStack = false; try { Error.stackTraceLimit = L; } catch {} }
+  } catch { return null; }
 }
 // Source text of implementation and harness functions is hidden from the suite.
 const __hHidden = new WeakSet(); const __hFreeze = Object.freeze;
 const __hToString = { toString() {
   const s = __hApply(__hFts, this, []);
-  if (!__hHidden.has(this) && !s.includes('__SFX__')) return s;
+  if (!__hApply(__hWsHas, __hHidden, [this]) && !__hApply(__hIncludes, s, ['__SFX__'])) return s;
   let n = ''; try { const d = __hDesc(this, 'name'); n = d && typeof d.value === 'string' ? d.value : ''; } catch {}
   return 'function ' + n + '() { [native code] }';
 } }.toString;
 Object.defineProperty(Function.prototype, 'toString', { value: __hToString, writable: true, configurable: true, enumerable: false });
 function __hSeal(f) {
   if (typeof f !== 'function') return;
-  __hHidden.add(f);
+  __hApply(__hWsAdd, __hHidden, [f]);
   for (const o of [f, f.prototype]) {
     if (!o || (typeof o !== 'object' && typeof o !== 'function')) continue;
-    for (const k of __hOwn(o)) { const d = __hDesc(o, k); for (const v of [d.value, d.get, d.set]) if (typeof v === 'function') __hHidden.add(v); }
+    for (const k of __hOwn(o)) { const d = __hDesc(o, k); for (const v of [d.value, d.get, d.set]) if (typeof v === 'function') __hApply(__hWsAdd, __hHidden, [v]); }
     __hFreeze(o);
   }
 }
@@ -134,53 +155,97 @@ function __hRepr(v, d) {
   if (d > 8) return null;
   if (v === null) return 'null';
   const t = typeof v;
-  if (t === 'number') return Object.is(v, -0) ? 'n:-0' : 'n:' + v;
+  if (t === 'number') return v === 0 && 1 / v < 0 ? 'n:-0' : 'n:' + v;
   if (t === 'string') return 's:' + __hJstr(v);
   if (t === 'boolean' || t === 'bigint') return t[0] + ':' + v;
   if (t === 'undefined') return 'u';
   if (t !== 'object' || __hIsProxy(v)) return null;
-  const pr = __hProto(v), keys = __hOwn(v), out = [];
-  const val = (k) => { const ds = __hDesc(v, k); return ds && ds.enumerable && 'value' in ds ? __hRepr(ds.value, d + 1) : null; };
+  const pr = __hProto(v), keys = __hOwn(v);
+  // hasOwnProperty, not "in": an inherited Object.prototype.value must not turn an accessor into data.
+  const val = (k) => { const ds = __hDesc(v, k); return ds && ds.enumerable && __hApply(__hHasOwn, ds, ['value']) ? __hRepr(ds.value, d + 1) : null; };
+  let out = '';
   if (__hIsArr(v)) {
     if (pr !== __hAP || keys.length !== v.length + 1) return null;
-    for (let i = 0; i < v.length; i++) { const p = val(String(i)); if (p === null) return null; out.push(p); }
-    return '[' + out.join(',') + ']';
+    for (let i = 0; i < v.length; i++) { const p = val('' + i); if (p === null) return null; out += (i ? ',' : '') + p; }
+    return '[' + out + ']';
   }
   if (pr !== __hOP && pr !== null) return null;
-  if (keys.some((k) => typeof k !== 'string')) return null;
-  for (const k of keys.slice().sort()) { const p = val(k); if (p === null) return null; out.push(__hJstr(k) + ':' + p); }
-  return (pr === null ? 'N{' : '{') + out.join(',') + '}';
+  // Keys sorted by insertion into a harness-owned list (string < is code-unit order, as sort()).
+  const ks = __hList();
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i]; if (typeof k !== 'string') return null;
+    let j = ks.n; __hAdd(ks, k); while (j > 0 && ks[j - 1] > k) { ks[j] = ks[j - 1]; j -= 1; } ks[j] = k;
+  }
+  for (let i = 0; i < ks.n; i++) { const p = val(ks[i]); if (p === null) return null; out += (i ? ',' : '') + __hJstr(ks[i]) + ':' + p; }
+  return (pr === null ? 'N{' : '{') + out + '}';
 }
 const __hBrand = Symbol('probe');
 function __aqeProbe(fn) { return { [__hBrand]: fn }; }
 const __hProbe = (rest) => { const p = rest.length ? rest[rest.length - 1] : null; return p && typeof p === 'object' && typeof p[__hBrand] === 'function' ? p[__hBrand] : null; };
 const __hSnap = (p) => { if (!p) return ''; try { const r = __hRepr(p(), 0); return r === null ? false : r; } catch { return false; } };
-function __hRun(name, fn, prov, probe) {
-  const rec = { name: String(name), outcome: 'pending', ...prov, data: __hSnap(probe), async: false,
-    hooks: __hBefore.map((h) => ({ site: h.site, src: h.src, data: __hSnap(h.probe) })) };
-  __hR.push(rec);
+// A record is a null-prototype object reachable only from harness bindings; its
+// outcome is written by harness code alone and encoded by __hResultsLine.
+function __hRun(name, fn, via, site, src, args, probe) {
+  const rec = __hCreate(null);
+  rec.name = __hStr(name); rec.outcome = 'pending'; rec.via = via; rec.site = site; rec.src = src; rec.args = args;
+  rec.data = __hSnap(probe); rec.async = false;
+  const hooks = __hList();
+  for (let i = 0; i < __hBefore.n; i++) { const h = __hBefore[i], e = __hCreate(null); e.site = h.site; e.src = h.src; e.data = __hSnap(h.probe); __hAdd(hooks, e); }
+  rec.hooks = hooks;
+  __hAdd(__hR, rec);
   let r;
-  try { r = __hApply(__hALSRun, __hStore, [{ rng: __hRng(7) }, () => { __hApply(__hRxExec, __hRxEmpty, ['']); for (const b of __hBefore) __hRunHook(b); return fn(); }]); }
+  try { r = __hApply(__hALSRun, __hStore, [{ rng: __hRng(7) }, () => { __hApply(__hRxExec, __hRxEmpty, ['']); for (let i = 0; i < __hBefore.n; i++) __hRunHook(__hBefore[i]); return fn(); }]); }
   catch (e) { rec.outcome = __hKind(e); return; }
-  if (r && typeof r.then === 'function') {
-    rec.async = true;
-    __hP.push(Promise.resolve(r).then(() => { rec.outcome = 'pass'; }, (e) => { rec.outcome = __hKind(e); }));
-  } else { rec.outcome = 'pass'; }
+  // A native promise is settled through the captured then, whatever Promise.prototype.then
+  // now is (a suite could replace it, or make it a non-function so the test looked sync).
+  let native = false; try { native = __hIsPromise(r); } catch {}
+  if (native) return __hAwait(rec, r);
+  if (r !== null && (typeof r === 'object' || typeof r === 'function')) {
+    let then; try { then = r.then; } catch (e) { rec.outcome = __hKind(e); return; }
+    if (typeof then === 'function') { let p; try { p = __hApply(__hPResolve, __hPromise, [r]); } catch (e) { rec.outcome = __hKind(e); return; } return __hAwait(rec, p); }
+  }
+  rec.outcome = 'pass';
 }
-function test(n, fn, ...rest) { __hRun(n, fn, { via: 't', site: __hSite(test), src: __hSrc(fn) }, __hProbe(rest)); }
-function it(n, fn, ...rest) { __hRun(n, fn, { via: 't', site: __hSite(it), src: __hSrc(fn) }, __hProbe(rest)); }
+// Settlement uses the captured Promise and then only. The final await is on a harness
+// promise with an own constructor, so await never looks up Promise.prototype.
+function __hSettled() { __hPending -= 1; if (__hPending === 0 && __hSettleRes !== null) { const f = __hSettleRes; __hSettleRes = null; f(); } }
+function __hAwait(rec, p) {
+  rec.async = true; __hPending += 1;
+  try { __hApply(__hThen, p, [() => { rec.outcome = 'pass'; __hSettled(); }, (e) => { rec.outcome = __hKind(e); __hSettled(); }]); }
+  catch { __hEmit('${TAMPER}', 'Promise species'); __hSettled(); }
+}
+function __hSettle() {
+  const p = new __hPromise((res) => { if (__hPending === 0) res(); else __hSettleRes = res; });
+  __hDefine(p, 'constructor', { value: __hPromise });
+  return p;
+}
+function test(n, fn, ...rest) { __hRun(n, fn, 't', __hSite(test), __hSrc(fn), false, __hProbe(rest)); }
+function it(n, fn, ...rest) { __hRun(n, fn, 't', __hSite(it), __hSrc(fn), false, __hProbe(rest)); }
 // Minimal test.each/it.each: array rows are spread, other rows passed as one argument.
-const __hFmt = (n, a, k) => { let i = 0; return String(n).replace(/%[sdifjop#%]/g, (m) => (m === '%%' ? '%' : m === '%#' ? String(k) : (i < a.length ? String(a[i++]) : m))); };
+// The name format (%s %d %i %f %j %o %p take the next argument, %# the row index,
+// %% a percent sign) is expanded by hand, not through String/RegExp prototype methods.
+const __hFmt = (n, a, k) => {
+  const s = __hStr(n); let out = '', i = 0;
+  for (let j = 0; j < s.length; j++) {
+    const c = s[j], m = j + 1 < s.length ? s[j + 1] : '';
+    if (c === '%' && m === '%') { out += '%'; j += 1; }
+    else if (c === '%' && m === '#') { out += __hStr(k); j += 1; }
+    else if (c === '%' && (m === 's' || m === 'd' || m === 'i' || m === 'f' || m === 'j' || m === 'o' || m === 'p')) { out += i < a.length ? __hStr(a[i++]) : c + m; j += 1; }
+    else out += c;
+  }
+  return out;
+};
 function __hEach(table) {
-  const rows = __hIsArr(table) ? table.slice() : [];
+  const rows = __hList();
+  if (__hIsArr(table)) for (let i = 0, L = table.length; i < L; i++) __hAdd(rows, table[i]);
   return function __hEachReg(n, fn, ...rest) {
     const site = __hSite(__hEachReg), src = __hSrc(fn), probe = __hProbe(rest);
-    rows.forEach((row, k) => { const a = __hIsArr(row) ? row : [row]; const args = __hRepr(a, 0);
-      __hRun(__hFmt(n, a, k), () => fn(...a), { via: 'e', site, src, args: args === null ? false : args }, probe); });
+    for (let k = 0; k < rows.n; k++) { const row = rows[k]; const a = __hIsArr(row) ? row : [row]; const args = __hRepr(a, 0);
+      __hRun(__hFmt(n, a, k), () => __hApply(fn, undefined, a), 'e', site, src, args === null ? false : args, probe); }
   };
 }
 test.each = __hEach; it.each = __hEach;
-function describe(_n, fn) { const s = __hBefore.slice(); try { fn(); } finally { __hBefore = s; } }
+function describe(_n, fn) { const s = __hBefore.n; try { fn(); } finally { __hBefore.n = s; } }
 // Unsupported lifecycle uses (#1542). The record is built ONLY from primitives held in
 // harness bindings: a null-prototype map for deduplication and a pre-encoded JSON
 // string, so no suite-reachable prototype method (Set/Array/JSON/toJSON...) touches it.
@@ -196,7 +261,21 @@ function __hLifeNote(hook, reason, site) {
   __hLifeEnc += (__hLifeK ? ',' : '') + '{"hook":"' + hook + '","reason":"' + reason + '","site":' + ss + '}'; __hLifeK += 1;
 }
 const __hLifeLine = () => '{"n":' + __hLifeN + ',"uses":[' + __hLifeEnc + ']}';
-function beforeEach(fn, ...rest) { __hBefore.push({ fn, site: __hSite(beforeEach), src: __hSrc(fn), probe: __hProbe(rest) }); }
+// #1578 — the results line, encoded by hand like the lifecycle line. Every value is a
+// harness literal, a number, a boolean or a string primitive (JSON.stringify on a string
+// primitive never consults toJSON); lists are walked by index over harness-owned objects.
+const __hQ = (v) => (typeof v === 'string' ? __hJstr(v) : v === false ? 'false' : 'null');
+const __hSiteEnc = (s) => (s ? '[' + __hNum(s[0]) + ',' + __hNum(s[1]) + ']' : 'null');
+function __hRecEnc(r) {
+  let s = '{"name":' + __hQ(r.name) + ',"outcome":' + __hQ(r.outcome) + ',"via":' + __hQ(r.via) + ',"site":' + __hSiteEnc(r.site) + ',"src":' + __hQ(r.src);
+  if (r.via === 'e') s += ',"args":' + __hQ(r.args);
+  s += ',"data":' + __hQ(r.data) + ',"async":' + (r.async === true ? 'true' : 'false') + ',"hooks":[';
+  const h = r.hooks;
+  for (let i = 0; i < h.n; i++) { const e = h[i]; s += (i ? ',' : '') + '{"site":' + __hSiteEnc(e.site) + ',"src":' + __hQ(e.src) + ',"data":' + __hQ(e.data) + '}'; }
+  return s + ']}';
+}
+const __hResultsLine = () => { let s = '['; for (let i = 0; i < __hR.n; i++) s += (i ? ',' : '') + __hRecEnc(__hR[i]); return s + ']'; };
+function beforeEach(fn, ...rest) { const h = __hCreate(null); h.fn = fn; h.site = __hSite(beforeEach); h.src = __hSrc(fn); h.probe = __hProbe(rest); __hAdd(__hBefore, h); }
 // A hook may declare a parameter (vitest passes a context); it receives a "done"
 // function, and calling it marks callback-style async setup.
 function __hRunHook(b) {
@@ -269,6 +348,6 @@ export function buildChildSource({ impl, tests, suffix, implNames = null, sealNa
   const implFirst = probe.pre.split(lineBreak).length;
   const testsFirst = probe.head.split(lineBreak).length;
   const { head } = build(harnessFor(suffix, probeName, implFirst, testsFirst));
-  const src = head + [String(tests ?? ''), n(`;__hEmit('${PHASE}', 'settle');`), n('await Promise.all(__hP);'), n(`if (!__hIoIntact()) __hEmit('${TAMPER}', 'fs.writeSync');`), n(`__hEmit('${LIFECYCLE}', __hLifeLine());`), n(`__hEmit('${RESULTS}', __hJstr(__hR));`), ''].join('\n');
+  const src = head + [String(tests ?? ''), n(`;__hEmit('${PHASE}', 'settle');`), n('await __hSettle();'), n(`if (!__hIoIntact()) __hEmit('${TAMPER}', 'fs.writeSync');`), n(`__hEmit('${LIFECYCLE}', __hLifeLine());`), n(`__hEmit('${RESULTS}', __hResultsLine());`), ''].join('\n');
   return { head, src };
 }
