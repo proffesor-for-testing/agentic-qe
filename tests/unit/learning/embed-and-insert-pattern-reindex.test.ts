@@ -8,6 +8,8 @@ import Database from 'better-sqlite3';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
 
 const mocks = vi.hoisted(() => ({ vector: [] as number[] }));
 
@@ -65,4 +67,43 @@ describe('ensurePatternEmbedding queues replaced vectors for RVF re-index (#1188
     const row = db.prepare('SELECT space_id FROM qe_pattern_embeddings WHERE pattern_id = ?').get('p1') as { space_id: string };
     expect(row.space_id).toBe('active-space');
   });
+
+  it('waits for another process that holds the write lock, then writes and queues (#1188 review)', async () => {
+    mocks.vector = new Array(384).fill(0.1);
+    await ensurePatternEmbedding(db as never, 'p1', 'Pattern p1', 'fixture', []);
+    db.pragma('journal_mode = WAL');
+    db.pragma('busy_timeout = 5000');
+    const dbPath = join(dir, 'memory.db');
+
+    // A second process takes the write lock, holds it ~1s, then commits.
+    const sqlitePath = createRequire(import.meta.url).resolve('better-sqlite3');
+    const holder = spawn(process.execPath, ['-e', `
+      const D = require(${JSON.stringify(sqlitePath)});
+      const d = new D(${JSON.stringify(dbPath)});
+      d.pragma('busy_timeout = 5000');
+      d.exec('BEGIN IMMEDIATE');
+      d.exec("UPDATE qe_patterns SET description = 'touched by holder' WHERE id = 'p1'");
+      process.stdout.write('locked\\n');
+      const t = Date.now(); while (Date.now() - t < 1000) {}
+      d.exec('COMMIT'); d.close();`], { stdio: ['ignore', 'pipe', 'inherit'] });
+    const exited = new Promise<number | null>((resolve) => holder.on('exit', resolve));
+    await new Promise<void>((resolve, reject) => {
+      holder.stdout!.on('data', (chunk: Buffer) => { if (chunk.toString().includes('locked')) resolve(); });
+      holder.on('exit', () => reject(new Error('holder exited before locking')));
+    });
+
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined);
+    try {
+      mocks.vector = new Array(384).fill(0.3);
+      await ensurePatternEmbedding(db as never, 'p1', 'Pattern p1', 'changed under contention', []);
+      expect(debug).not.toHaveBeenCalled();
+    } finally {
+      debug.mockRestore();
+    }
+    expect(await exited).toBe(0);
+
+    const row = db.prepare('SELECT embedding FROM qe_pattern_embeddings WHERE pattern_id = ?').get('p1') as { embedding: Buffer };
+    expect(new Float32Array(row.embedding.buffer, row.embedding.byteOffset, 384)[0]).toBeCloseTo(0.3);
+    expect(queued()).toEqual(['p1']);
+  }, 15_000);
 });
