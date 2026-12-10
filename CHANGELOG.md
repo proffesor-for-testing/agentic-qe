@@ -7,6 +7,119 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.15.26] - 2026-12-10
+
+The MCP advisor fallback now always runs the real `agentic-qe` package. It
+works on Windows and starts from a private directory, so your project's
+`.npmrc` or a planted file can't change what runs. Operators can turn dream
+cycles off with the documented switches. The vector index only holds vectors
+from the active embedding model. **After upgrading, patterns embedded by an
+older model leave vector search until you run
+`aqe learning backfill-embeddings`** (see Upgrade note).
+
+### Added
+
+- **Dream cycles can be turned off** ([#1581]). The switches in the dream
+  scheduler design doc now work:
+  - `AQE_DREAM_SCHEDULER_ENABLED=false` stops automatic dreams. No process
+    schedules a dream, the consolidation worker skips its dream step, and
+    `aqe hooks post-task` stops applying pending dream insights. You can
+    still run `aqe learning dream` yourself.
+  - `AQE_DREAM_EXECUTION=disabled` refuses every dream, including ones you
+    ask for, and writes nothing. The CLI and the MCP tool return the code
+    `DREAM_EXECUTION_DISABLED`.
+  - Both are off-switches, so an unrecognised value counts as off. A
+    one-line warning on stderr names the value.
+  - `AQE_DREAM_SCHEDULE_INTERVAL_MS` (minimum 60000),
+    `AQE_DREAM_EXPERIENCE_THRESHOLD` and `AQE_DREAM_ON_QUALITY_FAILURE` now
+    work and are validated.
+  - Timed dreams from every scheduler in a process now stay at least
+    5 minutes apart. Before, two schedulers fired together.
+  - **Behaviour change:** a failed timed dream is retried after one full
+    interval (1 hour by default), not after about 5 minutes.
+
+### Fixed
+
+- **The MCP `advisor_consult` tool runs its own CLI, never `npx aqe`**
+  ([#1518]). `aqe` on npm is an unrelated package. The server runs the CLI
+  bundle shipped next to it. If that bundle is missing, it falls back to
+  `agentic-qe@<its own version>`.
+- **The advisor fallback works on Windows** ([#1528]). The MCP server and
+  the `advisor-call.cjs` helper now run npm's own `npx-cli.js` with the
+  current Node binary instead of the `npx.cmd` shim, which Node can no
+  longer start without a shell.
+- **Your project can no longer change what the advisor fallback runs**
+  ([#1534]).
+  - npx now runs from a fresh directory under your user cache, which only
+    you can write to. Before, it ran from your project, so the project's
+    `.npmrc` settings applied and a committed `node_modules` package could
+    run in place of the published one.
+  - A `node_modules/.bin` in the working directory or any parent no
+    longer changes what npx starts. That covers files another user plants
+    in a shared `/tmp`.
+  - If no safe directory exists, the advisor stops with an error that
+    explains why.
+  - The project is still passed to the advisor explicitly, so your router
+    config still applies.
+- **The vector index holds only vectors from the active embedding model**
+  ([#1188]). When `patterns.rvf` was empty at startup, AQE refilled it with
+  recent vectors from any model. Search then compared vectors from
+  different models without any warning. The refill and the startup
+  reconcile now both load only the active embedding space. Indexes that an
+  earlier release filled with mixed vectors are cleaned on the next start.
+  Thanks to @pacphi for the diagnosis and reproduction.
+- **Security: open CodeQL alerts fixed in code** ([#1535]).
+  - A slow regular expression (ReDoS) in the Flutter test generator is
+    fixed.
+  - Values embedded in generated JavaScript are escaped.
+  - E2E assertion and accessibility steps pass selectors and expected text
+    as data. Selectors such as `input[name='q']` used to fail.
+
+### Changed
+
+- **Dependency security updates.** `glob` moves to 14.0.6
+  ([GHSA-qxr8-q827-836c](https://github.com/advisories/GHSA-qxr8-q827-836c)),
+  and `cross-spawn` and other in-range packages are updated. `npm audit`
+  reports no high-severity advisories.
+
+### Benchmark (repository only, not in the npm package)
+
+- The cognitum-qe-bench graders give mutation credit only for real test
+  evidence:
+  - Mutation fixtures are checked by running them before any model call
+    ([#1522]).
+  - A kill needs the same test that passed on the reference to fail on the
+    mutant ([#1529]).
+  - Regrade rejects duplicate policy/fixture rows ([#1536]).
+  - Suites that use lifecycle hooks the grader doesn't run score zero, and
+    a new outcome, `unsupported_lifecycle`, says why ([#1542]). The prompt
+    now states this rule, and the grader revision is
+    `mutation-identity-lifecycle.v2`.
+- A plan for evaluating QE agents and skills when the model behind them
+  changes is in `docs/plans/model-change-eval-plan.md` ([#1543]).
+
+### Upgrade note
+
+On the first start after upgrading, AQE removes from `patterns.rvf` every
+vector that has no recorded embedding model or came from a different model.
+Those patterns are still stored and still found by text search, but they
+drop out of vector search. AQE logs a warning with the fix: run
+`aqe learning backfill-embeddings` to re-embed them with the current model,
+and the next start adds them back. Stores written by recent releases with a
+single embedding model are not affected.
+
+[#1188]: https://github.com/proffesor-for-testing/agentic-qe/issues/1188
+[#1518]: https://github.com/proffesor-for-testing/agentic-qe/issues/1518
+[#1522]: https://github.com/proffesor-for-testing/agentic-qe/issues/1522
+[#1528]: https://github.com/proffesor-for-testing/agentic-qe/issues/1528
+[#1529]: https://github.com/proffesor-for-testing/agentic-qe/issues/1529
+[#1534]: https://github.com/proffesor-for-testing/agentic-qe/issues/1534
+[#1535]: https://github.com/proffesor-for-testing/agentic-qe/pull/1535
+[#1536]: https://github.com/proffesor-for-testing/agentic-qe/issues/1536
+[#1542]: https://github.com/proffesor-for-testing/agentic-qe/issues/1542
+[#1543]: https://github.com/proffesor-for-testing/agentic-qe/issues/1543
+[#1581]: https://github.com/proffesor-for-testing/agentic-qe/issues/1581
+
 ## [3.15.25] - 2026-12-01
 
 Hook-driven learning now records only what actually happened. The hooks
