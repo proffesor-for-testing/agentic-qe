@@ -25,24 +25,37 @@
  * binary, never a .cmd shim (#1528). So it ignores a global `aqe` and a
  * separately upgraded global npm there.
  *
+ * npx never runs from the user's project (#1534): npm would apply the
+ * project's .npmrc (script-shell, registry, cache) and could run a local
+ * node_modules/agentic-qe. It runs from a fresh directory under a per-user
+ * parent no other user can write (#1541), without the npm_config_* variables
+ * npm exports to its children, and gets the project as AQE_PROJECT_ROOT,
+ * resolved as the CLI would from this cwd. On POSIX it also runs npm's
+ * npx-cli.js installed with this node rather than `npx` from PATH, and drops
+ * node_modules/.bin from the child's PATH, so a project's committed npx or
+ * node never runs (#1541).
+ *
  * Exits 0 with JSON on success. On failure it prints error JSON whose `source`
  * says who failed:
  *   - "advisor-call": this helper. Exit 1 (bad arguments), 4 (no provider),
  *     6 (security agent without an allowed provider), 7 (Windows: npm's
- *     npx-cli.js not found next to node), 124 (agentic-qe did not finish within
+ *     npx-cli.js not found next to node), 8 (no private working directory
+ *     for npx could be created), 124 (agentic-qe did not finish within
  *     the timeout and was killed; `timed_out: true`), 125 (agentic-qe was
  *     killed by a signal; `signal`).
  *   - "aqe-cli": agentic-qe ran and failed; exit_code is its own exit status.
- * The timeout is 60s, or AQE_ADVISOR_TIMEOUT_MS milliseconds when set.
+ * The timeout is 60s, or AQE_ADVISOR_TIMEOUT_MS milliseconds when set (at most 24h).
  * The older usage/provider errors (exit 1, 4, 6) predate `source` and omit it.
  */
 
 'use strict';
 
 const { execFileSync } = require('child_process');
-const { readFileSync, writeFileSync, mkdirSync, existsSync } = require('fs');
-const { join, dirname } = require('path');
-const { tmpdir } = require('os');
+const {
+  readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, existsSync, realpathSync, statSync, lstatSync, chmodSync, symlinkSync, readdirSync,
+} = require('fs');
+const { join, dirname, resolve, parse, relative, isAbsolute, delimiter } = require('path');
+const { tmpdir, homedir } = require('os');
 
 // ============================================================================
 // Parse arguments
@@ -236,11 +249,15 @@ for (const [field, value] of [['agent', agentName], ['model', model]]) {
 
 // Find aqe binary. When aqe is not on PATH, run the agentic-qe package through
 // npx. The package name must be explicit: `npx aqe` would fetch an unrelated
-// package named "aqe".
-const NPX_ARGS = ['-y', '--allow-scripts=better-sqlite3,hnswlib-node', 'agentic-qe', 'llm', 'advise'];
+// package named "aqe". It goes in --package: given only a command, npx first
+// looks for node_modules/.bin/<command> in its cwd and every parent up to /,
+// so a file any local user can plant at /tmp/node_modules/.bin/agentic-qe
+// would run instead of the package (#1541).
+const NPX_ARGS = ['-y', '--allow-scripts=better-sqlite3,hnswlib-node', '--package=agentic-qe', 'agentic-qe', 'llm', 'advise'];
+const isWin = process.platform === 'win32';
 let aqeBin = 'aqe';
 let cliArgs = ['llm', 'advise'];
-if (process.platform === 'win32') {
+if (isWin) {
   // Windows (#1528): `which` does not exist, and `aqe`/`npx` are .cmd shims that
   // execFileSync refuses to start without a shell (CVE-2024-27980). Run npm's
   // npx-cli.js with this node instead; no shell of our own. (npx still starts
@@ -262,9 +279,220 @@ if (process.platform === 'win32') {
   try {
     execFileSync('which', ['aqe'], { encoding: 'utf-8' });
   } catch {
-    aqeBin = 'npx';
-    cliArgs = [...NPX_ARGS];
+    // #1541: npm's npx-cli.js installed with this node, not `npx` from PATH,
+    // where a project's node_modules/.bin comes first when npm started us.
+    const npxCli = join(dirname(dirname(process.execPath)), 'lib', 'node_modules', 'npm', 'bin', 'npx-cli.js');
+    aqeBin = existsSync(npxCli) ? process.execPath : 'npx';
+    cliArgs = existsSync(npxCli) ? [npxCli, ...NPX_ARGS] : [...NPX_ARGS];
   }
+}
+
+// #1534: a global `aqe` runs no npm and keeps this cwd. npx runs from a fresh
+// directory under the temp dir; its node_modules makes it npm's local prefix,
+// so npm looks for no project config above it either.
+let childCwd;
+let childEnv = process.env;
+let neutralDir = null;
+function removeNeutralDir() {
+  if (neutralDir) {
+    try { rmSync(neutralDir, { recursive: true, force: true }); } catch {}
+    neutralDir = null;
+  }
+}
+
+// The project root the CLI's findProjectRoot would pick from `start`
+// (src/kernel/project-root.ts, with the #1006 shared-dir rules of
+// src/kernel/shared-dirs.ts): its cwd is now the neutral dir, so it gets the
+// answer as AQE_PROJECT_ROOT, which every published version accepts.
+const POSIX_SYSTEM_DIRS = [
+  '/', '/tmp', '/var/tmp', '/usr/tmp', '/dev/shm', '/run/shm',
+  '/private', '/private/tmp', '/private/var', '/private/var/tmp',
+  '/var', '/usr', '/etc', '/opt', '/srv', '/mnt', '/media', '/run',
+  '/home', '/Users', '/Volumes',
+];
+function canon(p) {
+  let out = resolve(p);
+  try { out = resolve(realpathSync.native(out)); } catch {}
+  while (out.length > parse(out).root.length && /[\\/]$/.test(out)) out = out.slice(0, -1);
+  return isWin ? out.toLowerCase() : out;
+}
+const tmpCanon = (() => { try { return canon(tmpdir()); } catch { return null; } })();
+const systemCanon = isWin ? [] : POSIX_SYSTEM_DIRS.map(canon);
+function isHardStopDir(dir) {
+  const target = canon(dir);
+  if (target === tmpCanon) return true;
+  if (isWin) return target === parse(target).root.toLowerCase();
+  return POSIX_SYSTEM_DIRS.includes(resolve(dir)) || systemCanon.includes(target);
+}
+function isStickyWorldWritable(dir) {
+  try { return !isWin && (statSync(dir).mode & 0o1002) === 0o1002; } catch { return false; }
+}
+const HOME = (() => { try { return homedir(); } catch { return ''; } })();
+// Per-user cache base (userScratchBase in src/kernel/shared-dirs.ts).
+function cacheBase() {
+  const xdg = process.env.XDG_CACHE_HOME;
+  return isWin ? (process.env.LOCALAPPDATA || join(HOME, 'AppData', 'Local'))
+    : process.platform === 'darwin' ? join(HOME, 'Library', 'Caches')
+      : (xdg && isAbsolute(xdg) ? xdg : join(HOME, '.cache'));
+}
+// Private per-user root standing in for a shared dir with no marker (ensureScratchRoot).
+function scratchRootFor(dir) {
+  const key = require('crypto').createHash('sha256').update(canon(dir)).digest('hex').slice(0, 16);
+  const preferred = join(cacheBase(), 'agentic-qe', 'scratch', key);
+  const uid = typeof process.getuid === 'function' ? String(process.getuid()) : 'user';
+  const fallbackBase = join(tmpdir(), `agentic-qe-scratch-${uid}`);
+  for (const target of [preferred, join(fallbackBase, key)]) {
+    try {
+      for (const d of target === preferred ? [target] : [fallbackBase, target]) {
+        mkdirSync(d, { recursive: true, mode: 0o700 });
+        if (!isWin) chmodSync(d, 0o700);
+      }
+      const origin = join(target, 'SCRATCH_ROOT_FOR');
+      try { if (!existsSync(origin)) writeFileSync(origin, `${resolve(dir)}\n`, { mode: 0o600 }); } catch {}
+      return target;
+    } catch {}
+  }
+  return preferred;
+}
+function projectRootFor(start) {
+  if (process.env.AQE_PROJECT_ROOT) return resolve(process.env.AQE_PROJECT_ROOT);
+  const dir = resolve(start);
+  let home = null;
+  try { home = resolve(homedir()); } catch {}
+  let nearestAqe = null, lowestGit = null, topPackageJson = null;
+  for (let d = dir; d !== parse(dir).root; d = dirname(d)) {
+    if (isHardStopDir(d)) break;
+    const hasGit = existsSync(join(d, '.git'));
+    const strayStore = !hasGit && isStickyWorldWritable(d);
+    const rel = relative(join(d, '.agentic-qe'), dir);
+    const homeStoreAbove = d === home && d !== dir && !(rel === '' || (!rel.startsWith('..') && !isAbsolute(rel)));
+    if (!lowestGit && !nearestAqe && !homeStoreAbove && !strayStore && existsSync(join(d, '.agentic-qe'))) nearestAqe = d;
+    if (hasGit && !lowestGit) lowestGit = d;
+    if (existsSync(join(d, 'package.json'))) topPackageJson = d;
+  }
+  const found = nearestAqe || lowestGit || topPackageJson;
+  if (found) return found;
+  if (!isHardStopDir(dir) && !isStickyWorldWritable(dir)) return dir;
+  const scratch = scratchRootFor(dir);
+  console.error(`[AQE] No project marker found and "${dir}" is a shared temp/system directory; `
+    + `using the private scratch root "${scratch}" instead of creating a shared .agentic-qe store there. `
+    + 'Set AQE_PROJECT_ROOT to choose a root.');
+  return scratch;
+}
+
+// #1541 (src/shared/npx-neutral-dir.ts): npx puts node_modules/.bin of its cwd
+// and of EVERY parent on the bin's PATH and starts the bin with `sh` from it
+// (and whatever that starts by name: claude, codex, git...), so a cwd under a
+// shared /tmp would run a planted /tmp/node_modules/.bin/sh. The neutral dir
+// goes under a per-user parent that, checked on its existing part before any
+// mkdir and again after: no other user can write (POSIX), and holds no
+// node_modules/.bin in it or any parent (all platforms; on Windows anyone can
+// create C:\node_modules). The dir also gets a `node` (node.cmd) running this node.
+function foreignWritableAncestor(dir) {
+  for (let d = dir; ; d = dirname(d)) {
+    let st;
+    try { st = statSync(d); } catch { return d; }
+    if ((st.uid !== process.getuid() && st.uid !== 0) || (st.mode & 0o002)
+      || ((st.mode & 0o020) && st.gid !== process.getgid())) return d;
+    if (dirname(d) === d) return undefined;
+  }
+}
+function nodeModulesBinAbove(dir) {
+  for (let d = dir; ; d = dirname(d)) {
+    const bin = join(d, 'node_modules', '.bin');
+    try { lstatSync(bin); return bin; } catch {}
+    if (dirname(d) === d) return undefined;
+  }
+}
+function npxParentProblem(dir) {
+  let existing = dir;
+  while (!existsSync(existing) && dirname(existing) !== existing) existing = dirname(existing);
+  let real;
+  try { real = realpathSync(existing); } catch (err) { return `${existing}: ${err.message}`; }
+  const foreign = isWin ? undefined : foreignWritableAncestor(real);
+  if (foreign) return `${foreign} is writable by other users`;
+  const bin = nodeModulesBinAbove(real);
+  return bin ? `${bin} exists, and npx would put it on the PATH` : undefined;
+}
+function ensureNpxParent() {
+  const candidates = isWin ? [join(cacheBase(), 'agentic-qe', 'npx')] : [...new Set([
+    join(cacheBase(), 'agentic-qe', 'npx'), join(process.env.XDG_CACHE_HOME || '.', 'agentic-qe', 'npx'),
+    ...(HOME ? [join(HOME, '.cache', 'agentic-qe', 'npx')] : []),
+    ...(isAbsolute(process.env.XDG_RUNTIME_DIR || '') ? [join(process.env.XDG_RUNTIME_DIR, 'agentic-qe-npx')] : []),
+    join(tmpdir(), 'agentic-qe-npx'), // per-user on macOS; a shared /tmp fails the checks
+  ])].filter((c) => isAbsolute(c));
+  const problems = [];
+  for (const candidate of candidates) {
+    try {
+      const before = npxParentProblem(candidate);
+      if (before) { problems.push(`${candidate}: ${before}`); continue; }
+      mkdirSync(candidate, { recursive: true, mode: 0o700 });
+      if (!isWin) chmodSync(candidate, 0o700);
+      const real = realpathSync(candidate);
+      const after = npxParentProblem(real);
+      if (!after) return real;
+      problems.push(`${candidate}: ${after}`);
+    } catch (err) { problems.push(`${candidate}: ${err.message}`); }
+  }
+  // On Windows this helper always uses npx, so a node_modules/.bin at the drive
+  // root turns it off for every user: the intended trade for not running it.
+  const remedy = isWin
+    ? 'Set LOCALAPPDATA to a directory with no node_modules/.bin in it or any parent, or remove the node_modules/.bin '
+      + 'named below. Installing agentic-qe helps the MCP server but not advisor-call.cjs, which always uses npx on Windows.'
+    : 'Set XDG_CACHE_HOME to a directory only you can write, with no node_modules/.bin in it or any parent, '
+      + 'or install agentic-qe.';
+  throw new Error(`Cannot run agentic-qe through npx: no private directory to run it from. ${remedy} `
+    + `Rejected: ${problems.join('; ') || 'no candidate (no home directory)'}`);
+}
+
+// A first npx run installs agentic-qe, which can take longer than the default.
+// Capped at 24h, so the deadline in the neutral dir's name stays a plain integer.
+const TIMEOUT_MS = Number(process.env.AQE_ADVISOR_TIMEOUT_MS) > 0
+  ? Math.min(Number(process.env.AQE_ADVISOR_TIMEOUT_MS), 24 * 3600e3) : 60000;
+
+if (aqeBin !== 'aqe') {
+  try {
+    const parent = ensureNpxParent();
+    // Each dir is named aqe-npx-<deadline ms>-XXXXXX: once its deadline (the
+    // run's timeout plus 5 min, at least 1h) has passed, a later run removes it.
+    for (const name of readdirSync(parent)) {
+      if (!name.startsWith('aqe-npx-')) continue;
+      const old = join(parent, name);
+      try {
+        const deadline = /^aqe-npx-(\d+)-/.exec(name);
+        if (deadline ? Date.now() > Number(deadline[1]) : Date.now() - lstatSync(old).mtimeMs > 3600e3) rmSync(old, { recursive: true, force: true });
+      } catch {}
+    }
+    neutralDir = mkdtempSync(join(parent, `aqe-npx-${Date.now() + Math.max(3600e3, TIMEOUT_MS + 300e3)}-`));
+    const bin = join(neutralDir, 'node_modules', '.bin');
+    mkdirSync(bin, { recursive: true });
+    if (!isWin) symlinkSync(process.execPath, join(bin, 'node'));
+    else if (/["%!^\u0000-\u001f\u007f]/.test(process.execPath)) throw new Error(`cannot write node.cmd for ${process.execPath}`);
+    else writeFileSync(join(bin, 'node.cmd'), `@"${process.execPath}" %*\r\n`);
+  } catch (err) {
+    removeNeutralDir();
+    try { require('fs').unlinkSync(transcriptPath); } catch {}
+    console.error(JSON.stringify({
+      error: err.message,
+      exit_code: 8,
+      source: 'advisor-call',
+    }));
+    process.exit(8);
+  }
+  childCwd = neutralDir;
+  // npm exports its merged config, the project's .npmrc included, to every
+  // child as npm_config_* (any case but the NPM_CONFIG_* a user sets, which
+  // stays). PATH loses node_modules/.bin entries (#1541): npm puts the
+  // project's there, and a committed `npx` or `node` would answer.
+  childEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (/^npm_config_/i.test(key) && !key.startsWith('NPM_CONFIG_')) continue;
+    childEnv[key] = /^path$/i.test(key) ? value.split(delimiter)
+      .filter((e) => !/(^|[\\/])node_modules[\\/]\.bin[\\/]?$/i.test(e.trim().replace(/^"(.*)"$/, '$1'))).join(delimiter) : value;
+  }
+  const projectRoot = projectRootFor(process.cwd());
+  if (projectRoot) childEnv.AQE_PROJECT_ROOT = projectRoot;
+  if (childEnv.AQE_CONFIG_ROOT) childEnv.AQE_CONFIG_ROOT = resolve(childEnv.AQE_CONFIG_ROOT);
 }
 
 cliArgs.push(
@@ -281,17 +509,16 @@ if (domainPrompt) {
   cliArgs.push('--advisor-prompt', domainPrompt);
 }
 
-// A first npx run installs agentic-qe, which can take longer than the default.
-const TIMEOUT_MS = Number(process.env.AQE_ADVISOR_TIMEOUT_MS) > 0 ? Number(process.env.AQE_ADVISOR_TIMEOUT_MS) : 60000;
-
 try {
   const result = execFileSync(aqeBin, cliArgs, {
     encoding: 'utf-8',
     timeout: TIMEOUT_MS,
+    cwd: childCwd,
     // Windows: cmd.exe (which npx uses for the package bin) must not run a
-    // same-named file from the user's project before PATH.
-    env: process.platform === 'win32' ? { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' } : process.env,
+    // same-named file from the current directory before PATH.
+    env: process.platform === 'win32' ? { ...childEnv, NoDefaultCurrentDirectoryInExePath: '1' } : childEnv,
   });
+  removeNeutralDir();
 
   // Forward the JSON result, filtering out non-JSON lines (e.g., UnifiedMemory init)
   const lines = result.split('\n');
@@ -321,6 +548,7 @@ try {
 
   process.exit(0);
 } catch (err) {
+  removeNeutralDir();
   // A timeout or a signal leaves no exit status: report that, not a made-up 1.
   const timedOut = err.code === 'ETIMEDOUT';
   const killed = !timedOut && (err.status === null || err.status === undefined) && Boolean(err.signal);

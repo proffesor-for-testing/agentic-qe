@@ -16,8 +16,10 @@ import {
   chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { privateTestDir } from '../../fixtures/npx-hostile-project';
 
 const ROOT = resolve(__dirname, '..', '..', '..');
 const PLUGIN_SRC = join(ROOT, 'plugins', 'agentic-qe-fleet');
@@ -77,12 +79,26 @@ describe('advisor helper in a plugin-only install (#1506)', () => {
   describe.runIf(POSIX)('runs the command as a real process', () => {
     let bin: string;
     let argLog: string;
+    let preload: string;
+    let npxCli: string;
+    let privateCache: string;
 
     beforeAll(() => {
+      privateCache = privateTestDir('plugin-advisor-1506-');
       bin = join(scratch, 'bin');
       mkdirSync(bin);
       symlinkSync(process.execPath, join(bin, 'node'));
       argLog = join(scratch, 'args.log');
+      // The helper prefers npm's npx-cli.js installed with its node (#1541):
+      // <prefix>/lib/node_modules/npm/bin. Make that prefix the scratch dir, so
+      // the real npm next to the real node never runs.
+      preload = join(scratch, 'exec-path.cjs');
+      writeFileSync(preload, `process.execPath = ${JSON.stringify(join(bin, 'node'))};\n`);
+      npxCli = join(scratch, 'lib', 'node_modules', 'npm', 'bin', 'npx-cli.js');
+    });
+
+    afterAll(() => {
+      rmSync(privateCache, { recursive: true, force: true });
     });
 
     /** Run an agent's advisor command: `${CLAUDE_PLUGIN_ROOT}` expanded, cwd = the project. */
@@ -95,7 +111,8 @@ describe('advisor helper in a plugin-only install (#1506)', () => {
         encoding: 'utf8',
         timeout: 30_000,
         // Only the stub dir and the system dirs: no real `aqe`, no inherited provider keys.
-        env: { PATH: `${bin}:/usr/bin:/bin`, HOME: scratch, ...env },
+        // XDG_CACHE_HOME: the npx route needs a parent no other user can write (#1541).
+        env: { PATH: `${bin}:/usr/bin:/bin`, HOME: scratch, XDG_CACHE_HOME: privateCache, NODE_OPTIONS: `--require ${preload}`, ...env },
       });
     }
 
@@ -135,11 +152,30 @@ describe('advisor helper in a plugin-only install (#1506)', () => {
         const res = runAdvisor('qe-test-architect', { ANTHROPIC_API_KEY: 'test-key-1506' });
         expect(res.status).toBe(0);
         expect(JSON.parse(res.stdout)).toEqual({ advice: 'via-npx' });
-        expect(loggedArgs().slice(0, 5)).toEqual([
-          '-y', '--allow-scripts=better-sqlite3,hnswlib-node', 'agentic-qe', 'llm', 'advise',
+        expect(loggedArgs().slice(0, 6)).toEqual([
+          '-y', '--allow-scripts=better-sqlite3,hnswlib-node', '--package=agentic-qe', 'agentic-qe', 'llm', 'advise',
         ]);
       } finally {
         rmSync(join(bin, 'npx'), { force: true });
+      }
+    });
+
+    it('prefers npm\'s npx-cli.js installed with node over npx on PATH (#1541)', () => {
+      writeStub(bin, 'npx', argLog, '{"advice":"via-path-npx"}');
+      mkdirSync(dirname(npxCli), { recursive: true });
+      writeFileSync(npxCli, `require('fs').writeFileSync(${JSON.stringify(argLog)}, process.argv.slice(2).join('\\n'));\n`
+        + "console.log(JSON.stringify({ advice: 'via-npx-cli' }));\n");
+      try {
+        const res = runAdvisor('qe-test-architect', { ANTHROPIC_API_KEY: 'test-key-1506' });
+        expect(res.stderr).toBe('');
+        expect(res.status).toBe(0);
+        expect(JSON.parse(res.stdout)).toEqual({ advice: 'via-npx-cli' });
+        expect(loggedArgs().slice(0, 6)).toEqual([
+          '-y', '--allow-scripts=better-sqlite3,hnswlib-node', '--package=agentic-qe', 'agentic-qe', 'llm', 'advise',
+        ]);
+      } finally {
+        rmSync(join(bin, 'npx'), { force: true });
+        rmSync(join(scratch, 'lib'), { recursive: true, force: true });
       }
     });
 

@@ -73,7 +73,8 @@ describe.runIf(POSIX)('advisor-call.cjs on win32 (#1528)', () => {
       encoding: 'utf8',
       timeout: 30_000,
       env: {
-        PATH: `${bin}:/usr/bin:/bin`, HOME: scratch, TMPDIR: scratch,
+        // os.tmpdir() on (simulated) win32 reads TEMP, which real Windows always sets.
+        PATH: `${bin}:/usr/bin:/bin`, HOME: scratch, TMPDIR: scratch, TEMP: scratch,
         FAKE_NODE_EXE: join(nodeDir, 'node.exe'), ANTHROPIC_API_KEY: 'test-key-1528',
         ...opts.env,
       },
@@ -82,7 +83,8 @@ describe.runIf(POSIX)('advisor-call.cjs on win32 (#1528)', () => {
 
   /** npx-cli.js stub: records argv and the cwd-search env flag, then runs `body`. */
   function stubNpxCli(body: string): void {
-    writeFileSync(npxCli, `require('fs').writeFileSync(${JSON.stringify(argLog)}, JSON.stringify({ argv: process.argv.slice(2), noCwd: process.env.NoDefaultCurrentDirectoryInExePath }));\n${body}\n`);
+    writeFileSync(npxCli, `const fs = require('fs');\nfs.writeFileSync(${JSON.stringify(argLog)}, JSON.stringify({ argv: process.argv.slice(2), noCwd: process.env.NoDefaultCurrentDirectoryInExePath, cwd: process.cwd(), `
+      + `nodeCmd: fs.existsSync('node_modules/.bin/node.cmd') ? fs.readFileSync('node_modules/.bin/node.cmd', 'utf8') : null }));\n${body}\n`);
   }
 
   it('runs npm\'s npx-cli.js with the running node, never which/aqe/npx from PATH', () => {
@@ -94,10 +96,15 @@ describe.runIf(POSIX)('advisor-call.cjs on win32 (#1528)', () => {
     expect(JSON.parse(res.stdout)).toEqual({ advice: 'via-npx-cli' });
     expect(existsSync(shimLog)).toBe(false);
 
-    const { argv: args, noCwd } = JSON.parse(readFileSync(argLog, 'utf8')) as { argv: string[]; noCwd?: string };
+    const { argv: args, noCwd, cwd, nodeCmd } = JSON.parse(readFileSync(argLog, 'utf8')) as { argv: string[]; noCwd?: string; cwd: string; nodeCmd: string | null };
     // cmd.exe, which npx uses for the package bin, must not search the cwd first.
     expect(noCwd).toBe('1');
-    expect(args.slice(0, 5)).toEqual(['-y', '--allow-scripts=better-sqlite3,hnswlib-node', 'agentic-qe', 'llm', 'advise']);
+    // #1534/#1541: npx runs from a throwaway dir under %LOCALAPPDATA%\agentic-qe\npx, not the project.
+    expect(cwd.startsWith(join(scratch, 'AppData', 'Local', 'agentic-qe', 'npx', 'aqe-npx-'))).toBe(true);
+    expect(existsSync(cwd)).toBe(false);
+    // npx walks node_modules/.bin up to the drive root; npm's bin shim finds this node first.
+    expect(nodeCmd).toBe(`@"${join(nodeDir, 'node.exe')}" %*\r\n`);
+    expect(args.slice(0, 6)).toEqual(['-y', '--allow-scripts=better-sqlite3,hnswlib-node', '--package=agentic-qe', 'agentic-qe', 'llm', 'advise']);
     expect(args[args.indexOf('--provider') + 1]).toBe('claude');
     // The task travels in the transcript file, not on any command line.
     expect(args.join(' ')).not.toContain(task);

@@ -12,7 +12,7 @@ import {
   EFFORT_LEVELS,
   type EffortLevel,
 } from '../../../../src/shared/llm/effort-resolver';
-import { writeFileSync, unlinkSync, mkdtempSync } from 'fs';
+import { writeFileSync, unlinkSync, mkdtempSync, mkdirSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 
@@ -104,6 +104,24 @@ describe('ADR-093 effort-resolver', () => {
         expect(result).toBe('low');
       } finally {
         unlinkSync(yamlPath);
+      }
+    });
+
+    // #1541: the advisor's npx fallback runs the CLI from a neutral temp dir
+    // and passes the project as AQE_PROJECT_ROOT; the cwd holds no config/.
+    it('should read config/fleet-defaults.yaml from AQE_PROJECT_ROOT, not the cwd', () => {
+      const project = mkdtempSync(join(tmpdir(), 'adr-093-root-'));
+      const neutral = mkdtempSync(join(tmpdir(), 'adr-093-cwd-'));
+      mkdirSync(join(project, 'config'));
+      writeFileSync(join(project, 'config', 'fleet-defaults.yaml'), 'effort_level: medium\n');
+      const cwd = process.cwd();
+      process.chdir(neutral);
+      try {
+        expect(resolveEffortLevel({ env: { AQE_PROJECT_ROOT: project } })).toBe('medium');
+      } finally {
+        process.chdir(cwd);
+        rmSync(project, { recursive: true, force: true });
+        rmSync(neutral, { recursive: true, force: true });
       }
     });
   });

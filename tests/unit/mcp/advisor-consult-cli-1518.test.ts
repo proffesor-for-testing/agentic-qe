@@ -5,7 +5,7 @@
  * record which command would run; fs.existsSync is steered for the bundle.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 const state = vi.hoisted(() => ({
@@ -40,6 +40,8 @@ vi.mock('node:fs', async (importOriginal) => {
 });
 
 import { createMCPProtocolServer, type MCPProtocolServer } from '../../../src/mcp/protocol-server.js';
+import { privateTestDir } from '../../fixtures/npx-hostile-project';
+import { nodeBundledNpmCli } from '../../../src/shared/npm-cli-invocation.js';
 
 const ownVersion = (JSON.parse(readFileSync(join(__dirname, '..', '..', '..', 'package.json'), 'utf-8')) as { version: string }).version;
 
@@ -62,7 +64,14 @@ describe('advisor_consult runs its own CLI, never `npx aqe` (#1518)', () => {
     return advise[0];
   }
 
+  // The npx fallback makes (and sweeps) neutral dirs: keep them out of the real ~/.cache (#1541).
+  let npxCache: string;
+
   beforeAll(() => {
+    npxCache = privateTestDir('advisor-consult-cache-');
+    vi.stubEnv('XDG_CACHE_HOME', npxCache);
+    vi.stubEnv('XDG_RUNTIME_DIR', undefined);
+    vi.stubEnv('LOCALAPPDATA', npxCache);
     vi.stubEnv('PATH', '/usr/bin:/bin');
     server = createMCPProtocolServer();
   });
@@ -70,6 +79,7 @@ describe('advisor_consult runs its own CLI, never `npx aqe` (#1518)', () => {
   afterAll(async () => {
     await server?.stop();
     vi.unstubAllEnvs();
+    rmSync(npxCache, { recursive: true, force: true });
   });
 
   beforeEach(() => {
@@ -91,8 +101,12 @@ describe('advisor_consult runs its own CLI, never `npx aqe` (#1518)', () => {
     state.bundlePresent = false;
     await consult();
     const call = advisorCall();
-    expect(call.command).toBe('npx');
-    expect(call.args.slice(0, 5)).toEqual(['-y', '--allow-scripts=better-sqlite3,hnswlib-node', `agentic-qe@${ownVersion}`, 'llm', 'advise']);
+    // #1541: npm's npx-cli.js installed with this node when there is one, else bare npx.
+    const npxCli = nodeBundledNpmCli('npx');
+    expect(call.command).toBe(npxCli ? process.execPath : 'npx');
+    const npxArgs = npxCli ? call.args.slice(1) : call.args;
+    if (npxCli) expect(call.args[0]).toBe(npxCli);
+    expect(npxArgs.slice(0, 6)).toEqual(['-y', '--allow-scripts=better-sqlite3,hnswlib-node', `--package=agentic-qe@${ownVersion}`, 'agentic-qe', 'llm', 'advise']);
     expect(call.args).toEqual(expect.arrayContaining(['--agent', 'qe-test-architect', '--json']));
   });
 

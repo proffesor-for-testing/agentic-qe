@@ -1,6 +1,7 @@
 name: Windows npx fallback (#1528)
 # Real Windows run of the code that starts npx: the MCP advisor's own-CLI
-# fallback and the advisor-call.cjs helper. Path-filtered and separate from the
+# fallback and the advisor-call.cjs helper, including the neutral cwd they run
+# npx from (#1534). Path-filtered and separate from the
 # main CI, so it only runs when that code changes and never delays other jobs.
 permissions:
   contents: read
@@ -16,9 +17,12 @@ on:
       - 'src/mcp/own-cli-invocation.ts'
       - 'src/mcp/protocol-server.ts'
       - 'src/shared/npm-cli-invocation.ts'
+      - 'src/shared/npx-neutral-dir.ts'
+      - 'tests/unit/shared/npx-neutral-dir.test.ts'
       - 'assets/agents/v3/helpers/advisor-call.cjs'
       - 'scripts/windows-npx-fallback-smoke.ts'
       - 'tests/unit/mcp/*-1528.test.ts'
+      - 'tests/unit/mcp/*-1534.test.ts'
       - '.github/workflows/windows-npx-fallback.yml'
 
 concurrency:
@@ -37,7 +41,7 @@ jobs:
       # Only vitest and tsx are needed; skipping install scripts avoids native builds.
       - run: npm ci --ignore-scripts
       - name: Resolver and MCP-server tests on a real win32 host
-        run: npx vitest run tests/unit/mcp/own-cli-invocation-win32-1528.test.ts tests/unit/mcp/advisor-consult-win32-1528.test.ts --reporter=verbose
+        run: npx vitest run tests/unit/mcp/own-cli-invocation-win32-1528.test.ts tests/unit/mcp/advisor-consult-win32-1528.test.ts tests/unit/mcp/own-cli-run-1534.test.ts tests/unit/shared/npx-neutral-dir.test.ts --reporter=verbose
       - name: Real npx fallback run
         shell: pwsh
         run: |
