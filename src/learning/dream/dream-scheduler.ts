@@ -45,6 +45,18 @@ const logger: Logger = LoggerFactory.create('DreamScheduler');
 /** #1581: each rejected environment value is logged once per process. */
 const loggedEnvWarnings = new Set<string>();
 
+/**
+ * #1581: start of the last dream attempt by any DreamScheduler in this
+ * process. The kernel and the learning-optimization coordinator each run a
+ * scheduler; without a shared gate both timers fire together.
+ */
+let processLastDreamAttempt = 0;
+
+/** @internal Test hook: forget the process-wide last attempt. */
+export function resetDreamSchedulerProcessGate(): void {
+  processLastDreamAttempt = 0;
+}
+
 // ============================================================================
 // Configuration Types
 // ============================================================================
@@ -264,6 +276,8 @@ export class DreamScheduler {
 
   // Timing
   private lastDreamTime: Date | null = null;
+  /** #1581: start of the last dream attempt, successful or not. */
+  private lastAttemptTime: Date | null = null;
   private scheduledDreamTimer: ReturnType<typeof setTimeout> | null = null;
   private totalDreamsCompleted = 0;
 
@@ -576,6 +590,8 @@ export class DreamScheduler {
     }
 
     this.dreaming = true;
+    this.lastAttemptTime = new Date();
+    processLastDreamAttempt = this.lastAttemptTime.getTime();
     logger.info('Starting dream cycle', { durationMs });
 
     let dreamError: Error | undefined;
@@ -835,6 +851,15 @@ export class DreamScheduler {
     const nextDreamDelay = this.calculateNextDreamDelay();
     this.scheduledDreamTimer = setTimeout(async () => {
       if (!this.running || this.dreaming) return;
+      // #1581: a timed dream also respects minTimeBetweenDreamsMs, so a short
+      // AQE_DREAM_SCHEDULE_INTERVAL_MS cannot run dreams back to back: not
+      // after this scheduler's last attempt, another scheduler's in this
+      // process, or the newest cycle in the store (another process). All
+      // checks are synchronous, so two timers firing together cannot both pass.
+      if (!this.timedDreamDue() || this.storeDreamedRecently()) {
+        if (this.running && !this.dreaming) this.scheduleNextDream();
+        return;
+      }
 
       try {
         await this.executeDream(this.config.defaultDreamDurationMs);
@@ -864,12 +889,18 @@ export class DreamScheduler {
    * Calculate delay until next scheduled dream.
    */
   private calculateNextDreamDelay(): number {
-    if (!this.lastDreamTime) {
+    // #1581: a failed attempt counts too, or a dream that keeps failing
+    // would be retried every interval with no minimum gap.
+    const last = [this.lastDreamTime, this.lastAttemptTime]
+      .filter((d): d is Date => d !== null)
+      .reduce<Date | null>((a, b) => (a && a.getTime() >= b.getTime() ? a : b), null);
+    if (!last) {
       // First dream - wait full interval
       return this.config.autoScheduleIntervalMs;
     }
 
-    const timeSinceLastDream = Date.now() - this.lastDreamTime.getTime();
+    // A clock that moved backwards never stretches the wait past one interval.
+    const timeSinceLastDream = Math.max(0, Date.now() - last.getTime());
     const remainingTime = this.config.autoScheduleIntervalMs - timeSinceLastDream;
 
     // Ensure minimum delay
@@ -895,6 +926,29 @@ export class DreamScheduler {
     if (!this.lastDreamTime) return true;
     const timeSinceLastDream = Date.now() - this.lastDreamTime.getTime();
     return timeSinceLastDream >= this.config.minTimeBetweenDreamsMs;
+  }
+
+  /** #1581: the minimum gap holds for this scheduler and for the whole process. */
+  private timedDreamDue(): boolean {
+    if (this.dreaming || !this.canDream()) return false;
+    const since = Date.now() - processLastDreamAttempt;
+    // A clock that moved backwards does not block dreams forever.
+    return since < 0 || since >= this.config.minTimeBetweenDreamsMs;
+  }
+
+  /**
+   * #1581: whether the store's newest dream cycle (from any process) started
+   * less than minTimeBetweenDreamsMs ago. A read error does not block dreams.
+   */
+  private storeDreamedRecently(): boolean {
+    try {
+      const latest = this.dreamEngine.getLatestCycleStartMs?.() ?? null;
+      if (latest === null) return false;
+      const since = Date.now() - latest;
+      return since >= 0 && since < this.config.minTimeBetweenDreamsMs;
+    } catch {
+      return false;
+    }
   }
 
   /**

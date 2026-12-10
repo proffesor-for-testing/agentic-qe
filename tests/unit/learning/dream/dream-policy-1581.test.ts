@@ -8,15 +8,16 @@
  *   validation.
  */
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DreamExecutionDisabledError,
   assertDreamExecutionAllowed,
   isAutomaticDreamingEnabled,
   isDreamExecutionDisabled,
+  hookDreamReason,
   resolveDreamSchedulerEnvOverrides,
 } from '../../../../src/learning/dream/dream-policy';
-import { DreamScheduler } from '../../../../src/learning/dream/dream-scheduler';
+import { DreamScheduler, resetDreamSchedulerProcessGate } from '../../../../src/learning/dream/dream-scheduler';
 import { DreamEngine } from '../../../../src/learning/dream/dream-engine';
 import { SpeculativeDreamer, BUILT_IN_STRATEGIES } from '../../../../src/learning/dream/speculative-dreamer';
 import type { EventBus } from '../../../../src/kernel/interfaces';
@@ -61,8 +62,20 @@ describe('#1581 dream policy: env parsing', () => {
     expect(isAutomaticDreamingEnabled({ AQE_DREAM_SCHEDULER_ENABLED: value })).toBe(false);
   });
 
-  it.each([...ON_SPELLINGS, '', 'maybe'])('AQE_DREAM_SCHEDULER_ENABLED=%j keeps automatic dreams on', (value) => {
+  it.each([...ON_SPELLINGS, '', '   '])('AQE_DREAM_SCHEDULER_ENABLED=%j keeps automatic dreams on', (value) => {
     expect(isAutomaticDreamingEnabled({ AQE_DREAM_SCHEDULER_ENABLED: value })).toBe(true);
+  });
+
+  it.each(['fasle', 'maybe', 'of'])('an unreadable AQE_DREAM_SCHEDULER_ENABLED=%j turns automatic dreams off', (value) => {
+    expect(isAutomaticDreamingEnabled({ AQE_DREAM_SCHEDULER_ENABLED: value })).toBe(false);
+    // explicit dreams are not affected
+    expect(isDreamExecutionDisabled({ AQE_DREAM_SCHEDULER_ENABLED: value })).toBe(false);
+  });
+
+  it('hookDreamReason reports where dreams run, or that policy turned them off', () => {
+    expect(hookDreamReason({})).toBe('deferred-to-kernel');
+    expect(hookDreamReason({ AQE_DREAM_SCHEDULER_ENABLED: 'false' })).toBe('disabled-by-policy');
+    expect(hookDreamReason({ AQE_DREAM_EXECUTION: 'disabled' })).toBe('disabled-by-policy');
   });
 
   it('AQE_DREAM_SCHEDULER_ENABLED=false alone still allows explicit dreams', () => {
@@ -76,7 +89,7 @@ describe('#1581 dream policy: env parsing', () => {
 
   it('warns about an unreadable AQE_DREAM_SCHEDULER_ENABLED', () => {
     const { warnings } = resolveDreamSchedulerEnvOverrides({ AQE_DREAM_SCHEDULER_ENABLED: 'maybe' });
-    expect(warnings).toEqual([expect.stringContaining('Invalid AQE_DREAM_SCHEDULER_ENABLED="maybe"')]);
+    expect(warnings).toEqual([expect.stringMatching(/Invalid AQE_DREAM_SCHEDULER_ENABLED="maybe".*off until this is fixed/)]);
   });
 });
 
@@ -99,7 +112,7 @@ describe('#1581 dream policy: scheduler overrides', () => {
     });
   });
 
-  it.each(['abc', '-5', '1.5', '0', '999', '2147483648', '5e5'])(
+  it.each(['abc', '-5', '1.5', '0', '999', '59999', '2147483648', '5e5'])(
     'rejects AQE_DREAM_SCHEDULE_INTERVAL_MS=%j with a warning and keeps the default',
     (value) => {
       const { overrides, warnings } = resolveDreamSchedulerEnvOverrides({ AQE_DREAM_SCHEDULE_INTERVAL_MS: value });
@@ -168,6 +181,7 @@ const experience = (id: string) => ({
 
 describe('#1581 DreamScheduler honours the switches', () => {
   const schedulers: DreamScheduler[] = [];
+  beforeEach(() => resetDreamSchedulerProcessGate());
   afterEach(async () => {
     for (const s of schedulers.splice(0)) await s.dispose();
     vi.unstubAllEnvs();
@@ -230,6 +244,70 @@ describe('#1581 DreamScheduler honours the switches', () => {
     expect(scheduler.getStatus().timeUntilNextDream).toBe(120000);
     expect(scheduler.getStatus().experienceThreshold).toBe(50);
     expect(eventBus.subscribe).not.toHaveBeenCalledWith('quality-assessment:gate:completed', expect.any(Function));
+  });
+
+  it('keeps timed dreams minTimeBetweenDreamsMs apart even when every attempt fails', async () => {
+    vi.useFakeTimers();
+    try {
+      const { scheduler, engine } = await makeScheduler({
+        autoScheduleIntervalMs: 60_000,
+        minTimeBetweenDreamsMs: 300_000,
+        enableExperienceTrigger: false,
+        enableQualityGateFailureTrigger: false,
+      });
+      schedulers.push(scheduler);
+      engine.dream.mockRejectedValue(new Error('not enough concepts'));
+      scheduler.start();
+
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(engine.dream).toHaveBeenCalledTimes(1);
+      // Before #1581 the failed attempt was retried every interval (60 s).
+      await vi.advanceTimersByTimeAsync(200_000);
+      expect(engine.dream).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(100_000);
+      expect(engine.dream).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('two schedulers in one process: timers firing together run one timed dream', async () => {
+    vi.useFakeTimers();
+    try {
+      const config = {
+        autoScheduleIntervalMs: 60_000, minTimeBetweenDreamsMs: 300_000,
+        enableExperienceTrigger: false, enableQualityGateFailureTrigger: false,
+      };
+      const a = await makeScheduler(config);
+      const b = await makeScheduler(config);
+      schedulers.push(a.scheduler, b.scheduler);
+      a.scheduler.start();
+      b.scheduler.start();
+
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(a.engine.dream.mock.calls.length + b.engine.dream.mock.calls.length).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('skips a timed dream when the store already has a cycle from the last 5 minutes', async () => {
+    vi.useFakeTimers();
+    try {
+      const { scheduler, engine } = await makeScheduler({
+        autoScheduleIntervalMs: 60_000, minTimeBetweenDreamsMs: 300_000,
+        enableExperienceTrigger: false, enableQualityGateFailureTrigger: false,
+      });
+      schedulers.push(scheduler);
+      // Another process started a cycle 30 s before this timer fires.
+      (engine as Record<string, unknown>).getLatestCycleStartMs = vi.fn(() => Date.now() - 30_000);
+      scheduler.start();
+
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(engine.dream).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('ignores an invalid interval and keeps the passed config', async () => {

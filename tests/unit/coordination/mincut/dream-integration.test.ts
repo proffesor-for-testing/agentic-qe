@@ -485,6 +485,27 @@ describe('DreamMinCutController', () => {
   describe('operator dream policy (#1581)', () => {
     afterEach(() => vi.unstubAllEnvs());
 
+    it('runCycle() does not auto-trigger a dream while AQE_DREAM_SCHEDULER_ENABLED=false', async () => {
+      vi.stubEnv('AQE_DREAM_SCHEDULER_ENABLED', 'false');
+      vi.spyOn(controller.getIntegration(), 'shouldTriggerDream').mockReturnValue(true);
+      const dream = vi.spyOn(controller, 'dream');
+
+      const result = await controller.runCycle();
+
+      expect(result.dreamTriggered).toBe(false);
+      expect(dream).not.toHaveBeenCalled();
+    });
+
+    it('runCycle() still auto-triggers when the switches are unset (control)', async () => {
+      vi.spyOn(controller.getIntegration(), 'shouldTriggerDream').mockReturnValue(true);
+      const dream = vi.spyOn(controller, 'dream').mockResolvedValue(null);
+
+      const result = await controller.runCycle();
+
+      expect(result.dreamTriggered).toBe(true);
+      expect(dream).toHaveBeenCalledTimes(1);
+    });
+
     it('dream() returns null with an operator-policy warning while AQE_DREAM_EXECUTION=disabled', async () => {
       vi.stubEnv('AQE_DREAM_EXECUTION', 'disabled');
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);

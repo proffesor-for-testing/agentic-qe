@@ -13,8 +13,9 @@
  *   worker skips its dream step and the hook trigger does nothing. An
  *   explicit request (MCP `qe/learning/dream`, `aqe learning dream`) still
  *   runs. Unset, empty or an on value (`true`, `1`, `on`, `yes`, `enable`,
- *   `enabled`) keeps automatic dreams on. Any other value keeps them on and
- *   logs a warning.
+ *   `enabled`) keeps automatic dreams on. Any other value turns them off
+ *   (this is an off-switch, so a typo does not leave dreams running) and
+ *   logs a warning naming the value.
  * - `AQE_DREAM_EXECUTION`: `disabled` (or another off value above) refuses
  *   every dream, explicit or automatic, with a `DreamExecutionDisabledError`
  *   before anything is written. It also stops automatic dreams. Unset, empty
@@ -40,8 +41,11 @@ export const DREAM_ON_QUALITY_FAILURE_ENV = 'AQE_DREAM_ON_QUALITY_FAILURE';
 const OFF_VALUES = new Set(['0', 'off', 'false', 'no', 'none', 'disable', 'disabled']);
 const ON_VALUES = new Set(['1', 'on', 'true', 'yes', 'enable', 'enabled']);
 
-/** Shortest accepted schedule interval (1 s) and the setTimeout maximum. */
-const MIN_INTERVAL_MS = 1000;
+/**
+ * Shortest accepted schedule interval (1 min) and the setTimeout maximum.
+ * Timed dreams are also kept minTimeBetweenDreamsMs (5 min) apart.
+ */
+const MIN_INTERVAL_MS = 60_000;
 const MAX_INTERVAL_MS = 2_147_483_647;
 const MAX_EXPERIENCE_THRESHOLD = 1_000_000;
 
@@ -88,7 +92,16 @@ export function assertDreamExecutionAllowed(env: DreamEnv = process.env): void {
  */
 export function isAutomaticDreamingEnabled(env: DreamEnv = process.env): boolean {
   if (isDreamExecutionDisabled(env)) return false;
-  return readSwitch(env[DREAM_SCHEDULER_ENABLED_ENV]) !== 'off';
+  const value = readSwitch(env[DREAM_SCHEDULER_ENABLED_ENV]);
+  return value === 'on' || value === 'unset';
+}
+
+/**
+ * The `dreamReason` hook JSON reports: dreams run in the long-lived kernel
+ * (ADR-094) unless an operator switch turned automatic dreams off.
+ */
+export function hookDreamReason(env: DreamEnv = process.env): 'deferred-to-kernel' | 'disabled-by-policy' {
+  return isAutomaticDreamingEnabled(env) ? 'deferred-to-kernel' : 'disabled-by-policy';
 }
 
 export interface DreamSchedulerEnvOverrides {
@@ -116,8 +129,9 @@ function parseWholeNumber(
  * Read the DreamScheduler overrides. They take precedence over the config a
  * caller passes, so the operator's setting wins.
  *
- * - `AQE_DREAM_SCHEDULE_INTERVAL_MS`: whole milliseconds, 1000 to 2147483647
- *   (`autoScheduleIntervalMs`).
+ * - `AQE_DREAM_SCHEDULE_INTERVAL_MS`: whole milliseconds, 60000 to 2147483647
+ *   (`autoScheduleIntervalMs`). Timed dreams stay at least
+ *   `minTimeBetweenDreamsMs` (5 min) apart whatever the interval.
  * - `AQE_DREAM_EXPERIENCE_THRESHOLD`: whole number, 1 to 1000000
  *   (`experienceThreshold`).
  * - `AQE_DREAM_ON_QUALITY_FAILURE`: on/off (`enableQualityGateFailureTrigger`).
@@ -149,7 +163,7 @@ export function resolveDreamSchedulerEnvOverrides(env: DreamEnv = process.env): 
   const schedulerRaw = env[DREAM_SCHEDULER_ENABLED_ENV];
   if (readSwitch(schedulerRaw) === 'invalid') {
     warnings.push(`Invalid ${DREAM_SCHEDULER_ENABLED_ENV}=${JSON.stringify(schedulerRaw)}; expected "true" or "false". ` +
-      'Automatic dreams stay on.');
+      'Automatic dreams are off until this is fixed.');
   }
 
   return { overrides, warnings };

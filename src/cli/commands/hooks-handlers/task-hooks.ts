@@ -617,7 +617,8 @@ export function registerTaskHooks(hooks: Command): void {
             bridgeKey,
             patternsLearned,
             dreamTriggered: false,
-            dreamReason: 'deferred-to-kernel',
+            // #1581: 'disabled-by-policy' while automatic dreams are off
+            dreamReason: (await import('../../../learning/dream/dream-policy.js')).hookDreamReason(),
           });
         } else {
           printSuccess(`Task completed: ${options.taskId || 'unknown'}`);

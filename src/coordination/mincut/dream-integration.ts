@@ -1309,7 +1309,8 @@ export class DreamMinCutController {
     let dreamTriggered = false;
     let dreamResult: DreamCycleResult | null = null;
 
-    if (this.integration.shouldTriggerDream()) {
+    // #1581: an observation-triggered dream is an automatic one.
+    if (isAutomaticDreamingEnabled() && this.integration.shouldTriggerDream()) {
       dreamTriggered = true;
       dreamResult = await this.dream();
     }

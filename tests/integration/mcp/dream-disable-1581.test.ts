@@ -44,13 +44,17 @@ describe('#1581 dream off-switch through MCP and CLI', () => {
     return counts;
   }
 
-  async function mcpDream(): Promise<{ success: boolean; error?: string; data?: { dream?: { cycleId?: string } } }> {
+  type McpResult = { success: boolean; error?: string; data?: { code?: string } };
+
+  async function mcpCall(args: Record<string, unknown>): Promise<McpResult> {
     const response = await server['handleRequest']({
       jsonrpc: '2.0', id: 1, method: 'tools/call',
-      params: { name: 'qe/learning/dream', arguments: { action: 'dream', durationMs: 2000, minPatterns: 1 } },
+      params: { name: 'qe/learning/dream', arguments: args },
     }) as { content: Array<{ text: string }> };
     return JSON.parse(response.content[0].text);
   }
+
+  const mcpDream = () => mcpCall({ action: 'dream', durationMs: 2000, minPatterns: 1 });
 
   async function cliDream(): Promise<void> {
     const { createLearningCommand } = await import('../../../src/cli/commands/learning.js');
@@ -92,7 +96,36 @@ describe('#1581 dream off-switch through MCP and CLI', () => {
 
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/disabled by operator policy \(AQE_DREAM_EXECUTION="disabled"\)/);
+    expect(result.data?.code).toBe('DREAM_EXECUTION_DISABLED');
     expect(dreamRowCounts()).toEqual(before);
+  }, 60_000);
+
+  it('AQE_DREAM_EXECUTION=disabled: MCP status/history still answer and do not sweep dream_cycles', async () => {
+    vi.stubEnv('AQE_DREAM_EXECUTION', 'disabled');
+    const staleStart = new Date(Date.now() - 2 * 3600_000).toISOString();
+    const db = new Database(dbPath);
+    try {
+      db.prepare(`INSERT INTO dream_cycles (id, start_time, status) VALUES ('stale-1581', ?, 'running')`).run(staleStart);
+    } finally {
+      db.close();
+    }
+
+    try {
+      expect((await mcpCall({ action: 'status' })).success).toBe(true);
+      expect((await mcpCall({ action: 'history' })).success).toBe(true);
+
+      const check = new Database(dbPath, { readonly: true });
+      try {
+        // The engine's abandoned-cycle sweep would mark it 'interrupted'.
+        const row = check.prepare(`SELECT status FROM dream_cycles WHERE id = 'stale-1581'`).get() as { status: string };
+        expect(row.status).toBe('running');
+      } finally {
+        check.close();
+      }
+    } finally {
+      const cleanup = new Database(dbPath);
+      try { cleanup.prepare(`DELETE FROM dream_cycles WHERE id = 'stale-1581'`).run(); } finally { cleanup.close(); }
+    }
   }, 60_000);
 
   it('AQE_DREAM_EXECUTION=disabled: `aqe learning dream` is refused and writes nothing', async () => {

@@ -657,31 +657,22 @@ async initialize(): Promise<void> {
 
 ### 6.1 Default Configuration
 
+The implemented defaults are `DEFAULT_DREAM_SCHEDULER_CONFIG` in
+`src/learning/dream/dream-scheduler.ts`:
+
 ```typescript
 export const DEFAULT_DREAM_SCHEDULER_CONFIG: DreamSchedulerConfig = {
-  // Time-based scheduling: every hour
-  scheduleIntervalMs: 3600000,
-
-  // Require 20 experiences before triggering
+  autoScheduleIntervalMs: 3600000,        // timed dream every hour
+  minTimeBetweenDreamsMs: 300000,         // at least 5 minutes between dreams
   experienceThreshold: 20,
-
-  // Dream on quality failures
-  dreamOnQualityFailure: true,
-
-  // 10-minute cooldown between dreams
-  cooldownMs: 600000,
-
-  // Max 60 seconds per dream
-  maxDreamDurationMs: 60000,
-
-  // Enabled by default
-  enabled: true,
-
-  // Queue up to 3 pending dreams
-  maxPendingDreams: 3,
-
-  // 24-hour window for experience counting
-  experienceWindowMs: 86400000,
+  enableExperienceTrigger: true,
+  enableQualityGateFailureTrigger: true,
+  enableDomainMilestoneTrigger: false,
+  defaultDreamDurationMs: 10000,
+  quickDreamDurationMs: 5000,
+  fullDreamDurationMs: 30000,
+  autoApplyHighConfidenceInsights: false,
+  insightConfidenceThreshold: 0.8,
 };
 ```
 
@@ -695,19 +686,24 @@ ignored). Unset or empty means the default.
 ```bash
 # No automatic dreams: the kernel does not start its DreamScheduler, a
 # scheduler built elsewhere runs no timed, experience or event-triggered dream,
-# the learning-consolidation worker skips its dream step, and the hook trigger
-# does nothing. Explicit requests (MCP qe/learning/dream, `aqe learning dream`)
-# still run. Any other value keeps automatic dreams on and logs a warning.
+# the learning-consolidation worker skips its dream step, the hook trigger does
+# nothing, and `aqe hooks post-task` stops applying pending insights. Explicit
+# requests (MCP qe/learning/dream, `aqe learning dream`) still run. A value that
+# is neither on nor off also turns automatic dreams off, with a warning.
 AQE_DREAM_SCHEDULER_ENABLED=false
 
 # Refuse every dream, explicit or automatic, with a
-# DreamExecutionDisabledError ("disabled by operator policy") before anything
-# is written to dream_cycles, dream_insights, concept_nodes or concept_edges.
-# Also stops automatic dreams. A value that is neither on nor off is treated as
+# DreamExecutionDisabledError ("disabled by operator policy", code
+# DREAM_EXECUTION_DISABLED) before anything is written to dream_cycles,
+# dream_insights, concept_nodes or concept_edges. Also stops everything the
+# switch above stops, and the abandoned-cycle sweep, so reading status or
+# history writes nothing. A value that is neither on nor off is treated as
 # disabled, and the error names it.
 AQE_DREAM_EXECUTION=disabled
 
-# Interval between timed dreams: whole milliseconds, 1000 to 2147483647
+# Interval between timed dreams: whole milliseconds, 60000 to 2147483647.
+# Timed dreams stay minTimeBetweenDreamsMs (5 min) apart, counted from the
+# last attempt, failed ones included.
 AQE_DREAM_SCHEDULE_INTERVAL_MS=300000
 
 # Experiences before an experience-triggered dream: whole number, 1 to 1000000
@@ -722,27 +718,15 @@ setting wins). A value that cannot be read (not a whole number, out of range,
 or not on/off) is ignored with a warning logged once per process, and the
 default applies. `AQE_DREAM_SCHEDULER_ENABLED=false` and
 `AQE_DREAM_EXECUTION=disabled` are separate on purpose: the first keeps
-explicit dreams available, the second stops all of them.
+explicit dreams available, the second stops all of them. Applying an existing
+insight and importing a brain export are explicit actions that do not run a
+dream; they still write under `AQE_DREAM_EXECUTION=disabled`.
 
 ### 6.3 Runtime Configuration Updates
 
-```typescript
-// Example: Temporarily increase threshold during high load
-scheduler.updateConfig({
-  experienceThreshold: 100,
-  cooldownMs: 1800000, // 30 minutes
-});
-
-// Disable for maintenance
-await scheduler.disable();
-
-// Re-enable with different config
-scheduler.updateConfig({
-  enabled: true,
-  scheduleIntervalMs: 7200000, // 2 hours
-});
-scheduler.enable();
-```
+Not implemented. The configuration is fixed when the scheduler is constructed;
+`start()`/`stop()` turn timed scheduling on and off, and `dispose()` releases
+the scheduler.
 
 ---
 

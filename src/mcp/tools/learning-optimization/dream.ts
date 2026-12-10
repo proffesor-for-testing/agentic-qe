@@ -18,7 +18,7 @@ import {
   DreamEngine,
   createDreamEngine,
 } from '../../../learning/dream/index.js';
-import { assertDreamExecutionAllowed } from '../../../learning/dream/dream-policy.js';
+import { assertDreamExecutionAllowed, DreamExecutionDisabledError } from '../../../learning/dream/dream-policy.js';
 import { DreamAlreadyRunningError, type DreamCycleResult } from '../../../learning/dream/dream-engine.js';
 import { describeDreamRetention } from '../../../learning/learning-retention.js';
 import type { DreamInsight } from '../../../learning/dream/insight-generator.js';
@@ -62,6 +62,8 @@ export interface DreamCycleToolResult {
   history?: DreamHistorySummary[];
   status?: DreamStatusResult;
   error?: string;
+  /** #1581: `DREAM_EXECUTION_DISABLED` when operator policy refused the dream (same code the CLI prints). */
+  code?: string;
 }
 
 export interface DreamResultSummary {
@@ -275,7 +277,8 @@ export class DreamCycleTool extends MCPToolBase<DreamCycleParams, DreamCycleTool
     try {
       switch (action) {
         case 'dream':
-          return this.runDreamCycle(params, context);
+          // #1581: awaited so a refusal reaches the catch below with its code.
+          return await this.runDreamCycle(params, context);
 
         case 'insights':
           return this.getPendingInsights(params, context);
@@ -298,10 +301,11 @@ export class DreamCycleTool extends MCPToolBase<DreamCycleParams, DreamCycleTool
       }
     } catch (error) {
       const errorMessage = toErrorMessage(error);
+      const code = error instanceof DreamExecutionDisabledError ? error.code : undefined;
       return {
         success: false,
         error: errorMessage,
-        data: { action, success: false, error: errorMessage },
+        data: { action, success: false, error: errorMessage, ...(code ? { code } : {}) },
       };
     }
   }

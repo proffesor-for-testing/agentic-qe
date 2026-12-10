@@ -189,4 +189,34 @@ describe('persistTaskOutcome applies real pending dream insights, not a fake cou
     expect(applyInsightMock).toHaveBeenCalledTimes(1);
     expect(result.insightsApplied).toBe(0);
   });
+
+  // #1581: applying insights on every successful task is an automatic
+  // learning write, so the operator switches turn it off.
+  describe('operator dream switches (#1581)', () => {
+    afterEach(() => vi.unstubAllEnvs());
+
+    it.each([
+      ['AQE_DREAM_SCHEDULER_ENABLED', 'false'],
+      ['AQE_DREAM_EXECUTION', 'disabled'],
+    ])('%s=%s: a successful task applies no pending insight', async (name, value) => {
+      vi.stubEnv(name, value);
+      db.prepare(`
+        INSERT INTO dream_insights (id, applied, actionable, created_at)
+        VALUES ('insight-pending', 0, 1, datetime('now'))
+      `).run();
+      applyInsightMock.mockResolvedValue({ success: true, patternId: 'real-pattern-1' });
+
+      const result = await persistTaskOutcome({
+        taskId: `hook-test-policy-${name}`,
+        agent: 'qe-test-architect',
+        success: true,
+      });
+
+      expect(initializeMock).not.toHaveBeenCalled();
+      expect(applyInsightMock).not.toHaveBeenCalled();
+      expect(result.insightsApplied).toBe(0);
+      const row = db.prepare(`SELECT applied FROM dream_insights WHERE id = 'insight-pending'`).get() as { applied: number };
+      expect(row.applied).toBe(0);
+    });
+  });
 });
