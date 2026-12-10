@@ -174,6 +174,8 @@ export interface OwnCliRunOptions {
   platform?: NodeJS.Platform;
   /** Node the neutral dir's `node_modules/.bin/node` (node.cmd on Windows) runs. Defaults to process.execPath. */
   execPath?: string;
+  /** The run's own time limit: its neutral dir is not swept by another run before this (plus a margin) has passed. */
+  timeoutMs?: number;
 }
 
 /** A PATH entry that is some package's `node_modules/.bin` (#1541). */
@@ -235,7 +237,7 @@ export function prepareOwnCliRun(cli: OwnCliInvocation, options: OwnCliRunOption
   if (env.AQE_CONFIG_ROOT) env.AQE_CONFIG_ROOT = resolve(from, env.AQE_CONFIG_ROOT);
   Object.assign(env, cli.env);
 
-  const { dir, cleanup } = createNeutralDir({ execPath: options.execPath, platform, parent: options.tmpDir });
+  const { dir, cleanup } = createNeutralDir({ execPath: options.execPath, platform, parent: options.tmpDir, timeoutMs: options.timeoutMs });
   return { cwd: dir, env, cleanup };
 }
 

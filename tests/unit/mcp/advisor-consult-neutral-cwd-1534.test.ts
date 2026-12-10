@@ -189,6 +189,46 @@ describe.runIf(POSIX)('advisor_consult npx fallback runs from a neutral cwd (#15
     }
   }, 90_000);
 
+  // #1541 re-review: XDG_CACHE_HOME inside a project whose node_modules/.bin
+  // holds an `sh`. Same user, so the mode-bit check passes; the planted sh
+  // ran. Now that cache is refused and the run takes the next candidate.
+  it('skips a cache dir under a node_modules/.bin (XDG_CACHE_HOME=$P/proj2/.cache) and the planted sh does not run', async () => {
+    const p = privateTestDir('mcp-proj2-1541-');
+    const proj2 = join(p, 'proj2');
+    mkdirSync(join(proj2, '.cache'), { recursive: true });
+    const marker = writeHostileTempDir(proj2, hostile.shell);
+    vi.stubEnv('XDG_CACHE_HOME', join(proj2, '.cache'));
+    calls.length = 0;
+    try {
+      const result = await server['handleRequest']({
+        jsonrpc: '2.0', id: 4, method: 'tools/call',
+        params: { name: 'advisor_consult', arguments: { agent: 'qe-test-architect', task: 'plan tests with a project cache' } },
+      }) as { content: Array<{ text: string }> };
+      const report = JSON.parse(result.content[0].text) as RegistryStubReport;
+      expect(report.advice).toBe('FROM-REGISTRY');
+      expect(calls).toHaveLength(1);
+      expect(calls[0].cwd!.startsWith(join(home, '.cache', 'agentic-qe', 'npx', 'aqe-npx-'))).toBe(true);
+      expect(existsSync(marker)).toBe(false);
+      expect(existsSync(join(proj2, '.cache', 'agentic-qe'))).toBe(false);
+
+      // With $HOME there too, no candidate is left: refused, naming the planted dir.
+      vi.stubEnv('HOME', proj2);
+      calls.length = 0;
+      const refused = await server['handleRequest']({
+        jsonrpc: '2.0', id: 5, method: 'tools/call',
+        params: { name: 'advisor_consult', arguments: { agent: 'qe-test-architect', task: 'plan tests with no cache left' } },
+      }) as { content: Array<{ text: string }> };
+      expect(refused.content[0].text).toContain(`${join(proj2, 'node_modules', '.bin')} exists, and npx would put it on the PATH`);
+      expect(refused.content[0].text).toContain('Set XDG_CACHE_HOME');
+      expect(calls).toHaveLength(0);
+      expect(existsSync(marker)).toBe(false);
+    } finally {
+      vi.stubEnv('XDG_CACHE_HOME', undefined);
+      vi.stubEnv('HOME', home);
+      rmSync(p, { recursive: true, force: true });
+    }
+  }, 90_000);
+
   it('runs nothing when no private parent exists: $HOME in a shared dir with a planted node_modules/.bin/sh (#1541)', async () => {
     const sharedHome = join(scratch, 'shared-home');
     mkdirSync(sharedHome);
@@ -199,9 +239,14 @@ describe.runIf(POSIX)('advisor_consult npx fallback runs from a neutral cwd (#15
     try {
       const result = await server['handleRequest']({
         jsonrpc: '2.0', id: 3, method: 'tools/call',
-        params: { name: 'advisor_consult', arguments: { agent: 'qe-test-architect', task: 'plan tests' } },
+        params: { name: 'advisor_consult', arguments: { agent: 'qe-test-architect', task: 'plan tests for a shared home' } },
       }) as { content: Array<{ text: string }>; isError?: boolean };
-      expect(result.content[0].text).toContain('No private directory to run npx from');
+      // The whole message, remedy and every rejected path, is returned (not cut at 300 chars).
+      const text = result.content[0].text;
+      expect(text).toContain('no private directory to run it from');
+      expect(text).toContain('Set XDG_CACHE_HOME');
+      expect(text).toContain(`${sharedHome} is writable by other users`);
+      expect(text.length).toBeGreaterThan(300);
       expect(calls).toHaveLength(0);
       expect(existsSync(marker)).toBe(false);
     } finally {

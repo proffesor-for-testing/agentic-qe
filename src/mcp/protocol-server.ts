@@ -137,6 +137,7 @@ import { BEHAVIOR_EXAMPLE_ITEM_SCHEMA } from '../domains/test-generation/service
 import { SAVE_RESULTS_HINT, saveResultsParameter } from './handlers/save-results-option';
 import { requestOwnedShutdown } from '../kernel/process-lifecycle.js';
 import { extractFirstJsonBlock, parseCliJsonError, prepareOwnCliRun, resolveOwnCliInvocation, validateAdvisorInput } from './own-cli-invocation.js';
+import { NpxDirUnavailableError } from '../shared/npx-neutral-dir.js';
 import { findProjectRoot } from '../kernel/project-root.js';
 
 /**
@@ -149,6 +150,10 @@ const LOOP_EXEMPT_STATUS_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 import { createRequire } from 'module';
+
+/** Time limit of the advisor_consult CLI run. */
+const ADVISOR_CLI_TIMEOUT_MS = 60_000;
+
 const _require = createRequire(import.meta.url);
 const _pkg = _require('../../package.json') as { version: string };
 
@@ -1883,11 +1888,11 @@ export class MCPProtocolServer {
           // #1534: the npx routes run from a neutral temp dir, not the user's
           // project (whose .npmrc / node_modules npm would use), and get the
           // project as AQE_PROJECT_ROOT. The bundle route keeps this cwd.
-          run = prepareOwnCliRun(cli, { projectRoot: findProjectRoot() });
+          run = prepareOwnCliRun(cli, { projectRoot: findProjectRoot(), timeoutMs: ADVISOR_CLI_TIMEOUT_MS });
 
           const { stdout: result } = await execFileAsync(cli.command, cli.args, {
             encoding: 'utf-8',
-            timeout: 60000,
+            timeout: ADVISOR_CLI_TIMEOUT_MS,
             maxBuffer: 1024 * 1024,
             cwd: run.cwd,
             env: run.env,
@@ -1904,6 +1909,8 @@ export class MCPProtocolServer {
           // (e.g. no provider configured); return that, not the wrapper message.
           const cliError = parseCliJsonError(err);
           if (cliError) return cliError;
+          // Our own bounded message, remedy and rejected paths included (#1541): keep it whole.
+          if (err instanceof NpxDirUnavailableError) return { error: err.message };
           return { error: (err as Error).message?.slice(0, 300) ?? 'Unknown error' };
         } finally {
           run?.cleanup();

@@ -6,14 +6,14 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, utimesSync,
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, utimesSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { currentPlatformContext } from '../../../src/kernel/shared-dirs.js';
 import {
-  createNeutralDir, ensureNpxParent, foreignWritableAncestor, linkNode, NPX_NEUTRAL_DIR_PREFIX, npxParentCandidates,
-  sweepStaleNeutralDirs, type NeutralDirContext,
+  createNeutralDir, ensureNpxParent, foreignWritableAncestor, linkNode, nodeModulesBinAbove, NPX_NEUTRAL_DIR_PREFIX,
+  npxParentCandidates, npxParentProblem, NpxDirUnavailableError, STALE_NEUTRAL_DIR_MS, sweepStaleNeutralDirs, type NeutralDirContext,
 } from '../../../src/shared/npx-neutral-dir.js';
 import { privateTestDir } from '../../fixtures/npx-hostile-project';
 
@@ -104,12 +104,81 @@ describe('npx neutral dir (#1541)', () => {
       const s = shared();
       expect(() => ensureNpxParent(ctx({
         platform: 'linux', homedir: join(s, 'home'), env: { XDG_CACHE_HOME: join(s, 'cache'), XDG_RUNTIME_DIR: join(s, 'run') },
-      }))).toThrow(new RegExp(`No private directory to run npx from.*${s}.*is writable by other users`));
+      }))).toThrow(new RegExp(`no private directory to run it from.*${s}.*is writable by other users`));
+    });
+
+    it('the error leads with the remedy, and is an NpxDirUnavailableError', () => {
+      const s = shared();
+      let err: unknown;
+      try { ensureNpxParent(ctx({ platform: 'linux', homedir: join(s, 'home'), env: {} })); } catch (e) { err = e; }
+      expect(err).toBeInstanceOf(NpxDirUnavailableError);
+      expect((err as Error).message.indexOf('Set XDG_CACHE_HOME')).toBeLessThan(120);
+    });
+
+    it('refuses a cache under a project with node_modules/.bin, naming it (reviewer repro: XDG_CACHE_HOME=$P/proj2/.cache)', () => {
+      const p = priv();
+      const planted = join(p, 'proj2', 'node_modules', '.bin');
+      mkdirSync(planted, { recursive: true });
+      mkdirSync(join(p, 'proj2', '.cache'));
+      const home = priv();
+      expect(ensureNpxParent(ctx({ platform: 'linux', homedir: home, env: { XDG_CACHE_HOME: join(p, 'proj2', '.cache') } })))
+        .toBe(join(home, '.cache', 'agentic-qe', 'npx'));
+      expect(() => ensureNpxParent(ctx({ platform: 'linux', homedir: join(p, 'proj2'), env: { XDG_CACHE_HOME: join(p, 'proj2', '.cache') } })))
+        .toThrow(`${planted} exists, and npx would put it on the PATH`);
+      expect(existsSync(join(p, 'proj2', '.cache', 'agentic-qe'))).toBe(false);
+    });
+
+    it('creates nothing for a rejected candidate: a symlinked XDG_CACHE_HOME into a shared dir', () => {
+      const s = shared();
+      mkdirSync(join(s, 'sharedx'));
+      const home = priv();
+      symlinkSync(join(s, 'sharedx'), join(home, 'link'));
+      const parent = ensureNpxParent(ctx({ platform: 'linux', homedir: home, env: { XDG_CACHE_HOME: join(home, 'link') } }));
+      expect(parent).toBe(join(home, '.cache', 'agentic-qe', 'npx'));
+      expect(readdirSync(join(s, 'sharedx'))).toEqual([]);
+    });
+  });
+
+  describe('node_modules/.bin above the parent', () => {
+    it('nodeModulesBinAbove names the nearest one, and undefined when there is none', () => {
+      const p = priv();
+      expect(nodeModulesBinAbove(join(p, 'a', 'b'))).toBeUndefined();
+      mkdirSync(join(p, 'node_modules', '.bin'), { recursive: true });
+      expect(nodeModulesBinAbove(join(p, 'a', 'b'))).toBe(join(p, 'node_modules', '.bin'));
+    });
+
+    it.runIf(POSIX)('a dangling node_modules/.bin symlink counts', () => {
+      const p = priv();
+      mkdirSync(join(p, 'node_modules'));
+      symlinkSync(join(p, 'nowhere'), join(p, 'node_modules', '.bin'));
+      expect(nodeModulesBinAbove(join(p, 'x'))).toBe(join(p, 'node_modules', '.bin'));
+    });
+
+    it('Windows rules (no mode-bit check) still refuse it, as for C:\\node_modules\\.bin', () => {
+      const p = priv();
+      mkdirSync(join(p, 'node_modules', '.bin'), { recursive: true });
+      const candidate = join(p, 'Users', 'u', 'AppData', 'Local', 'agentic-qe', 'npx');
+      expect(npxParentProblem(candidate, ctx({ platform: 'win32', uid: 123456 })))
+        .toBe(`${join(p, 'node_modules', '.bin')} exists, and npx would put it on the PATH`);
+      rmSync(join(p, 'node_modules'), { recursive: true });
+      expect(npxParentProblem(candidate, ctx({ platform: 'win32', uid: 123456 }))).toBeUndefined();
     });
   });
 
   describe('sweepStaleNeutralDirs', () => {
-    it('removes only our neutral dirs older than the limit', () => {
+    it('removes dirs whose named deadline has passed, keeps those whose has not, whatever their age', () => {
+      const parent = priv();
+      const now = Date.now();
+      const past = `${NPX_NEUTRAL_DIR_PREFIX}${now - 1}-aaaaaa`;
+      const future = `${NPX_NEUTRAL_DIR_PREFIX}${now + 3 * 3600e3}-bbbbbb`;
+      for (const d of [past, future]) mkdirSync(join(parent, d));
+      const old = new Date(now - 2 * 3600e3);
+      utimesSync(join(parent, future), old, old);
+      sweepStaleNeutralDirs(parent, now);
+      expect(readdirSync(parent)).toEqual([future]);
+    });
+
+    it('removes only our neutral dirs without a deadline older than the limit', () => {
       const parent = priv();
       const stale = join(parent, `${NPX_NEUTRAL_DIR_PREFIX}old`);
       const fresh = join(parent, `${NPX_NEUTRAL_DIR_PREFIX}new`);
@@ -145,6 +214,20 @@ describe('npx neutral dir (#1541)', () => {
       expect(() => linkNode(bin, 'C:\\100%\\node.exe', 'win32')).toThrow(/cmd\.exe interprets/);
       expect(existsSync(join(bin, 'node.cmd'))).toBe(false);
     });
+  });
+
+  it('createNeutralDir: the name carries a deadline past the run timeout, so a long run is not swept', () => {
+    const parent = priv();
+    const before = Date.now();
+    const long = createNeutralDir({ parent, timeoutMs: 3 * 3600e3 });
+    const deadline = Number(/aqe-npx-(\d+)-/.exec(long.dir)![1]);
+    expect(deadline).toBeGreaterThanOrEqual(before + 3 * 3600e3);
+    const short = createNeutralDir({ parent });
+    expect(Number(/aqe-npx-(\d+)-/.exec(short.dir)![1])).toBeGreaterThanOrEqual(before + STALE_NEUTRAL_DIR_MS);
+    sweepStaleNeutralDirs(parent, before + 2 * 3600e3);
+    expect(existsSync(long.dir)).toBe(true);
+    expect(existsSync(short.dir)).toBe(false);
+    long.cleanup();
   });
 
   it('createNeutralDir: fresh dir with node_modules/.bin, removed by cleanup; nothing left on failure', () => {

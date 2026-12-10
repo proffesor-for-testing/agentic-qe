@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 export interface HostileProject {
@@ -106,14 +107,15 @@ export function writeHostileTempDir(dir: string, shell: string): string {
 }
 
 /**
- * A fresh directory no other user can write, up to the filesystem root: under
- * the repository's git-ignored `.cache/`. The npx routes refuse a parent with
- * a foreign-writable ancestor (#1541), which rules out the OS temp dir; use
- * this as XDG_CACHE_HOME in tests.
+ * A fresh directory the npx routes accept as a parent (#1541): no other user
+ * can write it or any ancestor, and no ancestor holds a `node_modules/.bin`.
+ * That rules out the OS temp dir (shared) and the repository (it has
+ * node_modules/.bin), so it lives under `~/.cache/aqe-tests`. Use it as
+ * XDG_CACHE_HOME in tests and remove it afterwards.
  */
 export function privateTestDir(prefix: string): string {
-  const base = join(__dirname, '..', '..', '.cache');
-  mkdirSync(base, { recursive: true });
+  const base = join(homedir(), '.cache', 'aqe-tests');
+  mkdirSync(base, { recursive: true, mode: 0o700 });
   return realpathSync(mkdtempSync(join(base, prefix)));
 }
 

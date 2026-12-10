@@ -52,7 +52,7 @@
 
 const { execFileSync } = require('child_process');
 const {
-  readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, existsSync, realpathSync, statSync, chmodSync, symlinkSync, readdirSync,
+  readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, existsSync, realpathSync, statSync, lstatSync, chmodSync, symlinkSync, readdirSync,
 } = require('fs');
 const { join, dirname, resolve, parse, relative, isAbsolute, delimiter } = require('path');
 const { tmpdir, homedir } = require('os');
@@ -381,11 +381,13 @@ function projectRootFor(start) {
 }
 
 // #1541 (src/shared/npx-neutral-dir.ts): npx puts node_modules/.bin of its cwd
-// and of EVERY parent on the bin's PATH and starts the bin with `sh` from it,
-// so a cwd under a shared /tmp would run a planted /tmp/node_modules/.bin/sh.
-// The neutral dir goes under a per-user parent no other user can write, up to
-// the root; on Windows (whose drive root anyone can write) it also gets a
-// node.cmd running this node, which npm's bin shims find before the root's.
+// and of EVERY parent on the bin's PATH and starts the bin with `sh` from it
+// (and whatever that starts by name: claude, codex, git...), so a cwd under a
+// shared /tmp would run a planted /tmp/node_modules/.bin/sh. The neutral dir
+// goes under a per-user parent that, checked on its existing part before any
+// mkdir and again after: no other user can write (POSIX), and holds no
+// node_modules/.bin in it or any parent (all platforms; on Windows anyone can
+// create C:\node_modules). The dir also gets a `node` (node.cmd) running this node.
 function foreignWritableAncestor(dir) {
   for (let d = dir; ; d = dirname(d)) {
     let st;
@@ -394,6 +396,23 @@ function foreignWritableAncestor(dir) {
       || ((st.mode & 0o020) && st.gid !== process.getgid())) return d;
     if (dirname(d) === d) return undefined;
   }
+}
+function nodeModulesBinAbove(dir) {
+  for (let d = dir; ; d = dirname(d)) {
+    const bin = join(d, 'node_modules', '.bin');
+    try { lstatSync(bin); return bin; } catch {}
+    if (dirname(d) === d) return undefined;
+  }
+}
+function npxParentProblem(dir) {
+  let existing = dir;
+  while (!existsSync(existing) && dirname(existing) !== existing) existing = dirname(existing);
+  let real;
+  try { real = realpathSync(existing); } catch (err) { return `${existing}: ${err.message}`; }
+  const foreign = isWin ? undefined : foreignWritableAncestor(real);
+  if (foreign) return `${foreign} is writable by other users`;
+  const bin = nodeModulesBinAbove(real);
+  return bin ? `${bin} exists, and npx would put it on the PATH` : undefined;
 }
 function ensureNpxParent() {
   const candidates = isWin ? [join(cacheBase(), 'agentic-qe', 'npx')] : [...new Set([
@@ -404,28 +423,38 @@ function ensureNpxParent() {
   const problems = [];
   for (const candidate of candidates) {
     try {
+      const before = npxParentProblem(candidate);
+      if (before) { problems.push(`${candidate}: ${before}`); continue; }
       mkdirSync(candidate, { recursive: true, mode: 0o700 });
-      if (isWin) return candidate;
-      chmodSync(candidate, 0o700);
+      if (!isWin) chmodSync(candidate, 0o700);
       const real = realpathSync(candidate);
-      const bad = foreignWritableAncestor(real);
-      if (!bad) return real;
-      problems.push(`${candidate}: ${bad} is writable by other users`);
+      const after = npxParentProblem(real);
+      if (!after) return real;
+      problems.push(`${candidate}: ${after}`);
     } catch (err) { problems.push(`${candidate}: ${err.message}`); }
   }
-  throw new Error('no private directory to run npx from (npx puts node_modules/.bin of every parent on the PATH of what '
-    + `it runs): ${problems.join('; ') || 'no home directory'}. Set XDG_CACHE_HOME to a directory only you can write, `
-    + 'or install agentic-qe globally');
+  throw new Error('Cannot run agentic-qe through npx: no private directory to run it from. Set XDG_CACHE_HOME '
+    + '(Windows: LOCALAPPDATA) to a directory only you can write, with no node_modules/.bin in it or any parent, '
+    + `or install agentic-qe. Rejected: ${problems.join('; ') || 'no candidate (no home directory)'}`);
 }
+
+// A first npx run installs agentic-qe, which can take longer than the default.
+const TIMEOUT_MS = Number(process.env.AQE_ADVISOR_TIMEOUT_MS) > 0 ? Number(process.env.AQE_ADVISOR_TIMEOUT_MS) : 60000;
 
 if (aqeBin !== 'aqe') {
   try {
     const parent = ensureNpxParent();
-    for (const name of readdirSync(parent)) { // older than 1h: left by a killed run
+    // Each dir is named aqe-npx-<deadline ms>-XXXXXX: once its deadline (the
+    // run's timeout plus 5 min, at least 1h) has passed, a later run removes it.
+    for (const name of readdirSync(parent)) {
+      if (!name.startsWith('aqe-npx-')) continue;
       const old = join(parent, name);
-      try { if (name.startsWith('aqe-npx-') && Date.now() - statSync(old).mtimeMs > 3600e3) rmSync(old, { recursive: true, force: true }); } catch {}
+      try {
+        const deadline = /^aqe-npx-(\d+)-/.exec(name);
+        if (deadline ? Date.now() > Number(deadline[1]) : Date.now() - lstatSync(old).mtimeMs > 3600e3) rmSync(old, { recursive: true, force: true });
+      } catch {}
     }
-    neutralDir = mkdtempSync(join(parent, 'aqe-npx-'));
+    neutralDir = mkdtempSync(join(parent, `aqe-npx-${Date.now() + Math.max(3600e3, TIMEOUT_MS + 300e3)}-`));
     const bin = join(neutralDir, 'node_modules', '.bin');
     mkdirSync(bin, { recursive: true });
     if (!isWin) symlinkSync(process.execPath, join(bin, 'node'));
@@ -435,7 +464,7 @@ if (aqeBin !== 'aqe') {
     removeNeutralDir();
     try { require('fs').unlinkSync(transcriptPath); } catch {}
     console.error(JSON.stringify({
-      error: `Cannot create a working directory for npx: ${err.message}`,
+      error: err.message,
       exit_code: 8,
       source: 'advisor-call',
     }));
@@ -470,9 +499,6 @@ cliArgs.push(
 if (domainPrompt) {
   cliArgs.push('--advisor-prompt', domainPrompt);
 }
-
-// A first npx run installs agentic-qe, which can take longer than the default.
-const TIMEOUT_MS = Number(process.env.AQE_ADVISOR_TIMEOUT_MS) > 0 ? Number(process.env.AQE_ADVISOR_TIMEOUT_MS) : 60000;
 
 try {
   const result = execFileSync(aqeBin, cliArgs, {

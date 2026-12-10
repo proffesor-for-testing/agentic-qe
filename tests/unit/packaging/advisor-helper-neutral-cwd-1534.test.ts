@@ -343,7 +343,8 @@ describe.runIf(POSIX)('advisor-call.cjs runs npx from a neutral cwd (#1534)', { 
       expect(res.status).toBe(8);
       const err = JSON.parse(res.stderr.trim().split('\n').pop()!) as { error: string; source: string };
       expect(err.source).toBe('advisor-call');
-      expect(err.error).toContain('is writable by other users');
+      expect(err.error).toContain(`${shared} is writable by other users`);
+      expect(err.error).toContain('Set XDG_CACHE_HOME');
       expect(existsSync(marker)).toBe(false);
       expectNothingHostileRan();
     } finally {
@@ -351,22 +352,57 @@ describe.runIf(POSIX)('advisor-call.cjs runs npx from a neutral cwd (#1534)', { 
     }
   });
 
-  it('removes neutral dirs left by a killed run once they are an hour old, and keeps newer ones', async () => {
+  it('removes neutral dirs left by a killed run once their deadline has passed, and keeps live ones', async () => {
     mkdirSync(npxParent, { recursive: true });
-    const stale = join(npxParent, 'aqe-npx-stale1');
-    const fresh = join(npxParent, 'aqe-npx-fresh1');
+    const now = Date.now();
+    const stale = join(npxParent, `aqe-npx-${now - 1000}-stale1`);
+    // A concurrent run with a 3h timeout, started 2h ago: still live.
+    const live = join(npxParent, `aqe-npx-${now + 3600e3}-live01`);
+    const legacyOld = join(npxParent, 'aqe-npx-stale2');
+    const legacyNew = join(npxParent, 'aqe-npx-fresh1');
     const other = join(npxParent, 'not-ours');
-    for (const d of [stale, fresh, other]) mkdirSync(join(d, 'node_modules'), { recursive: true });
-    const old = new Date(Date.now() - 2 * 3600e3);
-    utimesSync(stale, old, old);
-    utimesSync(other, old, old);
+    for (const d of [stale, live, legacyOld, legacyNew, other]) mkdirSync(join(d, 'node_modules'), { recursive: true });
+    const old = new Date(now - 2 * 3600e3);
+    for (const d of [live, legacyOld, other]) utimesSync(d, old, old);
     const res = await runHelper(project);
     expect(res.status).toBe(0);
     expect(existsSync(stale)).toBe(false);
-    expect(existsSync(fresh)).toBe(true);
+    expect(existsSync(legacyOld)).toBe(false);
+    expect(existsSync(live)).toBe(true);
+    expect(existsSync(legacyNew)).toBe(true);
     expect(existsSync(other)).toBe(true);
-    rmSync(fresh, { recursive: true });
-    rmSync(other, { recursive: true });
+    for (const d of [live, legacyNew, other]) rmSync(d, { recursive: true });
+  });
+
+  it('names its neutral dir with a deadline past AQE_ADVISOR_TIMEOUT_MS', async () => {
+    const before = Date.now();
+    const res = await runHelper(project, { AQE_ADVISOR_TIMEOUT_MS: String(3 * 3600e3) });
+    expect(res.status).toBe(0);
+    const m = /aqe-npx-(\d+)-/.exec(res.report!.cwd);
+    expect(Number(m![1])).toBeGreaterThanOrEqual(before + 3 * 3600e3 + 300e3);
+  });
+
+  // #1541 re-review: a same-user cache dir inside a project with
+  // node_modules/.bin/sh passes the mode-bit check; it must still be refused.
+  it('skips XDG_CACHE_HOME=$P/proj2/.cache under proj2/node_modules/.bin; exits 8 naming it when nothing else is left', async () => {
+    const p = privateTestDir('helper-proj2-1541-');
+    try {
+      const proj2 = join(p, 'proj2');
+      mkdirSync(join(proj2, '.cache'), { recursive: true });
+      const marker = writeHostileTempDir(proj2, hostile.shell);
+      const ok = await runHelper(project, { XDG_CACHE_HOME: join(proj2, '.cache') });
+      expect(ok.status).toBe(0);
+      expect(ok.report?.cwd.startsWith(join(home, '.cache', 'agentic-qe', 'npx', 'aqe-npx-'))).toBe(true);
+      expect(existsSync(join(proj2, '.cache', 'agentic-qe'))).toBe(false);
+      const refused = await runHelper(project, { XDG_CACHE_HOME: join(proj2, '.cache'), HOME: proj2 });
+      expect(refused.status).toBe(8);
+      const err = JSON.parse(refused.stderr.trim().split('\n').pop()!) as { error: string };
+      expect(err.error).toContain(`${join(proj2, 'node_modules', '.bin')} exists, and npx would put it on the PATH`);
+      expect(existsSync(marker)).toBe(false);
+      expectNothingHostileRan();
+    } finally {
+      rmSync(p, { recursive: true, force: true });
+    }
   });
 
   it('control: the old route (npx from the project) is taken over by the project', async () => {
