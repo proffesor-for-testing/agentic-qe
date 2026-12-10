@@ -494,8 +494,8 @@ export class DreamScheduler {
     if (
       this.config.enableExperienceTrigger &&
       this.experienceBuffer.length >= this.config.experienceThreshold &&
-      this.canDream() &&
-      !this.dreaming
+      // #1587: same gate as timed dreams (this scheduler, the process, the store)
+      this.automaticDreamDue()
     ) {
       logger.info('Experience threshold reached, triggering dream', {
         threshold: this.config.experienceThreshold,
@@ -856,7 +856,7 @@ export class DreamScheduler {
       // after this scheduler's last attempt, another scheduler's in this
       // process, or the newest cycle in the store (another process). All
       // checks are synchronous, so two timers firing together cannot both pass.
-      if (!this.timedDreamDue() || this.storeDreamedRecently()) {
+      if (!this.automaticDreamDue()) {
         if (this.running && !this.dreaming) this.scheduleNextDream();
         return;
       }
@@ -952,6 +952,20 @@ export class DreamScheduler {
   }
 
   /**
+   * #1587: the one gate every automatic trigger (timer, failed quality gate,
+   * milestone, experience threshold) passes before it starts a dream:
+   * automatic dreams are on, and minTimeBetweenDreamsMs has passed for this
+   * scheduler, for every scheduler in this process and for the newest cycle
+   * in the store. Synchronous, and executeDream() records the process-wide
+   * attempt before its first await, so two triggers on the same event cannot
+   * both pass. AQE_DREAM_EXECUTION is checked again in executeDream().
+   */
+  private automaticDreamDue(): boolean {
+    if (!this.automaticDreaming) return false;
+    return this.timedDreamDue() && !this.storeDreamedRecently();
+  }
+
+  /**
    * Get time until we can start a dream.
    */
   private getTimeUntilCanDream(): number {
@@ -973,7 +987,10 @@ export class DreamScheduler {
   ): Promise<void> {
     if (event.payload.passed) return; // Only trigger on failures
 
-    if (!this.canDream() || this.dreaming) {
+    // #1587: same gate as timed dreams. The kernel's scheduler and the
+    // learning-optimization coordinator's both subscribe to this event; the
+    // process-wide gap lets only one of them dream.
+    if (!this.automaticDreamDue()) {
       logger.info('Quality gate failed but cannot start dream yet');
       return;
     }
@@ -993,7 +1010,8 @@ export class DreamScheduler {
   private async handleDomainMilestoneEvent(
     event: DomainEvent<unknown>
   ): Promise<void> {
-    if (!this.canDream() || this.dreaming) {
+    // #1587: same gate as timed dreams.
+    if (!this.automaticDreamDue()) {
       logger.info('Milestone reached but cannot start dream yet');
       return;
     }

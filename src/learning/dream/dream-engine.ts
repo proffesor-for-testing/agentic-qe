@@ -1126,17 +1126,28 @@ export class DreamEngine {
    */
   /**
    * #1581: start time (ms) of the newest dream cycle in the store, from any
-   * process, or null when there is none. Synchronous so the scheduler can
+   * process, or null when there is none. Rows dated in the future and values
+   * that do not parse are ignored (#1587). Synchronous so the scheduler can
    * check it without yielding between its gap checks and the dream start.
    */
   getLatestCycleStartMs(): number | null {
     this.ensureInitialized();
-    const row = this.db!.prepare('SELECT MAX(start_time) AS latest FROM dream_cycles').get() as
-      | { latest: string | null }
-      | undefined;
-    if (!row?.latest) return null;
-    const ms = new Date(row.latest).getTime();
-    return Number.isNaN(ms) ? null : ms;
+    // #1587: MAX(start_time) compares text, so one row dated in the future
+    // (clock skew on another host, an imported export) or a non-ISO string
+    // won and switched the cross-process gap check off. Walk the rows newest
+    // first and return the first one that parses and is not in the future.
+    // The text filter only skips rows that sort after now; each candidate is
+    // still parsed and checked, so the result never lies ahead of now.
+    const now = Date.now();
+    const rows = this.db!
+      .prepare('SELECT start_time FROM dream_cycles WHERE start_time <= ? ORDER BY start_time DESC')
+      .iterate(new Date(now).toISOString()) as IterableIterator<{ start_time: string | null }>;
+    for (const row of rows) {
+      if (!row.start_time) continue;
+      const ms = new Date(row.start_time).getTime();
+      if (!Number.isNaN(ms) && ms <= now) return ms;
+    }
+    return null;
   }
 
   async getDreamHistory(limit?: number): Promise<DreamCycle[]> {
