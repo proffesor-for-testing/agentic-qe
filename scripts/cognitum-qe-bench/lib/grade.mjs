@@ -61,7 +61,10 @@ export const PROVENANCE = {
 // flood, even an impl-setup failure the suite could fake); only a genuine spawn
 // failure keeps the row unscored. A suite that replaces the harness's output
 // primitive (run status `tampered`) in ANY child is an invalid suite: scored, zero.
-export const MUTATION_GRADER_REVISION = 'mutation-identity-lifecycle.v2';
+// v3 (#1578): the results line and the harness's records no longer pass through
+// suite-reachable hooks (toJSON, Array/Promise prototype methods), so a suite can
+// no longer rewrite its own per-test outcomes. Honest suites grade the same as v2.
+export const MUTATION_GRADER_REVISION = 'mutation-identity-lifecycle.v3';
 
 export const MUTANT_DISPOSITION = Object.freeze({
   killed: 'killed',

@@ -92,7 +92,7 @@ runs drop straight into that analysis.
 Every v3 record carries its evidence (#1522, #1529):
 
 - `benchmarkRevision` (git HEAD), `graders.mutation` (the test-generation grader
-  revision, `mutation-identity-lifecycle.v2`) and, per task, `fixture.hash` plus a content
+  revision, `mutation-identity-lifecycle.v3`) and, per task, `fixture.hash` plus a content
   hash per sample (fixture + reference suite + mutants + witnesses).
 - Test-generation rows carry `dispositionCounts`, per-mutant `mutantOutcomes`
   (with the `registration` diagnostics below) and an `identity` summary: tests,
@@ -228,7 +228,7 @@ primitive (`fs.writeSync`), or that sets a `Promise` species that breaks the
 harness's captured `then`, is reported as `tampered` and scored as an invalid
 suite. Output past the child's buffer (ENOBUFS) is a suite fault too. The
 prompt states this subset, and the grader revision is
-`mutation-identity-lifecycle.v2`.
+`mutation-identity-lifecycle.v3`.
 
 This is not a security sandbox. Known gaps, tracked in #1532: a suite can still
 pass data through mutable builtins (`Object.assign(Math, ...)`) or prototype
