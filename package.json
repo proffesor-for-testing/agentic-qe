@@ -276,7 +276,7 @@
     "ajv-formats": "^3.0.1",
     "dotenv": "^17.2.3",
     "esbuild": "^0.28.0",
-    "eslint": "^8.55.0",
+    "eslint": "^10.16.0",
     "eslint-plugin-unused-imports": "^4.1.4",
     "glob": "^14.0.3",
     "msw": "^2.12.7",
