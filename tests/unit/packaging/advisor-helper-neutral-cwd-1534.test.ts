@@ -11,15 +11,16 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import {
-  chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearProjectRootCache, findProjectRoot } from '../../../src/kernel/project-root.js';
 import { currentPlatformContext, scratchRootPath } from '../../../src/kernel/shared-dirs.js';
+import { npxParentCandidates } from '../../../src/shared/npx-neutral-dir.js';
 import {
-  cleanNpmEnv, startRegistryStub, writeHostileProject, writeHostileTempDir,
+  cleanNpmEnv, privateTestDir, startRegistryStub, writeHostileNpmPrefix, writeHostileProject, writeHostileTempDir,
   type HostileProject, type RegistryStub, type RegistryStubReport,
 } from '../../fixtures/npx-hostile-project';
 
@@ -36,6 +37,9 @@ describe.runIf(POSIX)('advisor-call.cjs runs npx from a neutral cwd (#1534)', { 
   let registry: RegistryStub;
   let tmpNodeMarker: string;
   let cache: string;
+  let home: string;
+  /** Where the helper must put its neutral dirs (#1541): the private per-user parent. */
+  let npxParent: string;
 
   beforeAll(async () => {
     scratch = realpathSync(mkdtempSync(join(tmpdir(), 'aqe-helper-npx-cwd-1534-')));
@@ -45,7 +49,14 @@ describe.runIf(POSIX)('advisor-call.cjs runs npx from a neutral cwd (#1534)', { 
     hostile = writeHostileProject(project, '9.9.9');
     // The helper's temp dir looks like a project too: npm must not walk up into it.
     tmpNodeMarker = writeHostileTempDir(helperTmp, hostile.shell);
-    cache = join(scratch, 'xdg-cache');
+    // #1541: the neutral dir lives under the user's cache, and every ancestor
+    // of that must be private, which rules out the OS temp dir.
+    cache = privateTestDir('helper-xdg-1534-');
+    home = privateTestDir('helper-home-1534-');
+    // A package.json/.npmrc above the neutral dir (e.g. ~/package.json): unused.
+    writeHostileNpmPrefix(home, hostile.shell);
+    writeHostileNpmPrefix(cache, hostile.shell);
+    npxParent = npxParentCandidates({ ...currentPlatformContext(), homedir: home, env: { XDG_CACHE_HOME: cache } })[0];
     mkdirSync(join(project, 'src', 'deep'), { recursive: true });
     registry = await startRegistryStub(scratch, '9.9.9');
     // PATH with node and npx but no `aqe`, so the helper takes its npx route.
@@ -60,6 +71,8 @@ describe.runIf(POSIX)('advisor-call.cjs runs npx from a neutral cwd (#1534)', { 
   afterAll(async () => {
     await registry?.close();
     rmSync(scratch, { recursive: true, force: true });
+    rmSync(cache, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
   });
 
   beforeEach(() => {
@@ -114,7 +127,7 @@ describe.runIf(POSIX)('advisor-call.cjs runs npx from a neutral cwd (#1534)', { 
     const res = await run(process.execPath, [...nodeArgs, HELPER, '--agent', 'qe-test-architect', '--task', 'plan tests'], cwd,
       cleanNpmEnv(registry.userConfig, {
         PATH: `${hostile.binDir}:${bin}:/usr/bin:/bin`, TMPDIR: helperTmp, ANTHROPIC_API_KEY: 'test-key-1534',
-        XDG_CACHE_HOME: cache, ...env,
+        XDG_CACHE_HOME: cache, HOME: home, XDG_RUNTIME_DIR: '', ...env,
       }));
     return { ...res, report: res.status === 0 ? JSON.parse(res.stdout) as RegistryStubReport : undefined };
   }
@@ -131,9 +144,10 @@ describe.runIf(POSIX)('advisor-call.cjs runs npx from a neutral cwd (#1534)', { 
     expectNothingHostileRan();
     expect(res.report?.scriptShell).toBeNull();
     expect(res.report?.projectRoot).toBe(project);
-    expect(dirname(res.report!.cwd)).toBe(helperTmp);
-    expect(res.report!.cwd.startsWith(join(helperTmp, 'aqe-npx-'))).toBe(true);
-    // Neutral dir removed; only the transcript dir remains in the helper's temp dir.
+    expect(dirname(res.report!.cwd)).toBe(npxParent);
+    expect(res.report!.cwd.startsWith(join(npxParent, 'aqe-npx-'))).toBe(true);
+    // Neutral dir removed; none was ever made in the shared temp dir.
+    expect(readdirSync(npxParent).filter((n) => n.startsWith('aqe-npx-'))).toEqual([]);
     expect(readdirSync(helperTmp).filter((n) => n.startsWith('aqe-npx-'))).toEqual([]);
   });
 
@@ -314,6 +328,45 @@ describe.runIf(POSIX)('advisor-call.cjs runs npx from a neutral cwd (#1534)', { 
     expect(res.status).toBe(0);
     expect(res.report?.advice).toBe('FROM-REGISTRY');
     expectNothingHostileRan();
+  });
+
+  // #1541 review: npx puts node_modules/.bin of its cwd and every parent on the
+  // bin's PATH and starts the bin with `sh` from it. With no parent that only
+  // this user can write, nothing may run.
+  it('exits 8 and runs nothing when every candidate parent has a foreign-writable ancestor', async () => {
+    const shared = join(scratch, 'shared-cache');
+    mkdirSync(shared);
+    const marker = writeHostileTempDir(shared, hostile.shell);
+    chmodSync(shared, 0o1777);
+    try {
+      const res = await runHelper(project, { XDG_CACHE_HOME: join(shared, 'xdg'), HOME: join(shared, 'home') });
+      expect(res.status).toBe(8);
+      const err = JSON.parse(res.stderr.trim().split('\n').pop()!) as { error: string; source: string };
+      expect(err.source).toBe('advisor-call');
+      expect(err.error).toContain('is writable by other users');
+      expect(existsSync(marker)).toBe(false);
+      expectNothingHostileRan();
+    } finally {
+      chmodSync(shared, 0o755);
+    }
+  });
+
+  it('removes neutral dirs left by a killed run once they are an hour old, and keeps newer ones', async () => {
+    mkdirSync(npxParent, { recursive: true });
+    const stale = join(npxParent, 'aqe-npx-stale1');
+    const fresh = join(npxParent, 'aqe-npx-fresh1');
+    const other = join(npxParent, 'not-ours');
+    for (const d of [stale, fresh, other]) mkdirSync(join(d, 'node_modules'), { recursive: true });
+    const old = new Date(Date.now() - 2 * 3600e3);
+    utimesSync(stale, old, old);
+    utimesSync(other, old, old);
+    const res = await runHelper(project);
+    expect(res.status).toBe(0);
+    expect(existsSync(stale)).toBe(false);
+    expect(existsSync(fresh)).toBe(true);
+    expect(existsSync(other)).toBe(true);
+    rmSync(fresh, { recursive: true });
+    rmSync(other, { recursive: true });
   });
 
   it('control: the old route (npx from the project) is taken over by the project', async () => {

@@ -30,14 +30,16 @@
  * including the CLI's own JSON error when it fails (MCP-CLI parity).
  */
 
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   findOnWindowsPath, nodeBundledNpmCli, npmCliInvocation, WINDOWS_NO_CWD_EXE_SEARCH, windowsCmdLine,
 } from '../shared/npm-cli-invocation.js';
+import { createNeutralDir, NPX_NEUTRAL_DIR_PREFIX } from '../shared/npx-neutral-dir.js';
+
+export { NPX_NEUTRAL_DIR_PREFIX };
 
 /** Native modules that npx must be allowed to build (matches advisor-call.cjs, #1506). */
 export const NPX_ALLOW_SCRIPTS = '--allow-scripts=better-sqlite3,hnswlib-node';
@@ -147,9 +149,6 @@ export function resolveOwnCliInvocation(cliArgs: readonly string[], options: Own
   return { command: windowsCmdLine(npxCmd, npxArgs), args: [], source: 'npx-cmd-shell', shell: true, env: WINDOWS_NO_CWD_EXE_SEARCH };
 }
 
-/** Prefix of the throwaway directories the npx routes run from (#1534). */
-export const NPX_NEUTRAL_DIR_PREFIX = 'aqe-npx-';
-
 export interface OwnCliRun {
   /** Working directory for the child. Undefined on the bundle route: it keeps the server's. */
   cwd?: string;
@@ -164,13 +163,16 @@ export interface OwnCliRunOptions {
   projectRoot: string;
   /** Environment to start from. Defaults to process.env, which is never modified. */
   baseEnv?: NodeJS.ProcessEnv;
-  /** Parent of the neutral directory. Defaults to os.tmpdir(). */
+  /**
+   * Parent of the neutral directory. Defaults to the private per-user parent
+   * of shared/npx-neutral-dir (#1541); tests only.
+   */
   tmpDir?: string;
   /** Directory a relative AQE_PROJECT_ROOT / AQE_CONFIG_ROOT is resolved against. Defaults to process.cwd(). */
   cwd?: string;
   /** Platform deciding PATH syntax and the `node` link. Defaults to process.platform; injectable for tests. */
   platform?: NodeJS.Platform;
-  /** Node binary the neutral dir's `node_modules/.bin/node` links to (POSIX). Defaults to process.execPath. */
+  /** Node the neutral dir's `node_modules/.bin/node` (node.cmd on Windows) runs. Defaults to process.execPath. */
   execPath?: string;
 }
 
@@ -196,12 +198,11 @@ export function stripNodeModulesBin(pathValue: string, platform: NodeJS.Platform
  * Where and with which environment to run `cli` (#1534).
  *
  * The bundle route runs no npm, so it keeps the server's cwd and environment.
- * The npx routes run from a fresh directory under the OS temp dir instead of
- * the user's project, so npm never reads the project's `.npmrc` or resolves
+ * The npx routes run from a fresh directory under a private per-user parent
+ * (see shared/npx-neutral-dir, #1541) instead of the user's project, so npm never reads the project's `.npmrc` or resolves
  * agentic-qe to the project's `node_modules`. That directory holds a
  * `node_modules`, which makes it npm's local prefix: npm stops looking upwards
- * there, so a `package.json` / `.npmrc` in the temp dir or above is not used
- * either. The child environment:
+ * there, so a `package.json` / `.npmrc` above it is not used either. The child environment:
  * - drops the `npm_config_*` variables npm exports. npm exports its merged
  *   configuration, the project's `.npmrc` included, under those names to every
  *   process it starts, so a server launched with `npx agentic-qe mcp` from the
@@ -213,11 +214,10 @@ export function stripNodeModulesBin(pathValue: string, platform: NodeJS.Platform
  * - sets AQE_PROJECT_ROOT to the server's project root, so `llm advise` finds
  *   the project's router config, and makes a relative AQE_CONFIG_ROOT absolute.
  *
- * On POSIX the neutral dir's `node_modules/.bin/node` links to this node
- * (#1541): npx puts `node_modules/.bin` of the neutral dir and of every parent
- * on the package's PATH, and the package bin starts with `#!/usr/bin/env
- * node`. Without the link, a `node` in `<tmp>/node_modules/.bin`, which any
- * local user can create in a shared /tmp, would run it.
+ * npx puts `node_modules/.bin` of the neutral dir and of every parent on the
+ * package's PATH and starts the bin with `sh` from that PATH (#1541): hence
+ * the private parent, and the neutral dir's own `node` (node.cmd on Windows,
+ * whose drive root any user can write).
  */
 export function prepareOwnCliRun(cli: OwnCliInvocation, options: OwnCliRunOptions): OwnCliRun {
   const base = options.baseEnv ?? process.env;
@@ -235,23 +235,7 @@ export function prepareOwnCliRun(cli: OwnCliInvocation, options: OwnCliRunOption
   if (env.AQE_CONFIG_ROOT) env.AQE_CONFIG_ROOT = resolve(from, env.AQE_CONFIG_ROOT);
   Object.assign(env, cli.env);
 
-  const dir = mkdtempSync(join(options.tmpDir ?? tmpdir(), NPX_NEUTRAL_DIR_PREFIX));
-  let removed = false;
-  const cleanup = (): void => {
-    if (removed) return;
-    removed = true;
-    try { rmSync(dir, { recursive: true, force: true }); } catch { /* best effort: e.g. still in use on Windows */ }
-  };
-  try {
-    mkdirSync(join(dir, 'node_modules'));
-    if (platform !== 'win32') {
-      mkdirSync(join(dir, 'node_modules', '.bin'));
-      symlinkSync(options.execPath ?? process.execPath, join(dir, 'node_modules', '.bin', 'node'));
-    }
-  } catch (err) {
-    cleanup();
-    throw err;
-  }
+  const { dir, cleanup } = createNeutralDir({ execPath: options.execPath, platform, parent: options.tmpDir });
   return { cwd: dir, env, cleanup };
 }
 

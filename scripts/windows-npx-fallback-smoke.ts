@@ -31,6 +31,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { prepareOwnCliRun, resolveOwnCliInvocation } from '../src/mcp/own-cli-invocation.js';
 import { windowsCmdLine } from '../src/shared/npm-cli-invocation.js';
+import { npxParentCandidates } from '../src/shared/npx-neutral-dir.js';
 
 const run = promisify(execFile);
 const version = process.argv[2];
@@ -103,7 +104,10 @@ async function main(): Promise<void> {
     rmSync(localPkgMarker, { force: true });
     rmSync(projectCache, { recursive: true, force: true });
     const prepared = prepareOwnCliRun(inv, { projectRoot: scratch, baseEnv: serverEnv });
-    check('fallback runs from a fresh dir under the temp dir', !!prepared.cwd && prepared.cwd.startsWith(join(tmpdir(), 'aqe-npx-')) && prepared.env.AQE_PROJECT_ROOT === scratch, { cwd: prepared.cwd, root: prepared.env.AQE_PROJECT_ROOT });
+    // #1541: under %LOCALAPPDATA%\agentic-qe\npx, with a node.cmd that runs this node
+    // (npx walks node_modules\.bin up to the drive root, which any user can write).
+    check('fallback runs from a fresh dir under %LOCALAPPDATA%\\agentic-qe\\npx', !!prepared.cwd && prepared.cwd.startsWith(join(npxParentCandidates()[0], 'aqe-npx-')) && prepared.env.AQE_PROJECT_ROOT === scratch, { cwd: prepared.cwd, root: prepared.env.AQE_PROJECT_ROOT });
+    check('the fallback dir has node_modules\\.bin\\node.cmd', !!prepared.cwd && existsSync(join(prepared.cwd, 'node_modules', '.bin', 'node.cmd')), prepared.cwd ?? '');
     const out = await run(inv.command, inv.args, { ...execOpts, cwd: prepared.cwd, shell: inv.shell ?? false, env: prepared.env }).finally(() => prepared.cleanup());
     check(`fallback runs agentic-qe@${version}`, out.stdout.includes(version) && !out.stdout.includes('FROM-PROJECT'), out.stdout.trim());
     check('fallback ran no planted file', !plantedRan(), marker);

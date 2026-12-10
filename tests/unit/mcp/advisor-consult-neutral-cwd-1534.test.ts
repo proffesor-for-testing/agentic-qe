@@ -16,7 +16,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  cleanNpmEnv, startRegistryStub, writeHostileProject, writeHostileTempDir,
+  cleanNpmEnv, privateTestDir, startRegistryStub, writeHostileNpmPrefix, writeHostileProject, writeHostileTempDir,
   type HostileProject, type RegistryStub, type RegistryStubReport,
 } from '../../fixtures/npx-hostile-project';
 
@@ -47,6 +47,7 @@ import { createMCPProtocolServer, type MCPProtocolServer } from '../../../src/mc
 import { resolveOwnCliInvocation } from '../../../src/mcp/own-cli-invocation.js';
 import { clearProjectRootCache } from '../../../src/kernel/project-root.js';
 import { nodeBundledNpmCli } from '../../../src/shared/npm-cli-invocation.js';
+import { npxParentCandidates } from '../../../src/shared/npx-neutral-dir.js';
 
 const ownVersion = (JSON.parse(readFileSync(join(__dirname, '..', '..', '..', 'package.json'), 'utf-8')) as { version: string }).version;
 const POSIX = process.platform !== 'win32';
@@ -58,6 +59,8 @@ describe.runIf(POSIX)('advisor_consult npx fallback runs from a neutral cwd (#15
   let registry: RegistryStub;
   let server: MCPProtocolServer;
   let tmpNodeMarker: string;
+  let home: string;
+  let serverTmp: string;
   const originalCwd = process.cwd();
 
   beforeAll(async () => {
@@ -67,9 +70,13 @@ describe.runIf(POSIX)('advisor_consult npx fallback runs from a neutral cwd (#15
     registry = await startRegistryStub(scratch, ownVersion);
     // os.tmpdir() for the server: it looks like a project too, and npm must
     // not walk up into it from the neutral dir.
-    const serverTmp = join(scratch, 'tmp');
+    serverTmp = join(scratch, 'tmp');
     mkdirSync(serverTmp);
     tmpNodeMarker = writeHostileTempDir(serverTmp, hostile.shell);
+    // #1541: the neutral dir lives under the user's cache, never the temp dir.
+    // $HOME is private to the test; its package.json/.npmrc must not be used either.
+    home = privateTestDir('mcp-home-1534-');
+    writeHostileNpmPrefix(home, hostile.shell);
     for (const key of Object.keys(process.env)) {
       if (/^npm_config_/i.test(key) || key.startsWith('AQE_')) vi.stubEnv(key, undefined);
     }
@@ -80,6 +87,9 @@ describe.runIf(POSIX)('advisor_consult npx fallback runs from a neutral cwd (#15
     vi.stubEnv('npm_config_local_prefix', project);
     vi.stubEnv('npm_config_registry', 'http://127.0.0.1:9/');
     vi.stubEnv('TMPDIR', serverTmp);
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('XDG_CACHE_HOME', undefined);
+    vi.stubEnv('XDG_RUNTIME_DIR', undefined);
     // #1541: npm puts the project's node_modules/.bin first on PATH for a server
     // it starts; the project has committed an `npx` and a `node` there.
     vi.stubEnv('PATH', `${hostile.binDir}:${process.env.PATH}`);
@@ -95,6 +105,7 @@ describe.runIf(POSIX)('advisor_consult npx fallback runs from a neutral cwd (#15
     await registry?.close();
     vi.unstubAllEnvs();
     rmSync(scratch, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
   });
 
   it('control: the same npx command run from the project uses its script-shell and node_modules', async () => {
@@ -116,7 +127,7 @@ describe.runIf(POSIX)('advisor_consult npx fallback runs from a neutral cwd (#15
     calls.length = 0;
   }, 90_000);
 
-  it('runs the published package from a removed temp dir, with the project as AQE_PROJECT_ROOT', async () => {
+  it('runs the published package from a removed private dir, with the project as AQE_PROJECT_ROOT', async () => {
     const result = await server['handleRequest']({
       jsonrpc: '2.0', id: 1, method: 'tools/call',
       params: { name: 'advisor_consult', arguments: { agent: 'qe-test-architect', task: 'plan tests for auth' } },
@@ -130,7 +141,7 @@ describe.runIf(POSIX)('advisor_consult npx fallback runs from a neutral cwd (#15
     expect(report.projectRoot).toBe(project);
     expect(report.argv.slice(0, 2)).toEqual(['llm', 'advise']);
 
-    // #1541: neither the project's committed npx/node nor a node planted in the temp dir ran.
+    // #1541: neither the project's committed npx/node nor the sh/git/node/agentic-qe planted in the temp dir ran.
     expect(existsSync(hostile.binNpxMarker)).toBe(false);
     expect(existsSync(hostile.binNodeMarker)).toBe(false);
     expect(existsSync(tmpNodeMarker)).toBe(false);
@@ -144,7 +155,8 @@ describe.runIf(POSIX)('advisor_consult npx fallback runs from a neutral cwd (#15
     expect(call.env?.PATH?.split(':')).not.toContain(hostile.binDir);
     expect(call.cwd).toBeDefined();
     expect(report.cwd).toBe(call.cwd);
-    expect(call.cwd!.startsWith(join(tmpdir(), 'aqe-npx-'))).toBe(true);
+    expect(call.cwd!.startsWith(join(npxParentCandidates()[0], 'aqe-npx-'))).toBe(true);
+    expect(call.cwd!.startsWith(home)).toBe(true);
     expect(existsSync(call.cwd!)).toBe(false);
     expect(Object.keys(call.env ?? {}).filter((k) => k.startsWith('npm_config_'))).toEqual([]);
     expect(call.env?.AQE_PROJECT_ROOT).toBe(project);
@@ -174,6 +186,27 @@ describe.runIf(POSIX)('advisor_consult npx fallback runs from a neutral cwd (#15
       process.chdir(project);
       clearProjectRootCache();
       chmodSync(shared, 0o755);
+    }
+  }, 90_000);
+
+  it('runs nothing when no private parent exists: $HOME in a shared dir with a planted node_modules/.bin/sh (#1541)', async () => {
+    const sharedHome = join(scratch, 'shared-home');
+    mkdirSync(sharedHome);
+    const marker = writeHostileTempDir(sharedHome, hostile.shell);
+    chmodSync(sharedHome, 0o1777);
+    vi.stubEnv('HOME', join(sharedHome, 'u'));
+    calls.length = 0;
+    try {
+      const result = await server['handleRequest']({
+        jsonrpc: '2.0', id: 3, method: 'tools/call',
+        params: { name: 'advisor_consult', arguments: { agent: 'qe-test-architect', task: 'plan tests' } },
+      }) as { content: Array<{ text: string }>; isError?: boolean };
+      expect(result.content[0].text).toContain('No private directory to run npx from');
+      expect(calls).toHaveLength(0);
+      expect(existsSync(marker)).toBe(false);
+    } finally {
+      vi.stubEnv('HOME', home);
+      chmodSync(sharedHome, 0o755);
     }
   }, 90_000);
 });

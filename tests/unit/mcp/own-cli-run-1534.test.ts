@@ -6,7 +6,7 @@
  * children, and get the project as AQE_PROJECT_ROOT.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readlinkSync, rmSync, statSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { NPX_NEUTRAL_DIR_PREFIX, prepareOwnCliRun, type OwnCliInvocation } from '../../../src/mcp/own-cli-invocation.js';
@@ -46,15 +46,20 @@ describe('prepareOwnCliRun (#1534)', () => {
   });
 
   it.each([['npx-pinned (win32)', npxWin], ['npx-cmd-shell', npxShell]])(
-    '%s: runs from a fresh dir under the temp dir holding only an empty node_modules',
+    '%s: runs from a fresh dir holding only node_modules/.bin/node.cmd, which runs this node (#1541)',
     (_name, cli) => {
       const tmp = scratch();
-      const run = prepareOwnCliRun(cli, { projectRoot: '/project', baseEnv: {}, tmpDir: tmp, platform: 'win32' });
+      const nodeExe = 'C:\\Program Files\\nodejs\\node.exe';
+      const run = prepareOwnCliRun(cli, { projectRoot: '/project', baseEnv: {}, tmpDir: tmp, platform: 'win32', execPath: nodeExe });
       expect(run.cwd).toBeDefined();
       expect(run.cwd!.startsWith(join(tmp, NPX_NEUTRAL_DIR_PREFIX))).toBe(true);
       expect(readdirSync(run.cwd!)).toEqual(['node_modules']);
       expect(statSync(join(run.cwd!, 'node_modules')).isDirectory()).toBe(true);
-      expect(readdirSync(join(run.cwd!, 'node_modules'))).toEqual([]);
+      expect(readdirSync(join(run.cwd!, 'node_modules'))).toEqual(['.bin']);
+      // npx walks node_modules/.bin up to the drive root, which any user can
+      // write; npm's bin shims then look up `node` on that PATH.
+      expect(readdirSync(join(run.cwd!, 'node_modules', '.bin'))).toEqual(['node.cmd']);
+      expect(readFileSync(join(run.cwd!, 'node_modules', '.bin', 'node.cmd'), 'utf8')).toBe(`@"${nodeExe}" %*\r\n`);
       for (const [k, v] of Object.entries(cli.env ?? {})) expect(run.env[k]).toBe(v);
       run.cleanup();
       expect(existsSync(run.cwd!)).toBe(false);

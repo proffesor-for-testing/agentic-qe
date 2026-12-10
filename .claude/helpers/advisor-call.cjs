@@ -27,19 +27,20 @@
  *
  * npx never runs from the user's project (#1534): npm would apply the
  * project's .npmrc (script-shell, registry, cache) and could run a local
- * node_modules/agentic-qe. It runs from a fresh directory under the OS temp
- * dir instead, without the npm_config_* variables npm exports to its children,
- * and gets the project as AQE_PROJECT_ROOT, resolved as the CLI would from
- * this cwd. On POSIX it also runs npm's npx-cli.js installed with this node
- * rather than `npx` from PATH, and drops node_modules/.bin from the child's
- * PATH, so a project's committed npx or node never runs (#1541).
+ * node_modules/agentic-qe. It runs from a fresh directory under a per-user
+ * parent no other user can write (#1541), without the npm_config_* variables
+ * npm exports to its children, and gets the project as AQE_PROJECT_ROOT,
+ * resolved as the CLI would from this cwd. On POSIX it also runs npm's
+ * npx-cli.js installed with this node rather than `npx` from PATH, and drops
+ * node_modules/.bin from the child's PATH, so a project's committed npx or
+ * node never runs (#1541).
  *
  * Exits 0 with JSON on success. On failure it prints error JSON whose `source`
  * says who failed:
  *   - "advisor-call": this helper. Exit 1 (bad arguments), 4 (no provider),
  *     6 (security agent without an allowed provider), 7 (Windows: npm's
- *     npx-cli.js not found next to node), 8 (no working directory for npx
- *     could be created under the temp dir), 124 (agentic-qe did not finish within
+ *     npx-cli.js not found next to node), 8 (no private working directory
+ *     for npx could be created), 124 (agentic-qe did not finish within
  *     the timeout and was killed; `timed_out: true`), 125 (agentic-qe was
  *     killed by a signal; `signal`).
  *   - "aqe-cli": agentic-qe ran and failed; exit_code is its own exit status.
@@ -51,7 +52,7 @@
 
 const { execFileSync } = require('child_process');
 const {
-  readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, existsSync, realpathSync, statSync, chmodSync, symlinkSync,
+  readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, existsSync, realpathSync, statSync, chmodSync, symlinkSync, readdirSync,
 } = require('fs');
 const { join, dirname, resolve, parse, relative, isAbsolute, delimiter } = require('path');
 const { tmpdir, homedir } = require('os');
@@ -326,15 +327,18 @@ function isHardStopDir(dir) {
 function isStickyWorldWritable(dir) {
   try { return !isWin && (statSync(dir).mode & 0o1002) === 0o1002; } catch { return false; }
 }
+const HOME = (() => { try { return homedir(); } catch { return ''; } })();
+// Per-user cache base (userScratchBase in src/kernel/shared-dirs.ts).
+function cacheBase() {
+  const xdg = process.env.XDG_CACHE_HOME;
+  return isWin ? (process.env.LOCALAPPDATA || join(HOME, 'AppData', 'Local'))
+    : process.platform === 'darwin' ? join(HOME, 'Library', 'Caches')
+      : (xdg && isAbsolute(xdg) ? xdg : join(HOME, '.cache'));
+}
 // Private per-user root standing in for a shared dir with no marker (ensureScratchRoot).
 function scratchRootFor(dir) {
   const key = require('crypto').createHash('sha256').update(canon(dir)).digest('hex').slice(0, 16);
-  const home = (() => { try { return homedir(); } catch { return ''; } })();
-  const xdg = process.env.XDG_CACHE_HOME;
-  const cacheBase = isWin ? (process.env.LOCALAPPDATA || join(home, 'AppData', 'Local'))
-    : process.platform === 'darwin' ? join(home, 'Library', 'Caches')
-      : (xdg && isAbsolute(xdg) ? xdg : join(home, '.cache'));
-  const preferred = join(cacheBase, 'agentic-qe', 'scratch', key);
+  const preferred = join(cacheBase(), 'agentic-qe', 'scratch', key);
   const uid = typeof process.getuid === 'function' ? String(process.getuid()) : 'user';
   const fallbackBase = join(tmpdir(), `agentic-qe-scratch-${uid}`);
   for (const target of [preferred, join(fallbackBase, key)]) {
@@ -376,22 +380,62 @@ function projectRootFor(start) {
   return scratch;
 }
 
+// #1541 (src/shared/npx-neutral-dir.ts): npx puts node_modules/.bin of its cwd
+// and of EVERY parent on the bin's PATH and starts the bin with `sh` from it,
+// so a cwd under a shared /tmp would run a planted /tmp/node_modules/.bin/sh.
+// The neutral dir goes under a per-user parent no other user can write, up to
+// the root; on Windows (whose drive root anyone can write) it also gets a
+// node.cmd running this node, which npm's bin shims find before the root's.
+function foreignWritableAncestor(dir) {
+  for (let d = dir; ; d = dirname(d)) {
+    let st;
+    try { st = statSync(d); } catch { return d; }
+    if ((st.uid !== process.getuid() && st.uid !== 0) || (st.mode & 0o002)
+      || ((st.mode & 0o020) && st.gid !== process.getgid())) return d;
+    if (dirname(d) === d) return undefined;
+  }
+}
+function ensureNpxParent() {
+  const candidates = isWin ? [join(cacheBase(), 'agentic-qe', 'npx')] : [...new Set([
+    join(cacheBase(), 'agentic-qe', 'npx'), join(process.env.XDG_CACHE_HOME || '.', 'agentic-qe', 'npx'),
+    ...(HOME ? [join(HOME, '.cache', 'agentic-qe', 'npx')] : []),
+    ...(isAbsolute(process.env.XDG_RUNTIME_DIR || '') ? [join(process.env.XDG_RUNTIME_DIR, 'agentic-qe-npx')] : []),
+  ])].filter((c) => isAbsolute(c));
+  const problems = [];
+  for (const candidate of candidates) {
+    try {
+      mkdirSync(candidate, { recursive: true, mode: 0o700 });
+      if (isWin) return candidate;
+      chmodSync(candidate, 0o700);
+      const real = realpathSync(candidate);
+      const bad = foreignWritableAncestor(real);
+      if (!bad) return real;
+      problems.push(`${candidate}: ${bad} is writable by other users`);
+    } catch (err) { problems.push(`${candidate}: ${err.message}`); }
+  }
+  throw new Error('no private directory to run npx from (npx puts node_modules/.bin of every parent on the PATH of what '
+    + `it runs): ${problems.join('; ') || 'no home directory'}. Set XDG_CACHE_HOME to a directory only you can write, `
+    + 'or install agentic-qe globally');
+}
+
 if (aqeBin !== 'aqe') {
   try {
-    neutralDir = mkdtempSync(join(tmpdir(), 'aqe-npx-'));
-    mkdirSync(join(neutralDir, 'node_modules'));
-    // #1541: npx puts node_modules/.bin of this dir and every parent (a shared
-    // /tmp included) on the package's PATH; its `#!/usr/bin/env node` must
-    // find this node first.
-    if (!isWin) {
-      mkdirSync(join(neutralDir, 'node_modules', '.bin'));
-      symlinkSync(process.execPath, join(neutralDir, 'node_modules', '.bin', 'node'));
+    const parent = ensureNpxParent();
+    for (const name of readdirSync(parent)) { // older than 1h: left by a killed run
+      const old = join(parent, name);
+      try { if (name.startsWith('aqe-npx-') && Date.now() - statSync(old).mtimeMs > 3600e3) rmSync(old, { recursive: true, force: true }); } catch {}
     }
+    neutralDir = mkdtempSync(join(parent, 'aqe-npx-'));
+    const bin = join(neutralDir, 'node_modules', '.bin');
+    mkdirSync(bin, { recursive: true });
+    if (!isWin) symlinkSync(process.execPath, join(bin, 'node'));
+    else if (/["%!^\u0000-\u001f\u007f]/.test(process.execPath)) throw new Error(`cannot write node.cmd for ${process.execPath}`);
+    else writeFileSync(join(bin, 'node.cmd'), `@"${process.execPath}" %*\r\n`);
   } catch (err) {
     removeNeutralDir();
     try { require('fs').unlinkSync(transcriptPath); } catch {}
     console.error(JSON.stringify({
-      error: `Cannot create a working directory for npx under ${tmpdir()}: ${err.message}`,
+      error: `Cannot create a working directory for npx: ${err.message}`,
       exit_code: 8,
       source: 'advisor-call',
     }));

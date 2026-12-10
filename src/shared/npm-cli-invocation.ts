@@ -69,7 +69,7 @@ export function nodeBundledNpmCli(
  * `call` would treat it as an escape.
  */
 // eslint-disable-next-line no-control-regex -- control characters are exactly what must be refused
-const CMD_UNSAFE = /["%!^\u0000-\u001f\u007f]/;
+export const CMD_UNSAFE = /["%!^\u0000-\u001f\u007f]/;
 
 /**
  * One cmd.exe command line `"<program>" "<arg>" ...` for `shell: true` on

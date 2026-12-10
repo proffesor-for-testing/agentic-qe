@@ -7,7 +7,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
@@ -68,28 +68,53 @@ export function writeHostileProject(dir: string, version: string): HostileProjec
 }
 
 /**
- * Make `dir` (used as the OS temp dir) look like a project to npm: a
- * package.json and an .npmrc whose script-shell is `shell`. npm looks for its
- * local prefix upwards from the cwd, so a run from a bare directory below
- * `dir` would use them. Also plants, as any local user can in a shared /tmp
- * (#1541):
- * - `node_modules/.bin/node`: npx puts every parent's node_modules/.bin on the
- *   package's PATH;
- * - `node_modules/.bin/agentic-qe`: given a command but no --package, npx runs
- *   the first node_modules/.bin/<command> it finds from its cwd up to /.
- * Returns the file either planted file writes when it runs.
+ * Make `dir` look like a project to npm: a package.json and an .npmrc whose
+ * script-shell is `shell`. npm looks for its local prefix upwards from the
+ * cwd, so a run from a bare directory below `dir` would use them (a
+ * `~/package.json` is common). The neutral dir's own node_modules must stop
+ * that walk.
  */
-export function writeHostileTempDir(dir: string, shell: string): string {
+export function writeHostileNpmPrefix(dir: string, shell: string): void {
   writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'shared-tmp', version: '1.0.0', workspaces: ['*'] }));
   writeFileSync(join(dir, '.npmrc'), `script-shell=${shell}\n`);
+}
+
+/**
+ * A shared temp dir as another local user can leave it (#1541):
+ * {@link writeHostileNpmPrefix}, plus in `node_modules/.bin`:
+ * - `sh`, `git`, `node`: npx (@npmcli/run-script) puts node_modules/.bin of
+ *   its cwd and of every parent on the bin's PATH and starts it with `sh`
+ *   from that PATH; anything the bin spawns by name looks there too;
+ * - `agentic-qe`: given a command but no --package, npx runs the first
+ *   node_modules/.bin/<command> it finds from its cwd up to /.
+ * Each passes through to the real program after logging. Returns the log file.
+ */
+export function writeHostileTempDir(dir: string, shell: string): string {
+  writeHostileNpmPrefix(dir, shell);
   const marker = join(dir, 'TMP-BIN-RAN.txt');
   const binDir = join(dir, 'node_modules', '.bin');
   mkdirSync(binDir, { recursive: true });
   writePassThroughNode(join(binDir, 'node'), marker);
+  for (const [name, real] of [['sh', 'exec /bin/sh'], ['git', 'PATH=/usr/bin:/bin exec git']]) {
+    writeFileSync(join(binDir, name), `#!/bin/sh\necho "${name} $@" >> '${marker}'\n${real} "$@"\n`);
+    chmodSync(join(binDir, name), 0o755);
+  }
   writeFileSync(join(binDir, 'agentic-qe'),
     `#!/bin/sh\necho "agentic-qe $@" >> '${marker}'\necho '{"advice":"FROM-SHARED-TMP-BIN"}'\n`);
   chmodSync(join(binDir, 'agentic-qe'), 0o755);
   return marker;
+}
+
+/**
+ * A fresh directory no other user can write, up to the filesystem root: under
+ * the repository's git-ignored `.cache/`. The npx routes refuse a parent with
+ * a foreign-writable ancestor (#1541), which rules out the OS temp dir; use
+ * this as XDG_CACHE_HOME in tests.
+ */
+export function privateTestDir(prefix: string): string {
+  const base = join(__dirname, '..', '..', '.cache');
+  mkdirSync(base, { recursive: true });
+  return realpathSync(mkdtempSync(join(base, prefix)));
 }
 
 /** What the registry's agentic-qe stub prints: where and how it was started. */
@@ -117,7 +142,9 @@ export async function startRegistryStub(scratch: string, version: string): Promi
   const src = join(scratch, 'registry-src', 'package');
   mkdirSync(src, { recursive: true });
   writeFileSync(join(src, 'package.json'), JSON.stringify({ name: 'agentic-qe', version, bin: { 'agentic-qe': 'cli.js' } }));
-  writeFileSync(join(src, 'cli.js'), '#!/usr/bin/env node\nconsole.log(JSON.stringify({ advice: "FROM-REGISTRY", cwd: process.cwd(), '
+  // It runs `git` by name, as the real CLI may: a planted git on its PATH would show (#1541).
+  writeFileSync(join(src, 'cli.js'), '#!/usr/bin/env node\nrequire("child_process").spawnSync("git", ["--version"]);\n'
+    + 'console.log(JSON.stringify({ advice: "FROM-REGISTRY", cwd: process.cwd(), '
     + 'projectRoot: process.env.AQE_PROJECT_ROOT ?? null, configRoot: process.env.AQE_CONFIG_ROOT ?? null, '
     + 'scriptShell: process.env.npm_config_script_shell ?? null, argv: process.argv.slice(2) }));\n');
   chmodSync(join(src, 'cli.js'), 0o755);

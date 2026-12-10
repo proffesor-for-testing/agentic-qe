@@ -19,6 +19,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { privateTestDir } from '../../fixtures/npx-hostile-project';
+
 const ROOT = resolve(__dirname, '..', '..', '..');
 const PLUGIN_SRC = join(ROOT, 'plugins', 'agentic-qe-fleet');
 const HELPER_SOURCE = 'assets/agents/v3/helpers/advisor-call.cjs';
@@ -79,8 +81,10 @@ describe('advisor helper in a plugin-only install (#1506)', () => {
     let argLog: string;
     let preload: string;
     let npxCli: string;
+    let privateCache: string;
 
     beforeAll(() => {
+      privateCache = privateTestDir('plugin-advisor-1506-');
       bin = join(scratch, 'bin');
       mkdirSync(bin);
       symlinkSync(process.execPath, join(bin, 'node'));
@@ -93,6 +97,10 @@ describe('advisor helper in a plugin-only install (#1506)', () => {
       npxCli = join(scratch, 'lib', 'node_modules', 'npm', 'bin', 'npx-cli.js');
     });
 
+    afterAll(() => {
+      rmSync(privateCache, { recursive: true, force: true });
+    });
+
     /** Run an agent's advisor command: `${CLAUDE_PLUGIN_ROOT}` expanded, cwd = the project. */
     function runAdvisor(agent: string, env: Record<string, string>) {
       const cmd = advisorCommand(join(pluginRoot, 'agents', `${agent}.md`))
@@ -103,7 +111,8 @@ describe('advisor helper in a plugin-only install (#1506)', () => {
         encoding: 'utf8',
         timeout: 30_000,
         // Only the stub dir and the system dirs: no real `aqe`, no inherited provider keys.
-        env: { PATH: `${bin}:/usr/bin:/bin`, HOME: scratch, NODE_OPTIONS: `--require ${preload}`, ...env },
+        // XDG_CACHE_HOME: the npx route needs a parent no other user can write (#1541).
+        env: { PATH: `${bin}:/usr/bin:/bin`, HOME: scratch, XDG_CACHE_HOME: privateCache, NODE_OPTIONS: `--require ${preload}`, ...env },
       });
     }
 
