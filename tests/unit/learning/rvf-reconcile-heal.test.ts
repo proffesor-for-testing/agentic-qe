@@ -27,7 +27,9 @@ vi.mock('../../../src/learning/real-embeddings.js', () => ({
   getActiveEmbeddingSpaceIdentity: () => ({ spaceId: ACTIVE }),
 }));
 
-import { createSQLitePatternStore, RVF_REINDEX_QUEUE_TABLE, type SQLitePatternStore } from '../../../src/learning/sqlite-persistence.js';
+import { createSQLitePatternStore, type SQLitePatternStore } from '../../../src/learning/sqlite-persistence.js';
+import { RVF_REINDEX_QUEUE_TABLE } from '../../../src/learning/rvf-reindex-queue.js';
+import { backfillEmptyRvfFromSqlite } from '../../../src/learning/rvf-reconcile.js';
 import { reconcileRvfWithSqlite } from '../../../src/learning/rvf-reconcile.js';
 import { createRvfStore, isRvfNativeAvailable, type RvfNativeAdapter } from '../../../src/integrations/ruvector/rvf-native-adapter.js';
 import type { QEPattern } from '../../../src/learning/qe-patterns.js';
@@ -76,23 +78,23 @@ describe.runIf(isRvfNativeAvailable())('RVF index polluted by the old backfill h
   it('before backfill-embeddings: the foreign vector leaves the index', () => {
     expect(topHit(FOREIGN_VEC)).toMatchObject({ id: 'F1', distance: expect.closeTo(0, 3) });
 
-    expect(reconcile()).toMatchObject({ purged: 1, missing: 0 });
+    expect(reconcile()).toMatchObject({ purgedOutsideSpace: 1, replaced: 0, missing: 0 });
 
     expect(rvf.has('F1')).toBe(false);
     expect(rvf.has('A1')).toBe(true);
-    expect(reconcile()).toMatchObject({ purged: 0, missing: 0, ingested: 0 });
+    expect(reconcile()).toMatchObject({ purgedOutsideSpace: 0, replaced: 0, missing: 0, ingested: 0 });
   });
 
   it('after backfill-embeddings: the relabelled id is replaced with its new vector', async () => {
     const backfill = await store.backfillEmbeddings();
     expect(backfill.processed).toBe(1);
 
-    expect(reconcile()).toMatchObject({ purged: 1, missing: 1, ingested: 1 });
+    expect(reconcile()).toMatchObject({ purgedOutsideSpace: 0, replaced: 1, missing: 1, ingested: 1 });
 
     expect(topHit(REEMBEDDED_VEC)).toMatchObject({ id: 'F1', distance: expect.closeTo(0, 3) });
     expect(topHit(FOREIGN_VEC)?.distance ?? Infinity).toBeGreaterThan(0.01);
     // The queue is drained: the next start does nothing.
-    expect(reconcile()).toMatchObject({ purged: 0, missing: 0, ingested: 0 });
+    expect(reconcile()).toMatchObject({ purgedOutsideSpace: 0, replaced: 0, missing: 0, ingested: 0 });
   });
 
   it('after a backfill by an earlier release (no queue yet): the first start queues and replaces it', async () => {
@@ -108,7 +110,7 @@ describe.runIf(isRvfNativeAvailable())('RVF index polluted by the old backfill h
     await store.initialize();
     expect(store.getRvfReindexQueue(10)).toEqual(['F1']);
 
-    expect(reconcile()).toMatchObject({ purged: 1, ingested: 1 });
+    expect(reconcile()).toMatchObject({ replaced: 1, ingested: 1 });
     expect(topHit(REEMBEDDED_VEC)).toMatchObject({ id: 'F1', distance: expect.closeTo(0, 3) });
     expect(store.getRvfReindexQueue(10)).toEqual([]);
 
@@ -117,5 +119,20 @@ describe.runIf(isRvfNativeAvailable())('RVF index polluted by the old backfill h
     store = createSQLitePatternStore({ dbPath, useUnified: false });
     await store.initialize();
     expect(store.getRvfReindexQueue(10)).toEqual([]);
+  });
+
+  it('an empty-index refill drains the queue for the ids it ingested', async () => {
+    const backfill = await store.backfillEmbeddings();
+    expect(backfill.processed).toBe(1);
+    expect(store.getRvfReindexQueue(10)).toEqual(['F1']);
+    rvf.close();
+    rmSync(join(dir, 'patterns.rvf'), { force: true });
+    rmSync(join(dir, 'patterns.rvf.idmap.json'), { force: true });
+    rvf = createRvfStore(join(dir, 'patterns.rvf'), DIM);
+
+    expect(backfillEmptyRvfFromSqlite(rvf, store, ACTIVE, 1000)).toMatchObject({ requested: 2, accepted: 2 });
+
+    expect(store.getRvfReindexQueue(10)).toEqual([]);
+    expect(reconcile()).toMatchObject({ purgedOutsideSpace: 0, replaced: 0, missing: 0, ingested: 0 });
   });
 });

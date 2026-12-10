@@ -36,6 +36,8 @@ import { recordPatternUsage } from './pattern-usage-recorder.js';
 import { MEASURED_USAGE_SQL, USAGE_RUN_SQL } from './usage-outcome.js';
 import { OBSERVED_ROUTING_OUTCOME_SQL } from '../routing/routing-outcomes-migration.js';
 import { legacyHookUsageColumnsSql } from './hook-outcome-provenance.js';
+import { RVF_REINDEX_QUEUE_TABLE, ensureRvfReindexQueueSchema } from './rvf-reindex-queue.js';
+export { RVF_REINDEX_QUEUE_TABLE, ensureRvfReindexQueueSchema } from './rvf-reindex-queue.js';
 
 /**
  * SQLite persistence configuration
@@ -1607,32 +1609,6 @@ export function ensurePatternEmbeddingSpaceSchema(db: DatabaseType): void {
     db.exec('ALTER TABLE qe_pattern_embeddings ADD COLUMN space_id TEXT');
   }
   db.exec('CREATE INDEX IF NOT EXISTS idx_qe_pattern_embeddings_space ON qe_pattern_embeddings(space_id)');
-}
-
-/** Ids whose SQLite vector changed after the RVF index took the old one (#1188). */
-export const RVF_REINDEX_QUEUE_TABLE = 'qe_rvf_reindex_queue';
-
-/**
- * Schema for the RVF re-index queue (#1188). `backfillEmbeddings()` rewrites
- * SQLite vectors only; the queue tells the next reconcile to replace the
- * index copy. When the table is first created, rows an earlier release
- * backfilled are queued once, because their index copy may be the vector
- * from before the backfill (another space or none). Idempotent.
- */
-export function ensureRvfReindexQueueSchema(db: DatabaseType): void {
-  const exists = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(RVF_REINDEX_QUEUE_TABLE);
-  if (exists) return;
-  db.transaction(() => {
-    db.exec(`CREATE TABLE IF NOT EXISTS ${RVF_REINDEX_QUEUE_TABLE} (
-      pattern_id TEXT PRIMARY KEY,
-      queued_at TEXT NOT NULL DEFAULT (datetime('now'))
-    )`);
-    const hasEmbeddings = (db.prepare("PRAGMA table_info('qe_pattern_embeddings')").all() as unknown[]).length > 0;
-    if (hasEmbeddings) {
-      db.exec(`INSERT OR IGNORE INTO ${RVF_REINDEX_QUEUE_TABLE} (pattern_id)
-        SELECT pattern_id FROM qe_pattern_embeddings WHERE model IN ('transformer-backfill', 'hash-backfill')`);
-    }
-  })();
 }
 
 /**

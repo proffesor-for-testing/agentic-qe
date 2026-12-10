@@ -93,6 +93,39 @@ describe('QEReasoningBank empty-index RVF backfill keeps to the active embedding
     expect(getRecentEmbeddings).toHaveBeenCalledWith(1000, ACTIVE);
   });
 
+  it('warns with the remedy when reconcile removes vectors from another or unrecorded space', async () => {
+    embeddingMocks.identity = { spaceId: ACTIVE };
+    const held = new Set(['active-space', 'unverified-null-space']);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const bank = Object.create(QEReasoningBank.prototype) as QEReasoningBank;
+    Object.assign(bank as unknown as Record<string, unknown>, {
+      patternStore: {
+        getStats: async () => ({ totalPatterns: 3 }),
+        getAdapter: () => ({
+          status: () => ({ totalVectors: held.size }),
+          has: (id: string) => held.has(id),
+          delete: (ids: string[]) => { ids.forEach((id) => held.delete(id)); return ids.length; },
+          ingest: vi.fn(),
+        }),
+      },
+      getSqliteStore: () => ({
+        getEmbeddingIdsInSpace: () => ['active-space'],
+        getEmbeddingsByIds: () => [],
+        getEmbeddingIdsOutsideSpace: () => ['other-model-space', 'unverified-null-space'],
+      }),
+    });
+    try {
+      await (bank as unknown as { loadPretrainedPatterns(): Promise<void> }).loadPretrainedPatterns();
+      expect(held.has('unverified-null-space')).toBe(false);
+      expect(bank.getLastVectorReconcile()).toMatchObject({ purgedOutsideSpace: 1, replaced: 0 });
+      const warned = warn.mock.calls.map((c) => String(c[0])).join('\n');
+      expect(warned).toContain('aqe learning backfill-embeddings');
+      expect(warned).toContain('"purgedOutsideSpace":1');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   describe('against a real SQLite store', () => {
     let dir: string;
     const savedLimit = process.env.AQE_RVF_BACKFILL_LIMIT;

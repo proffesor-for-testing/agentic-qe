@@ -268,7 +268,10 @@ export class QEReasoningBank implements IQEReasoningBank {
       const env = Number(process.env.AQE_RVF_BACKFILL_LIMIT);
       const limit = Number.isFinite(env) && env > 0 ? Math.floor(env) : 1000;
       const result = reconcileRvfWithSqlite(adapter, this.getSqliteStore(), spaceId, limit);
-      if (result.missing > 0 || result.purged > 0) {
+      if (result.purgedOutsideSpace > 0) {
+        // #1188: these vectors leave vector search until they are re-embedded.
+        logger.warn('Removed vectors from another or unrecorded embedding space from the RVF index; run `aqe learning backfill-embeddings` to re-embed and restore them', { ...result });
+      } else if (result.missing > 0 || result.replaced > 0) {
         logger.info('Reconciled RVF index with SQLite vectors', { ...result });
       }
       this.lastVectorReconcile = result;
