@@ -448,6 +448,7 @@ export class SQLitePatternStore {
   private ensureEmbeddingSpaceSchema(): void {
     if (!this.db) throw new Error('Database not initialized');
     ensurePatternEmbeddingSpaceSchema(this.db);
+    ensureRvfReindexQueueSchema(this.db);
   }
 
   private prepareStatements(): void {
@@ -843,13 +844,44 @@ export class SQLitePatternStore {
     }));
   }
 
-  /** Stored vectors with no recorded space or a space other than `spaceId` (#1188). */
+  /**
+   * Stored vectors with no recorded space or a space other than `spaceId` that
+   * `backfillEmbeddings()` would re-embed (#1188): same filter, so bench rows
+   * and vectors without a pattern row are not counted.
+   */
   countEmbeddingsOutsideSpace(spaceId: string): number {
     if (!this.db) throw new Error('Database not initialized');
-    const row = this.db.prepare(
-      'SELECT COUNT(*) AS count FROM qe_pattern_embeddings WHERE space_id IS NULL OR space_id <> ?',
-    ).get(spaceId) as { count: number };
+    const row = this.db.prepare(`
+      SELECT COUNT(*) AS count FROM qe_pattern_embeddings e
+        JOIN qe_patterns p ON p.id = e.pattern_id
+       WHERE (e.space_id IS NULL OR e.space_id <> ?) AND p.id NOT LIKE 'bench-%'
+    `).get(spaceId) as { count: number };
     return row.count;
+  }
+
+  /** Pattern ids whose stored vector has no recorded space or another space (#1188). */
+  getEmbeddingIdsOutsideSpace(spaceId: string): string[] {
+    if (!this.db) throw new Error('Database not initialized');
+    const rows = this.db.prepare(
+      'SELECT pattern_id FROM qe_pattern_embeddings WHERE space_id IS NULL OR space_id <> ?',
+    ).all(spaceId) as Array<{ pattern_id: string }>;
+    return rows.map(row => row.pattern_id);
+  }
+
+  /** Up to `limit` ids whose SQLite vector was rewritten after the RVF index took it (#1188). */
+  getRvfReindexQueue(limit: number): string[] {
+    if (!this.db) throw new Error('Database not initialized');
+    const cap = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 1000;
+    const rows = this.db.prepare(
+      `SELECT pattern_id FROM ${RVF_REINDEX_QUEUE_TABLE} ORDER BY queued_at, pattern_id LIMIT ?`,
+    ).all(cap) as Array<{ pattern_id: string }>;
+    return rows.map(row => row.pattern_id);
+  }
+
+  clearRvfReindexQueue(ids: string[]): void {
+    if (!this.db || ids.length === 0) return;
+    const stmt = this.db.prepare(`DELETE FROM ${RVF_REINDEX_QUEUE_TABLE} WHERE pattern_id = ?`);
+    this.db.transaction(() => { for (const id of ids) stmt.run(id); })();
   }
 
   getEmbeddingSpaceDiagnostics(activeSpaceId = getActiveEmbeddingSpaceIdentity()?.spaceId ?? null): EmbeddingSpaceDiagnostics {
@@ -1419,6 +1451,11 @@ export class SQLitePatternStore {
 
       // Insert computed embeddings in a sync transaction
       const embeddingTag = method === 'transformer' ? 'transformer-backfill' : 'hash-backfill';
+      // #1188: the RVF index may still hold the old vector under this id;
+      // reconcile only adds missing ids, so queue a replace.
+      const queueReindex = this.db!.prepare(
+        `INSERT OR IGNORE INTO ${RVF_REINDEX_QUEUE_TABLE} (pattern_id) VALUES (?)`,
+      );
       const insertBatch = this.db!.transaction(() => {
         for (let j = 0; j < textsWithIds.length; j++) {
           try {
@@ -1429,6 +1466,7 @@ export class SQLitePatternStore {
             }
             const buffer = Buffer.from(new Float32Array(embedding).buffer);
             insertEmbedding.run(textsWithIds[j].id, buffer, dimension, embeddingTag, activeSpaceId);
+            queueReindex.run(textsWithIds[j].id);
             processed++;
           } catch (e) {
             errors++;
@@ -1569,6 +1607,32 @@ export function ensurePatternEmbeddingSpaceSchema(db: DatabaseType): void {
     db.exec('ALTER TABLE qe_pattern_embeddings ADD COLUMN space_id TEXT');
   }
   db.exec('CREATE INDEX IF NOT EXISTS idx_qe_pattern_embeddings_space ON qe_pattern_embeddings(space_id)');
+}
+
+/** Ids whose SQLite vector changed after the RVF index took the old one (#1188). */
+export const RVF_REINDEX_QUEUE_TABLE = 'qe_rvf_reindex_queue';
+
+/**
+ * Schema for the RVF re-index queue (#1188). `backfillEmbeddings()` rewrites
+ * SQLite vectors only; the queue tells the next reconcile to replace the
+ * index copy. When the table is first created, rows an earlier release
+ * backfilled are queued once, because their index copy may be the vector
+ * from before the backfill (another space or none). Idempotent.
+ */
+export function ensureRvfReindexQueueSchema(db: DatabaseType): void {
+  const exists = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(RVF_REINDEX_QUEUE_TABLE);
+  if (exists) return;
+  db.transaction(() => {
+    db.exec(`CREATE TABLE IF NOT EXISTS ${RVF_REINDEX_QUEUE_TABLE} (
+      pattern_id TEXT PRIMARY KEY,
+      queued_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`);
+    const hasEmbeddings = (db.prepare("PRAGMA table_info('qe_pattern_embeddings')").all() as unknown[]).length > 0;
+    if (hasEmbeddings) {
+      db.exec(`INSERT OR IGNORE INTO ${RVF_REINDEX_QUEUE_TABLE} (pattern_id)
+        SELECT pattern_id FROM qe_pattern_embeddings WHERE model IN ('transformer-backfill', 'hash-backfill')`);
+    }
+  })();
 }
 
 /**

@@ -268,7 +268,7 @@ export class QEReasoningBank implements IQEReasoningBank {
       const env = Number(process.env.AQE_RVF_BACKFILL_LIMIT);
       const limit = Number.isFinite(env) && env > 0 ? Math.floor(env) : 1000;
       const result = reconcileRvfWithSqlite(adapter, this.getSqliteStore(), spaceId, limit);
-      if (result.missing > 0) {
+      if (result.missing > 0 || result.purged > 0) {
         logger.info('Reconciled RVF index with SQLite vectors', { ...result });
       }
       this.lastVectorReconcile = result;

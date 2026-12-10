@@ -16,9 +16,14 @@ export interface RvfReconcileSource {
   getEmbeddingIdsInSpace(spaceId: string, options?: { ordered?: boolean }): string[];
   /** Stored vectors for `ids`. */
   getEmbeddingsByIds(ids: string[]): Array<{ patternId: string; embedding: number[] }>;
+  /** #1188: ids whose stored vector has no recorded space or another space. */
+  getEmbeddingIdsOutsideSpace?(spaceId: string): string[];
+  /** #1188: up to `limit` ids whose SQLite vector was rewritten after the index took it. */
+  getRvfReindexQueue?(limit: number): string[];
+  clearRvfReindexQueue?(ids: string[]): void;
 }
 
-export type RvfReconcileTarget = Pick<RvfNativeAdapter, 'ingest'> & Partial<Pick<RvfNativeAdapter, 'has'>>;
+export type RvfReconcileTarget = Pick<RvfNativeAdapter, 'ingest'> & Partial<Pick<RvfNativeAdapter, 'has' | 'delete'>>;
 
 export interface RvfReconcileResult {
   /** SQLite vectors in the active space that the index did not hold. */
@@ -27,6 +32,12 @@ export interface RvfReconcileResult {
   rejected: number;
   /** True when `missing` exceeded `limit` and the rest waits for a later pass. */
   capped: boolean;
+  /**
+   * #1188: index entries removed because SQLite holds that id outside the
+   * active space, or because its SQLite vector was rewritten (re-ingested
+   * below as missing when it is in the active space).
+   */
+  purged: number;
 }
 
 /**
@@ -41,8 +52,10 @@ export function reconcileRvfWithSqlite(
   activeSpaceId: string,
   limit: number,
 ): RvfReconcileResult {
-  const none: RvfReconcileResult = { missing: 0, ingested: 0, rejected: 0, capped: false };
-  if (typeof adapter.has !== 'function') return none;
+  if (typeof adapter.has !== 'function') return { missing: 0, ingested: 0, rejected: 0, capped: false, purged: 0 };
+  const cap = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 1000;
+  const purged = purgeStaleVectors(adapter, sqlite, activeSpaceId, cap);
+  const none: RvfReconcileResult = { missing: 0, ingested: 0, rejected: 0, capped: false, purged };
 
   // Cheap no-op path first: an unordered id scan + has() per id. The ordered
   // (join + sort) query runs only when one pass cannot ingest everything and
@@ -51,7 +64,6 @@ export function reconcileRvfWithSqlite(
   let missingIds = missing(sqlite.getEmbeddingIdsInSpace(activeSpaceId));
   if (missingIds.length === 0) return none;
 
-  const cap = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 1000;
   if (missingIds.length > cap) {
     missingIds = missing(sqlite.getEmbeddingIdsInSpace(activeSpaceId, { ordered: true }));
   }
@@ -61,7 +73,31 @@ export function reconcileRvfWithSqlite(
     .filter(({ embedding }) => embedding && embedding.length > 0)
     .map(({ patternId, embedding }) => ({ id: patternId, vector: new Float32Array(embedding) }));
   const { accepted, rejected } = vectors.length > 0 ? adapter.ingest(vectors) : { accepted: 0, rejected: 0 };
-  return { missing: missingIds.length, ingested: accepted, rejected, capped: missingIds.length > cap };
+  return { missing: missingIds.length, ingested: accepted, rejected, capped: missingIds.length > cap, purged };
+}
+
+/**
+ * #1188: an index filled by the old unfiltered backfill keeps vectors from
+ * another space, and reconcile never replaces an id the index already holds.
+ * Remove (a) held ids that SQLite records outside the active space and (b)
+ * held ids queued because their SQLite vector was rewritten. Ids in (b) that
+ * are in the active space are then missing and re-ingested by the caller.
+ * Cost per start: one id scan of foreign rows, one queue read (normally
+ * empty), and a has() lookup per id. Needs `delete()`; skipped otherwise.
+ */
+function purgeStaleVectors(
+  adapter: RvfReconcileTarget,
+  sqlite: RvfReconcileSource,
+  activeSpaceId: string,
+  cap: number,
+): number {
+  if (typeof adapter.delete !== 'function' || typeof adapter.has !== 'function') return 0;
+  const queued = sqlite.getRvfReindexQueue?.(cap) ?? [];
+  const candidates = [...(sqlite.getEmbeddingIdsOutsideSpace?.(activeSpaceId) ?? []), ...queued];
+  const stale = [...new Set(candidates.filter((id) => adapter.has!(id)))];
+  const purged = stale.length > 0 ? adapter.delete(stale) : 0;
+  if (queued.length > 0) sqlite.clearRvfReindexQueue?.(queued);
+  return purged;
 }
 
 /** SQLite reads used by the empty-index backfill (#1188). */

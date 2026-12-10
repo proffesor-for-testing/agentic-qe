@@ -44,7 +44,7 @@ describe('reconcileRvfWithSqlite (#981 review B2)', () => {
 
     const result = reconcileRvfWithSqlite(adapter, sqlite, 'space-a', 1000);
 
-    expect(result).toEqual({ missing: 2, ingested: 2, rejected: 0, capped: false });
+    expect(result).toEqual({ missing: 2, ingested: 2, rejected: 0, capped: false, purged: 0 });
     const ingested = adapter.ingest.mock.calls[0][0] as Array<{ id: string; vector: Float32Array }>;
     expect(ingested.map((e) => e.id)).toEqual(['backfilled-1', 'backfilled-2']);
     expect(ingested[0].vector).toBeInstanceOf(Float32Array);
@@ -53,7 +53,7 @@ describe('reconcileRvfWithSqlite (#981 review B2)', () => {
   it('is a no-op when the index already holds every vector (idempotent), using only the cheap unordered scan', () => {
     const adapter = { has: () => true, ingest: vi.fn() };
     const sqlite = fakeSqlite([{ patternId: 'a', spaceId: 's', embedding: vec(1) }]);
-    expect(reconcileRvfWithSqlite(adapter, sqlite, 's', 1000)).toEqual({ missing: 0, ingested: 0, rejected: 0, capped: false });
+    expect(reconcileRvfWithSqlite(adapter, sqlite, 's', 1000)).toEqual({ missing: 0, ingested: 0, rejected: 0, capped: false, purged: 0 });
     expect(adapter.ingest).not.toHaveBeenCalled();
     // round 2b: the join + ORDER BY query is not run on the per-open no-op path
     expect(sqlite.getEmbeddingIdsInSpace).toHaveBeenCalledTimes(1);
@@ -66,15 +66,62 @@ describe('reconcileRvfWithSqlite (#981 review B2)', () => {
     const rows = Array.from({ length: 5 }, (_, i) => ({ patternId: `p${i}`, spaceId: 's', embedding: vec(i) }));
     const sqlite = fakeSqlite(rows);
     const result = reconcileRvfWithSqlite(adapter, sqlite, 's', 2);
-    expect(result).toEqual({ missing: 5, ingested: 2, rejected: 0, capped: true });
+    expect(result).toEqual({ missing: 5, ingested: 2, rejected: 0, capped: true, purged: 0 });
     // Only when a pass is capped does it ask for most-recently-used order.
     expect(sqlite.getEmbeddingIdsInSpace).toHaveBeenLastCalledWith('s', { ordered: true });
+  });
+
+  it('removes held ids that SQLite records outside the active space (#1188)', () => {
+    const held = new Set(['active', 'foreign-held']);
+    const adapter = {
+      has: vi.fn((id: string) => held.has(id)),
+      delete: vi.fn((ids: string[]) => { ids.forEach((id) => held.delete(id)); return ids.length; }),
+      ingest: vi.fn(),
+    };
+    const sqlite = {
+      ...fakeSqlite([{ patternId: 'active', spaceId: 's', embedding: vec(1) }]),
+      getEmbeddingIdsOutsideSpace: () => ['foreign-held', 'foreign-not-held', 'null-space-not-held'],
+    };
+    expect(reconcileRvfWithSqlite(adapter, sqlite, 's', 1000)).toEqual({ missing: 0, ingested: 0, rejected: 0, capped: false, purged: 1 });
+    expect(adapter.delete).toHaveBeenCalledWith(['foreign-held']);
+    expect(adapter.ingest).not.toHaveBeenCalled();
+  });
+
+  it('replaces held ids queued for re-index and clears the queue (#1188)', () => {
+    const held = new Set(['relabelled', 'untouched']);
+    const adapter = {
+      has: vi.fn((id: string) => held.has(id)),
+      delete: vi.fn((ids: string[]) => { ids.forEach((id) => held.delete(id)); return ids.length; }),
+      ingest: vi.fn((entries: Array<{ id: string }>) => ({ accepted: entries.length, rejected: 0 })),
+    };
+    const clearRvfReindexQueue = vi.fn();
+    const sqlite = {
+      ...fakeSqlite([
+        { patternId: 'relabelled', spaceId: 's', embedding: vec(1) },
+        { patternId: 'untouched', spaceId: 's', embedding: vec(2) },
+      ]),
+      getRvfReindexQueue: vi.fn(() => ['relabelled', 'queued-not-held']),
+      clearRvfReindexQueue,
+    };
+    expect(reconcileRvfWithSqlite(adapter, sqlite, 's', 1000)).toEqual({ missing: 1, ingested: 1, rejected: 0, capped: false, purged: 1 });
+    expect(adapter.delete).toHaveBeenCalledWith(['relabelled']);
+    expect(adapter.ingest.mock.calls[0][0].map((e: { id: string }) => e.id)).toEqual(['relabelled']);
+    expect(sqlite.getRvfReindexQueue).toHaveBeenCalledWith(1000);
+    expect(clearRvfReindexQueue).toHaveBeenCalledWith(['relabelled', 'queued-not-held']);
+  });
+
+  it('does not purge through an adapter without delete()', () => {
+    const adapter = { has: () => true, ingest: vi.fn() };
+    const sqlite = { ...fakeSqlite([]), getEmbeddingIdsOutsideSpace: vi.fn(() => ['x']), clearRvfReindexQueue: vi.fn() };
+    expect(reconcileRvfWithSqlite(adapter, sqlite, 's', 1000).purged).toBe(0);
+    expect(sqlite.getEmbeddingIdsOutsideSpace).not.toHaveBeenCalled();
+    expect(sqlite.clearRvfReindexQueue).not.toHaveBeenCalled();
   });
 
   it('does nothing without a has() probe (cannot tell what the index holds)', () => {
     const adapter = { ingest: vi.fn() };
     const result = reconcileRvfWithSqlite(adapter, fakeSqlite([{ patternId: 'a', spaceId: 's', embedding: vec(1) }]), 's', 1000);
-    expect(result).toEqual({ missing: 0, ingested: 0, rejected: 0, capped: false });
+    expect(result).toEqual({ missing: 0, ingested: 0, rejected: 0, capped: false, purged: 0 });
     expect(adapter.ingest).not.toHaveBeenCalled();
   });
 

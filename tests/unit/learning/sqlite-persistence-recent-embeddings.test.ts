@@ -150,6 +150,9 @@ describe('SQLitePatternStore.getRecentEmbeddings()', () => {
     }
     const legacy = makePattern('legacy', 0);
     store.storePattern(legacy, legacy.embedding, 'active');
+    // backfillEmbeddings() never re-embeds bench rows, so they are not counted.
+    const bench = makePattern('bench-1', 0);
+    store.storePattern(bench, bench.embedding, 'other');
 
     const raw = new Database(dbPath);
     raw.prepare('UPDATE qe_pattern_embeddings SET space_id = NULL WHERE pattern_id = ?').run('legacy');
