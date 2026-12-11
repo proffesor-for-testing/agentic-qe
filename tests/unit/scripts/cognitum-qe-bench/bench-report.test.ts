@@ -172,7 +172,7 @@ describe('#1529 stable test identity through the bench entry point', { timeout: 
   it('exports typed dispositions, keeps the qualified denominators and support, and regrades the frozen rows', async () => {
     const client = adversarialClient();
     const report = await runBench({ tasks: [makeTestGenerationTask()], policies: ['p1', 'p2'], client, mode: 'stub', keepCompletions: true });
-    expect(report).toMatchObject({ schemaVersion: 'cognitum-qe.v3', graders: { mutation: MUTATION_GRADER_REVISION } });
+    expect(report).toMatchObject({ schemaVersion: 'cognitum-qe.v4', graders: { mutation: MUTATION_GRADER_REVISION } });
     const entry: TaskEntry = report.perTask[0];
     assertConservation(entry);
     expect(entry.counts).toEqual({ assigned: 5, qualified: 5, excluded: 0, controls: 0 });

@@ -129,8 +129,9 @@ describe('#1576 review: names the suite declares itself are not hooks', () => {
 describe('#1576 review: regrade shows what the lifecycle gate changed (real children)', { timeout: 120_000 }, () => {
   it('the legacy column is ungated, so the gated row is a changed row with a typed transition and per-policy count', () => {
     const r = regradeCompletions({ samples: [CLAMP], completions: [
-      { sampleId: 'clamp', policy: 'hook', text: fence(`afterEach(() => { expect(clamp(4,0,10)).toBe(999); });\n${BASE}`) },
-      { sampleId: 'clamp', policy: 'plain', text: fence(BASE) },
+      // #1525: a row without costUsd is unpriced and withholds the pick, so both carry a cost.
+      { sampleId: 'clamp', policy: 'hook', text: fence(`afterEach(() => { expect(clamp(4,0,10)).toBe(999); });\n${BASE}`), costUsd: 0.001 },
+      { sampleId: 'clamp', policy: 'plain', text: fence(BASE), costUsd: 0.002 },
     ] });
     const hook = r.rows.find((x: { policy: string }) => x.policy === 'hook');
     expect(hook.legacy).toMatchObject({ outcome: 'scored', score: 1, killed: 4 });

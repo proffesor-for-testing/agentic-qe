@@ -423,7 +423,7 @@ export async function gradeByJudge({ output, sample, judge }) {
   let score = 0, wsum = 0;
   for (const r of rubric) { score += (parsed.scores[r.name] ?? 0) * r.weight; wsum += r.weight; }
   score = wsum ? score / wsum : 0;
-  return { pass: score >= (sample.bar ?? 0.7) ? 1 : 0, score, detail: parsed.comment || '', provenance: PROVENANCE.judge, ran: true, judgeCost: res.priceUsd ?? 0 };
+  return { pass: score >= (sample.bar ?? 0.7) ? 1 : 0, score, detail: parsed.comment || '', provenance: PROVENANCE.judge, ran: true, judgeCost: typeof res.priceUsd === 'number' ? res.priceUsd : null };
 }
 
 // --- helpers ---------------------------------------------------------------

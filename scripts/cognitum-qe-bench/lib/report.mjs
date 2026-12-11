@@ -19,15 +19,30 @@
 // unmatched_registration / ambiguous_registration dispositions (no kill credit).
 // Row conservation and the qualified-mutant denominator are unchanged from v2.
 // v2 records stay readable, marked with the index+name join they were graded by.
-export const SCHEMA_VERSION = 'cognitum-qe.v3';
+//
+// cognitum-qe.v4 (#1525) keeps unknown cost unknown. A call without a price
+// receipt has `priceUsd: null` and a `receipt` disposition; a row, policy or run
+// with any unpriced call has `costUsd`/`totalCostUsd: null` next to its
+// `knownCostUsd` subtotal and `unpricedCalls`. Every call carries its `role`
+// (candidate, escalation, grader). The run carries a `spend` block (the ledger
+// summary, reconciliation and entries) and `overall` gains the stop reason and
+// cap overrun. v3 records stay readable with a note: they stored a missing
+// receipt as $0, so their cost comparisons may be wrong.
+export const SCHEMA_VERSION = 'cognitum-qe.v4';
 export const LEGACY_SCHEMA_VERSIONS = Object.freeze(['cognitum-qe.v1']);
-export const PRIOR_SCHEMA_VERSIONS = Object.freeze(['cognitum-qe.v2']);
+export const PRIOR_SCHEMA_VERSIONS = Object.freeze(['cognitum-qe.v2', 'cognitum-qe.v3']);
+const INDEX_NAME_SCHEMA_VERSIONS = Object.freeze(['cognitum-qe.v2']);
 export const INDEX_NAME_JOIN = 'index-name';
 
 export const UNAVAILABLE = Object.freeze({
   notAttemptedBudgetCap: 'not_attempted:budget_cap',
   modelCallFailed: 'model_call_failed',
+  budgetStop: 'budget_stop', // #1525: a P3 escalation was refused before dispatch
 });
+
+/** A row's cost: known (a number, billed zero included) or unknown (null). Rows without a cost field are unknown. */
+const rowCost = (r) => (typeof r.costUsd === 'number' && Number.isFinite(r.costUsd) ? r.costUsd : null);
+const rowKnown = (r) => rowCost(r) ?? (typeof r.knownCostUsd === 'number' ? r.knownCostUsd : 0);
 
 /**
  * Aggregate one policy's rows for one task.
@@ -42,8 +57,13 @@ export function aggregate(rows, { qualified, notAttempted = 0 }) {
   const scored = scoredRows.length;
   const passes = scoredRows.filter((r) => r.pass).length;
   const passRate = scored ? passes / scored : null;
-  const totalCost = rows.reduce((s, r) => s + (r.costUsd || 0), 0);
-  const avgCost = rows.length ? totalCost / rows.length : 0;
+  // #1525: one unpriced row makes the total unknown; the known subtotal stays visible.
+  const knownCost = rows.reduce((s, r) => s + rowKnown(r), 0);
+  const unpricedRows = rows.filter((r) => rowCost(r) == null).length;
+  const unpricedCalls = rows.reduce((s, r) => s + (rowCost(r) == null ? (r.unpricedCalls ?? 1) : 0), 0);
+  const costComplete = unpricedRows === 0;
+  const totalCost = costComplete ? knownCost : null;
+  const avgCost = !rows.length ? 0 : (costComplete ? totalCost / rows.length : null);
   const lat = rows.map((r) => r.latencyMs || 0).sort((a, b) => a - b);
   const p = (q) => (lat.length ? lat[Math.min(lat.length - 1, Math.floor(q * lat.length))] : 0);
   const mean = (xs) => (xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : null);
@@ -55,9 +75,9 @@ export function aggregate(rows, { qualified, notAttempted = 0 }) {
     avgScore: mean(scoredRows.filter((r) => typeof r.score === 'number').map((r) => r.score)),
     avgValidity: mean(scoredRows.filter((r) => typeof r.validity === 'number').map((r) => r.validity)),
     emissionRate: emittable.length ? emittable.filter((r) => r.emitted).length / emittable.length : null,
-    totalCostUsd: totalCost, avgCostUsd: avgCost,
-    costPer1kPasses: passes ? (totalCost / passes) * 1000 : null,
-    usdPerQuality: passRate ? avgCost / passRate : null,
+    totalCostUsd: totalCost, avgCostUsd: avgCost, knownCostUsd: knownCost, unpricedCalls, costComplete,
+    costPer1kPasses: passes && costComplete ? (totalCost / passes) * 1000 : null,
+    usdPerQuality: passRate && costComplete ? avgCost / passRate : null,
     latencyMs: { p50: p(0.5), p95: p(0.95) },
     escalationRate: rows.length ? rows.filter((r) => r.escalated).length / rows.length : 0,
   };
@@ -72,6 +92,12 @@ export function aggregate(rows, { qualified, notAttempted = 0 }) {
  * counts unique sample IDs while averages count rows, so a repeated scored key
  * would silently reweight that sample. Such input is never picked from: the
  * result is "inconclusive" with policy null and the repeated keys listed.
+ *
+ * #1525: an unpriced row (costUsd null) is never ranked as cheap. A priced
+ * policy is named cheapest only when its cost is below every unpriced clearing
+ * policy's known subtotal (costs are never negative); otherwise the pick is
+ * withheld (policy null, `costIncomplete` lists the unpriced policies). Pass
+ * rates stay in `onSupport`.
  * @param {Record<string, { qualified:number, scored:number, rows: object[] }>} perPolicy
  */
 export function paretoPick(perPolicy, bar) {
@@ -102,11 +128,23 @@ export function paretoPick(perPolicy, bar) {
   const supportSet = new Set(support);
   const onSupport = names.map((p) => {
     const rows = perPolicy[p].rows.filter((r) => r.scored && supportSet.has(r.sampleId));
-    return [p, { passRate: rows.filter((r) => r.pass).length / rows.length, avgCostUsd: rows.reduce((s, r) => s + (r.costUsd || 0), 0) / rows.length }];
+    const known = rows.reduce((s, r) => s + rowKnown(r), 0) / rows.length;
+    const unpriced = rows.filter((r) => rowCost(r) == null).length;
+    return [p, { passRate: rows.filter((r) => r.pass).length / rows.length, avgCostUsd: unpriced ? null : known, knownAvgCostUsd: known, unpricedRows: unpriced }];
   });
-  const clears = onSupport.filter(([, a]) => a.passRate >= bar).sort((x, y) => x[1].avgCostUsd - y[1].avgCostUsd);
-  const chosen = clears.length ? clears[0] : onSupport.slice().sort((x, y) => y[1].passRate - x[1].passRate)[0];
+  const clears = onSupport.filter(([, a]) => a.passRate >= bar);
+  const priced = clears.filter(([, a]) => a.avgCostUsd != null).sort((x, y) => x[1].avgCostUsd - y[1].avgCostUsd);
+  const unpricedClears = clears.filter(([, a]) => a.avgCostUsd == null);
   const complete = support.length === qualified;
+  if (unpricedClears.length && (!priced.length || unpricedClears.some(([, a]) => !(priced[0][1].avgCostUsd < a.knownAvgCostUsd)))) {
+    const costIncomplete = unpricedClears.map(([p]) => p);
+    return {
+      status: 'inconclusive', policy: null, clearedBar: true, bar, support: support.length, qualified, onSupport: Object.fromEntries(onSupport),
+      reason: `cheapest policy not established: ${costIncomplete.join(', ')} clear the bar with unpriced receipts on the shared support${complete ? '' : `; only ${support.length}/${qualified} qualified samples scored by every policy`}`,
+      costIncomplete, pairs,
+    };
+  }
+  const chosen = clears.length ? priced[0] : onSupport.slice().sort((x, y) => y[1].passRate - x[1].passRate)[0];
   return {
     status: complete ? 'conclusive' : 'inconclusive', policy: chosen[0], clearedBar: clears.length > 0, bar,
     support: support.length, qualified, onSupport: Object.fromEntries(onSupport),
@@ -120,9 +158,11 @@ export function readReport(report) {
   const v = report?.schemaVersion;
   if (v === SCHEMA_VERSION) return { ...report, legacy: false };
   if (PRIOR_SCHEMA_VERSIONS.includes(v)) {
+    const costNote = `${v} record: a call without a price receipt was stored as $0 and the cap was only checked between samples (#1525). Its cost totals and cheapest-policy picks may be wrong; quality verdicts are unaffected.`;
+    if (!INDEX_NAME_SCHEMA_VERSIONS.includes(v)) return { ...report, legacy: false, notes: [...(report.notes || []), costNote] };
     return {
       ...report, legacy: false, graders: { ...(report.graders || {}), mutation: INDEX_NAME_JOIN },
-      notes: [...(report.notes || []), `${v} record: test-generation kills were joined by registration index + display name, so a kill may come from a test body that never passed on the reference (#1529). Regrade the frozen completions before comparing with ${SCHEMA_VERSION}.`],
+      notes: [...(report.notes || []), costNote, `${v} record: test-generation kills were joined by registration index + display name, so a kill may come from a test body that never passed on the reference (#1529). Regrade the frozen completions before comparing with ${SCHEMA_VERSION}.`],
     };
   }
   if (!LEGACY_SCHEMA_VERSIONS.includes(v)) throw new Error(`unsupported cognitum-qe report schemaVersion: ${v}`);

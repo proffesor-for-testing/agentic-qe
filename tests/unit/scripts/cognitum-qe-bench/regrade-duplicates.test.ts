@@ -58,7 +58,8 @@ const VARIANTS: Record<string, (rows: Completion[]) => Completion[]> = {
 function toReport(rows: Completion[]) {
   const perPolicy: Record<string, { rows: Array<{ sampleId: string; completion: string; costUsd: number }> }> = {};
   for (const c of rows) (perPolicy[c.policy as string] ??= { rows: [] }).rows.push({ sampleId: c.sampleId, completion: c.text, costUsd: c.costUsd ?? 0 });
-  return { schemaVersion: 'cognitum-qe.v3', perTask: [{ task: 'test-generation', perPolicy }] };
+  // v4: a pre-v4 record's costs are unpriced lower bounds (#1525), which would withhold every pick here.
+  return { schemaVersion: 'cognitum-qe.v4', perTask: [{ task: 'test-generation', perPolicy }] };
 }
 
 const weakPasses = (r: Result) => r.rows.filter((x) => x.policy === 'weak' && !x.skipped && x.current.pass).length;

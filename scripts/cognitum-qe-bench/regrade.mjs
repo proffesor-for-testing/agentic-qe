@@ -14,7 +14,7 @@
 // the input: exit 2, a diagnostic naming the rows, and no pick.
 import { readFileSync } from 'node:fs';
 import { makeTestGenerationTask, FIXTURES } from './corpus/test-generation.mjs';
-import { regradeCompletions, frozenCompletions, completionsFromArray, completionsFromReport, RegradeInputError } from './lib/regrade.mjs';
+import { regradeCompletions, frozenCompletions, completionsFromArray, completionsFromReport, reportCostWarning, invalidCosts, RegradeInputError } from './lib/regrade.mjs';
 
 const argv = process.argv.slice(2);
 const opt = (n) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : null; };
@@ -24,7 +24,12 @@ const source = opt('--report') ?? opt('--completions') ?? 'built-in frozen set';
 
 function loadCompletions() {
   const report = opt('--report');
-  if (report) return completionsFromReport(JSON.parse(readFileSync(report, 'utf8')));
+  if (report) {
+    const rec = JSON.parse(readFileSync(report, 'utf8'));
+    const warning = reportCostWarning(rec); // stderr, so a --json stdout stays parseable
+    if (warning) console.error(`⚠ ${warning}`);
+    return completionsFromReport(rec);
+  }
   const file = opt('--completions');
   if (file) return completionsFromArray(JSON.parse(readFileSync(file, 'utf8')));
   return frozenCompletions(FIXTURES);
@@ -34,7 +39,10 @@ const task = makeTestGenerationTask();
 const samples = task.qualify(task.samples).filter((q) => q.qualified).map((q) => q.sample);
 let result;
 try {
-  result = regradeCompletions({ samples, completions: loadCompletions() });
+  const completions = loadCompletions();
+  // #1525: a negative, non-finite or non-numeric cost is unpriced, never cheap. stderr keeps --json stdout clean.
+  for (const b of invalidCosts(completions)) console.error(`⚠ ${b.source}: ${b.field} ${JSON.stringify(b.value)} is not a finite number >= 0; read as unpriced (#1525)`);
+  result = regradeCompletions({ samples, completions });
 } catch (e) {
   if (!(e instanceof RegradeInputError)) throw e;
   if (asJson) console.log(JSON.stringify({ status: 'rejected', code: e.code, source, message: e.message, duplicates: e.duplicates, problems: e.problems }, null, 2));

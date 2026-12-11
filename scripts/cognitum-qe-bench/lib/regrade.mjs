@@ -20,7 +20,7 @@
 // outcome transition is counted in `summary.outcomeTransitions`, and the summary
 // reports `unsupportedLifecycle` rows overall and per policy.
 import { executeMutationSuite, scoreMutationExecution, JOIN, MUTATION_GRADER_REVISION } from './grade.mjs';
-import { paretoPick } from './report.mjs';
+import { paretoPick, SCHEMA_VERSION } from './report.mjs';
 
 export class RegradeInputError extends Error {
   /** @param {string} message @param {{ code: string, duplicates?: object[], problems?: string[] }} details */
@@ -35,21 +35,53 @@ export class RegradeInputError extends Error {
 
 const NOT_OBJECT = Symbol('not-an-object');
 
+/** #1525: the ledger's rule — a cost is a finite number >= 0, or it is unpriced (null). */
+export const validCost = (x) => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? x : null);
+const COST_FIELDS = ['costUsd', 'knownCostUsd'];
+
+/** Rows whose costUsd/knownCostUsd is present but not a finite number >= 0 (read as unpriced). */
+export function invalidCosts(completions) {
+  const out = [];
+  (Array.isArray(completions) ? completions : []).forEach((c, i) => {
+    if (!c || typeof c !== 'object') return;
+    for (const field of COST_FIELDS) {
+      if (c[field] != null && validCost(c[field]) == null) out.push({ source: c.source ?? `completions[${i}]`, field, value: c[field] });
+    }
+  });
+  return out;
+}
+
 /** Normalize a `--completions` array; every row records its source position. */
 export function completionsFromArray(list, source = 'completions') {
   if (!Array.isArray(list)) throw new RegradeInputError(`${source} must be a JSON array of { sampleId, text, policy?, label?, costUsd? }`, { code: 'invalid_input' });
   return list.map((c, i) => (c && typeof c === 'object' && !Array.isArray(c) ? { ...c, source: `${source}[${i}]` } : { [NOT_OBJECT]: true, source: `${source}[${i}]` }));
 }
 
+/**
+ * #1525: records before cognitum-qe.v4 stored a missing price receipt as $0, so
+ * their row costs are only LOWER bounds. Returns the warning for such a record.
+ */
+export function reportCostWarning(report) {
+  const v = report?.schemaVersion;
+  return v === SCHEMA_VERSION ? null
+    : `${v ?? 'unversioned'} record: missing price receipts were stored as $0 (#1525); row costs are read as unpriced lower bounds, so no cheapest policy is named from them.`;
+}
+
 /** Normalize a bench run-record stored with --keep-completions. */
 export function completionsFromReport(report) {
+  const trusted = reportCostWarning(report) == null;
+  // v4 rows carry costUsd (null when unpriced) and knownCostUsd; older rows' costs are lower bounds only.
+  // Values pass through as recorded: invalidCosts() reports bad ones and regradeCompletions() reads them as unpriced.
+  const costOf = (row) => (trusted
+    ? { costUsd: row.costUsd ?? null, knownCostUsd: row.knownCostUsd ?? validCost(row.costUsd) ?? 0 }
+    : { costUsd: null, knownCostUsd: row.costUsd ?? 0 });
   const tasks = Array.isArray(report?.perTask) ? report.perTask : [];
   const ti = tasks.findIndex((t) => t?.task === 'test-generation');
   if (ti < 0) throw new RegradeInputError('report has no test-generation task', { code: 'invalid_input' });
   const out = [];
   for (const [policy, a] of Object.entries(tasks[ti].perPolicy || {})) {
     (a?.rows || []).forEach((row, j) => {
-      if (typeof row?.completion === 'string') out.push({ sampleId: row.sampleId, policy, label: policy, text: row.completion, costUsd: row.costUsd || 0, source: `perTask[${ti}].perPolicy[${JSON.stringify(policy)}].rows[${j}]` });
+      if (typeof row?.completion === 'string') out.push({ sampleId: row.sampleId, policy, label: policy, text: row.completion, ...costOf(row), source: `perTask[${ti}].perPolicy[${JSON.stringify(policy)}].rows[${j}]` });
     });
   }
   if (!out.length) throw new RegradeInputError('report rows carry no completion text (run the bench with --keep-completions)', { code: 'invalid_input' });
@@ -81,7 +113,7 @@ export function preflightCompletions({ samples, completions }) {
   for (const group of keys.values()) {
     if (group.length < 2) continue;
     const [first] = group;
-    const same = (x) => x.c.text === first.c.text && (x.c.costUsd ?? 0) === (first.c.costUsd ?? 0);
+    const same = (x) => x.c.text === first.c.text && (x.c.costUsd ?? null) === (first.c.costUsd ?? null);
     duplicates.push({ policy: first.c.policy, sampleId: first.c.sampleId, rows: group.map((g) => g.at), identical: group.every(same) });
   }
   return { ok: !problems.length && !duplicates.length, problems, duplicates };
@@ -117,7 +149,8 @@ export function regradeCompletions({ samples, completions, bar = 0.6, qualityBar
   const byId = new Map(samples.map((s) => [s.id, s]));
   const rows = [];
   for (const c of completions) {
-    const meta = { sampleId: c.sampleId, policy: c.policy ?? null, label: c.label ?? null, costUsd: c.costUsd ?? 0, ...(c.source ? { source: c.source } : {}) };
+    const meta = { sampleId: c.sampleId, policy: c.policy ?? null, label: c.label ?? null, costUsd: validCost(c.costUsd),
+      ...(validCost(c.knownCostUsd) != null ? { knownCostUsd: c.knownCostUsd } : {}), ...(c.source ? { source: c.source } : {}) };
     const s = byId.get(c.sampleId);
     if (!s) { rows.push({ ...meta, skipped: 'sample is not a qualified fixture' }); continue; }
     const exec = executeMutationSuite({ testCode: c.text, correctImpl: s.impl, mutants: s.mutants, timeoutMs, keepUngated: true });
@@ -156,10 +189,10 @@ function summarize(rows, samples, qualityBar) {
     if (!policies.length) return null;
     const per = Object.fromEntries(policies.map((p) => [p, {
       qualified: samples.length,
-      rows: graded.filter((r) => r.policy === p).map((r) => ({ sampleId: r.sampleId, scored: r[k].scored, pass: r[k].pass, costUsd: r.costUsd })),
+      rows: graded.filter((r) => r.policy === p).map((r) => ({ sampleId: r.sampleId, scored: r[k].scored, pass: r[k].pass, costUsd: r.costUsd, knownCostUsd: r.knownCostUsd })),
     }]));
-    const { status, policy, support, qualified, clearedBar } = paretoPick(per, qualityBar);
-    return { status, policy, support, qualified, clearedBar };
+    const { status, policy, support, qualified, clearedBar, reason, costIncomplete } = paretoPick(per, qualityBar);
+    return { status, policy, support, qualified, clearedBar, ...(reason ? { reason } : {}), ...(costIncomplete ? { costIncomplete } : {}) };
   };
   return {
     completions: rows.length, regraded: graded.length, skipped: rows.length - graded.length,
@@ -190,7 +223,8 @@ export function frozenCompletions(fixtures) {
       strong: [f.referenceSuite, ...w.map((t, i) => `test("w${i}",()=>{${t}})`)].join('\n'),
       weak: firstRef, empty: '// no tests', 'branch-switch': branch, 'captured-data': captured, 'loop-witnesses': loop,
     };
-    for (const [label, code] of Object.entries(suites)) out.push({ sampleId: f.id, policy: label, label, text: fence(code) });
+    // No model produced these rows, so nothing was billed: an explicit $0, not an unknown cost (#1525).
+    for (const [label, code] of Object.entries(suites)) out.push({ sampleId: f.id, policy: label, label, text: fence(code), costUsd: 0 });
   }
   return out;
 }
