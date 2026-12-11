@@ -173,7 +173,7 @@
         },
         "prompt_template": {
           "type": "string",
-          "description": "Optional prompt layout for this case, replacing the default (SKILL.md body + case input). Must include {{skill_body}}. Placeholders: {{skill_name}}, {{skill_body}}, {{description}}, {{prompt}}, {{code}}, {{language}}, {{file_path}}, {{url}}, {{context}}"
+          "description": "Optional prompt layout for this case, replacing the default (SKILL.md body + case input). Must include {{skill_body}}, which expands to the SKILL.md body followed by the files it references (relative markdown links and backticked relative paths inside the skill directory; .md/.txt/.yaml/.yml/.json), all under one size cap with SKILL.md first. Placeholders: {{skill_name}}, {{skill_body}}, {{description}}, {{prompt}}, {{code}}, {{language}}, {{file_path}}, {{url}}, {{context}}"
         },
         "negative_control": {
           "type": "boolean",

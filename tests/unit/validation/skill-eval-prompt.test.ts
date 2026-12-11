@@ -73,7 +73,7 @@ describe('stripSkillFrontmatter', () => {
 describe('capSkillBody', () => {
   it('returns the body unchanged when within the cap', () => {
     const r = capSkillBody('short body', 100);
-    expect(r).toEqual({ text: 'short body', truncated: false, originalChars: 10 });
+    expect(r).toEqual({ text: 'short body', truncated: false, originalChars: 10, keptChars: 10 });
   });
 
   it('truncates deterministically and says so', () => {
@@ -147,7 +147,7 @@ describe('buildSkillEvalPrompt with real skills', () => {
       expect(skill.body.length).toBeGreaterThan(200);
       expect(prompt).toContain(skill.body);
       // body really is the file minus frontmatter
-      expect(raw.replace(/\r\n/g, '\n')).toContain(skill.body.split('\n\n[Skill instructions truncated')[0]);
+      expect(raw.replace(/\r\n/g, '\n')).toContain(skill.instructions.split('\n\n[Skill instructions truncated')[0]);
       const frontmatter = /^---\n[\s\S]*?\n---\n/.exec(raw.replace(/\r\n/g, '\n'))?.[0];
       expect(frontmatter).toBeDefined();
       expect(prompt).not.toContain(frontmatter);

@@ -128,7 +128,7 @@ export interface ParallelEvalConfig {
   /** Progress reporting interval in milliseconds */
   progressIntervalMs: number;
 
-  /** Cap on SKILL.md characters included in each eval prompt (#1547) */
+  /** Combined cap on SKILL.md + referenced-file characters in each eval prompt (#1547) */
   maxSkillPromptChars?: number;
 }
 

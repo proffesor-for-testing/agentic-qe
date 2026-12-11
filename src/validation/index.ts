@@ -83,7 +83,15 @@ export {
   DEFAULT_SKILL_PROMPT_MAX_CHARS,
   PROMPT_TEMPLATE_PLACEHOLDERS,
   type SkillPromptBody,
+  type SkillPromptReference,
 } from './skill-eval-prompt.js';
+export {
+  extractReferenceCandidates,
+  resolveSkillReferences,
+  REFERENCE_EXTENSIONS,
+  type ResolvedSkillReference,
+  type SkippedSkillReference,
+} from './skill-eval-references.js';
 
 // ============================================================================
 // Command Eval Runner (ADR-091: qe-browser and other shell-based skills)

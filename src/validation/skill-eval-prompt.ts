@@ -2,9 +2,16 @@
  * Skill eval prompt assembly (#1547, eval plan A1 / goal G1).
  *
  * An LLM-mode skill eval must send the skill's own SKILL.md to the model, not a
- * generic prompt. This module reads SKILL.md, strips its frontmatter, caps its
- * size deterministically, and combines it with the test case input — or with a
+ * generic prompt. This module reads SKILL.md, strips its frontmatter, appends
+ * the files it references (see skill-eval-references.ts), caps the total size
+ * deterministically, and combines it with the test case input — or with a
  * per-case `prompt_template` when the eval YAML provides one.
+ *
+ * Size cap: one combined budget (`maxChars`, default
+ * {@link DEFAULT_SKILL_PROMPT_MAX_CHARS}) covers the SKILL.md body plus the
+ * reference blocks. SKILL.md has priority; references fill what is left in
+ * order of first mention, the last one that partly fits is truncated, and the
+ * rest are omitted. Truncation/omission notes are not counted in the budget.
  *
  * @module validation/skill-eval-prompt
  */
@@ -12,23 +19,50 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { EvalTestCase } from './parallel-eval-runner.js';
+import { resolveSkillReferences, type SkippedSkillReference } from './skill-eval-references.js';
 
-/** Default cap on SKILL.md characters placed in the prompt (~8K tokens). */
+/** Default cap on SKILL.md + referenced-file characters placed in the prompt (~8K tokens). */
 export const DEFAULT_SKILL_PROMPT_MAX_CHARS = 32_000;
 
 /** A cut only backs off to a line break if that keeps at least this share of the cap. */
 const LINE_BOUNDARY_MIN_RATIO = 0.8;
 
-const TRUNCATION_MARKER_PREFIX = '[Skill instructions truncated';
+/** A reference is only included if at least this many of its characters fit. */
+const MIN_REFERENCE_CHARS = 200;
+
+/** A referenced file as included in the prompt. */
+export interface SkillPromptReference {
+  /** Path relative to the skill directory. */
+  path: string;
+  /** Characters in the file after normalisation. */
+  chars: number;
+  /** Characters of the file included. */
+  includedChars: number;
+  truncated: boolean;
+  /** Budget used by this reference: wrapper tags plus included characters. */
+  blockChars: number;
+}
 
 /** The skill content that goes into an eval prompt. */
 export interface SkillPromptBody {
   skillName: string;
-  /** SKILL.md body without frontmatter, LF line endings, capped (with a truncation note if cut). */
+  /**
+   * What `{{skill_body}}` expands to: the SKILL.md instructions followed by
+   * `<skill_reference path="...">` blocks and any truncation/omission notes.
+   */
   body: string;
+  /** SKILL.md body only: no frontmatter, LF line endings, capped (with a note if cut). */
+  instructions: string;
+  /** Whether the SKILL.md body itself was truncated. */
   truncated: boolean;
-  /** Character count of the full body before capping. */
+  /** Character count of the full SKILL.md body before capping. */
   originalChars: number;
+  /** Referenced files included (fully or truncated), in order of first mention. */
+  references: SkillPromptReference[];
+  /** Referenced files left out because the size cap was reached. */
+  omittedReferences: string[];
+  /** References rejected by confinement/type checks (not mentioned in the prompt). */
+  skippedReferences: SkippedSkillReference[];
 }
 
 /**
@@ -50,14 +84,15 @@ export function stripSkillFrontmatter(raw: string): string {
  */
 export function capSkillBody(
   body: string,
-  maxChars: number
-): { text: string; truncated: boolean; originalChars: number } {
+  maxChars: number,
+  label = 'Skill instructions'
+): { text: string; truncated: boolean; originalChars: number; keptChars: number } {
   if (!Number.isInteger(maxChars) || maxChars <= 0) {
     throw new Error(`maxChars must be a positive integer, got ${maxChars}`);
   }
   const originalChars = body.length;
   if (originalChars <= maxChars) {
-    return { text: body, truncated: false, originalChars };
+    return { text: body, truncated: false, originalChars, keptChars: originalChars };
   }
 
   let cut = maxChars;
@@ -68,12 +103,23 @@ export function capSkillBody(
   if (lastBreak >= Math.floor(maxChars * LINE_BOUNDARY_MIN_RATIO)) cut = lastBreak;
 
   const kept = body.slice(0, cut).trimEnd();
-  const note = `${TRUNCATION_MARKER_PREFIX}: showing the first ${kept.length} of ${originalChars} characters.]`;
-  return { text: `${kept}\n\n${note}`, truncated: true, originalChars };
+  const note = `[${label} truncated: showing the first ${kept.length} of ${originalChars} characters.]`;
+  return { text: `${kept}\n\n${note}`, truncated: true, originalChars, keptChars: kept.length };
+}
+
+function normaliseReference(relPath: string, raw: string): string {
+  if (relPath.toLowerCase().endsWith('.md')) return stripSkillFrontmatter(raw);
+  return raw.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim();
+}
+
+function referenceTags(relPath: string): { open: string; close: string } {
+  const attr = relPath.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+  return { open: `<skill_reference path="${attr}">\n`, close: '\n</skill_reference>' };
 }
 
 /**
- * Load `<skillDir>/SKILL.md` for use in an eval prompt.
+ * Load `<skillDir>/SKILL.md` and the files it references for use in an eval
+ * prompt, within one combined budget of `maxChars` (SKILL.md first).
  * Throws if SKILL.md is missing: an eval without the skill would measure a
  * generic prompt, which is what this module exists to prevent.
  */
@@ -91,11 +137,50 @@ export function loadSkillPromptBody(
     throw new Error(`SKILL.md for skill "${skillName}" has no body: ${skillPath}`);
   }
   const capped = capSkillBody(body, maxChars);
+  const { files, skipped } = resolveSkillReferences(skillDir, body);
+
+  const references: SkillPromptReference[] = [];
+  const omittedReferences: string[] = [];
+  const blocks: string[] = [];
+  let remaining = capped.truncated ? 0 : maxChars - capped.keptChars;
+
+  for (const file of files) {
+    const { open, close } = referenceTags(file.relPath);
+    const overhead = open.length + close.length;
+    if (remaining < overhead + MIN_REFERENCE_CHARS) {
+      omittedReferences.push(file.relPath);
+      continue;
+    }
+    const content = normaliseReference(file.relPath, fs.readFileSync(file.absPath, 'utf-8'));
+    const fitted = capSkillBody(content || '(empty file)', remaining - overhead, 'Reference');
+    const blockChars = overhead + fitted.keptChars;
+    remaining -= blockChars;
+    blocks.push(`${open}${fitted.text}${close}`);
+    references.push({
+      path: file.relPath,
+      chars: fitted.originalChars,
+      includedChars: fitted.keptChars,
+      truncated: fitted.truncated,
+      blockChars,
+    });
+  }
+
+  const parts = [capped.text, ...blocks];
+  if (omittedReferences.length > 0) {
+    parts.push(
+      `[Skill references omitted to fit the ${maxChars}-character prompt cap: ${omittedReferences.join(', ')}]`
+    );
+  }
+
   return {
     skillName,
-    body: capped.text,
+    body: parts.join('\n\n'),
+    instructions: capped.text,
     truncated: capped.truncated,
     originalChars: capped.originalChars,
+    references,
+    omittedReferences,
+    skippedReferences: skipped,
   };
 }
 
