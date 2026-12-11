@@ -171,6 +171,10 @@
           "type": "string",
           "description": "Reason for skipping"
         },
+        "prompt_template": {
+          "type": "string",
+          "description": "Optional prompt layout for this case, replacing the default (SKILL.md body + case input). Must include {{skill_body}}. Placeholders: {{skill_name}}, {{skill_body}}, {{description}}, {{prompt}}, {{code}}, {{language}}, {{file_path}}, {{url}}, {{context}}"
+        },
         "negative_control": {
           "type": "boolean",
           "default": false,

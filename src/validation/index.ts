@@ -74,6 +74,17 @@ export type {
   LLMExecutor,
 } from './parallel-eval-runner.js';
 
+// Issue #1547: eval prompts are built from the skill's SKILL.md.
+export {
+  buildSkillEvalPrompt,
+  loadSkillPromptBody,
+  stripSkillFrontmatter,
+  capSkillBody,
+  DEFAULT_SKILL_PROMPT_MAX_CHARS,
+  PROMPT_TEMPLATE_PLACEHOLDERS,
+  type SkillPromptBody,
+} from './skill-eval-prompt.js';
+
 // ============================================================================
 // Command Eval Runner (ADR-091: qe-browser and other shell-based skills)
 // ============================================================================

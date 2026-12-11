@@ -283,6 +283,11 @@ describe('ParallelEvalRunner Integration Tests', () => {
       path.join(skillDir, 'test-skill.yaml'),
       yaml.stringify(TEST_EVAL_SUITE)
     );
+    // #1547: the runner sends the skill's SKILL.md, so the fixture needs one
+    fs.writeFileSync(
+      path.join(testDir, 'test-skill', 'SKILL.md'),
+      '---\nname: test-skill\n---\n# Test skill\nCheck images for alt text and text for contrast.\n'
+    );
 
     // Initialize reasoning bank with test database
     reasoningBank = await createRealQEReasoningBank({
@@ -547,6 +552,10 @@ describe('ParallelEvalRunner Integration Tests', () => {
         skill: 'test-skill-2',
         test_cases: TEST_EVAL_SUITE.test_cases.slice(0, 3), // Only 3 tests
       })
+    );
+    fs.writeFileSync(
+      path.join(testDir, 'test-skill-2', 'SKILL.md'),
+      '---\nname: test-skill-2\n---\n# Test skill 2\n'
     );
 
     const executor = new TimedMockExecutor(30);

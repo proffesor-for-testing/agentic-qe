@@ -23,6 +23,12 @@ import * as yaml from 'yaml';
 import { toErrorMessage } from '../shared/error-utils.js';
 import { secureRandomInt, secureRandomFloat } from '../shared/utils/crypto-random.js';
 import {
+  DEFAULT_SKILL_PROMPT_MAX_CHARS,
+  buildSkillEvalPrompt,
+  loadSkillPromptBody,
+  type SkillPromptBody,
+} from './skill-eval-prompt.js';
+import {
   SkillValidationLearner,
   TestCaseResult,
   SkillValidationOutcome,
@@ -121,6 +127,9 @@ export interface ParallelEvalConfig {
 
   /** Progress reporting interval in milliseconds */
   progressIntervalMs: number;
+
+  /** Cap on SKILL.md characters included in each eval prompt (#1547) */
+  maxSkillPromptChars?: number;
 }
 
 /**
@@ -133,19 +142,24 @@ export const DEFAULT_PARALLEL_EVAL_CONFIG: ParallelEvalConfig = {
   timeout: DEFAULT_TEST_TIMEOUT_MS,
   skillsDir: DEFAULT_SKILLS_DIR,
   progressIntervalMs: DEFAULT_PROGRESS_INTERVAL_MS,
+  maxSkillPromptChars: DEFAULT_SKILL_PROMPT_MAX_CHARS,
 };
 
 /**
  * Test case input structure from eval YAML
  */
 export interface EvalTestCaseInput {
-  code: string;
-  context: {
+  code?: string;
+  prompt?: string;
+  file_path?: string;
+  url?: string;
+  context?: {
     language?: string;
     wcagLevel?: string;
     description?: string;
     environment?: string;
     options?: Record<string, unknown>;
+    [key: string]: unknown;
   };
 }
 
@@ -188,6 +202,11 @@ export interface EvalTestCase {
   input: EvalTestCaseInput;
   expected_output: EvalTestCaseExpectedOutput;
   validation?: EvalTestCaseValidation;
+  /**
+   * Optional per-case prompt layout (#1547). Must include {{skill_body}}.
+   * See PROMPT_TEMPLATE_PLACEHOLDERS in skill-eval-prompt.ts.
+   */
+  prompt_template?: string;
 }
 
 /**
@@ -255,6 +274,9 @@ export interface TestCaseTask {
 
   /** Index within the batch */
   indexInBatch: number;
+
+  /** SKILL.md content sent with the case (#1547) */
+  skillPrompt: SkillPromptBody;
 }
 
 /**
@@ -516,26 +538,10 @@ class EvalWorker {
   }
 
   /**
-   * Build LLM prompt from test case
+   * Build LLM prompt from the skill's SKILL.md and the test case (#1547)
    */
   private buildPrompt(task: TestCaseTask): string {
-    const { testCase } = task;
-    const context = testCase.input.context;
-
-    return `Analyze the following ${context.language || 'HTML'} code for accessibility issues.
-Context: ${context.description || testCase.description}
-WCAG Level: ${context.wcagLevel || 'AA'}
-
-Code:
-\`\`\`${context.language || 'html'}
-${testCase.input.code}
-\`\`\`
-
-Provide a detailed analysis including:
-1. All accessibility issues found
-2. WCAG success criteria violated
-3. Severity classification (critical/serious/moderate/minor)
-4. Remediation recommendations with code examples`;
+    return buildSkillEvalPrompt(task.skillPrompt, task.testCase);
   }
 
   /**
@@ -715,8 +721,15 @@ export class ParallelEvalRunner {
       throw new Error(`Failed to load eval suite for skill: ${skill}`);
     }
 
+    // Load the skill itself: the eval measures SKILL.md, not a generic prompt
+    const skillPrompt = loadSkillPromptBody(
+      path.join(this.resolveSkillsDir(), skill),
+      skill,
+      this.config.maxSkillPromptChars ?? DEFAULT_SKILL_PROMPT_MAX_CHARS
+    );
+
     // Create test case tasks
-    const tasks = this.createTasks(suite, model);
+    const tasks = this.createTasks(suite, model, skillPrompt);
 
     // Partition tasks into batches
     const batches = this.partitionTestCases(tasks, this.config.batchSize);
@@ -855,10 +868,7 @@ export class ParallelEvalRunner {
    * Load eval suite from skill's evals/ directory
    */
   loadEvalSuite(skill: string): EvalSuite | null {
-    // If skillsDir is absolute, use it directly; otherwise join with cwd
-    const baseDir = path.isAbsolute(this.config.skillsDir)
-      ? this.config.skillsDir
-      : path.join(process.cwd(), this.config.skillsDir);
+    const baseDir = this.resolveSkillsDir();
 
     const evalPath = path.join(baseDir, skill, 'evals', `${skill}.yaml`);
 
@@ -879,9 +889,22 @@ export class ParallelEvalRunner {
   }
 
   /**
+   * Skills directory: absolute as given, otherwise relative to cwd
+   */
+  private resolveSkillsDir(): string {
+    return path.isAbsolute(this.config.skillsDir)
+      ? this.config.skillsDir
+      : path.join(process.cwd(), this.config.skillsDir);
+  }
+
+  /**
    * Create test case tasks from suite
    */
-  private createTasks(suite: EvalSuite, model: string): TestCaseTask[] {
+  private createTasks(
+    suite: EvalSuite,
+    model: string,
+    skillPrompt: SkillPromptBody
+  ): TestCaseTask[] {
     return suite.test_cases.map((testCase, index) => ({
       skillName: suite.skill,
       testCaseId: testCase.id,
@@ -889,6 +912,7 @@ export class ParallelEvalRunner {
       model,
       batchId: Math.floor(index / this.config.batchSize),
       indexInBatch: index % this.config.batchSize,
+      skillPrompt,
     }));
   }
 
