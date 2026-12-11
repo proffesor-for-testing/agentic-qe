@@ -4,6 +4,7 @@ All Agentic QE release notes organized by version.
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v3.15.27](v3.15.27.md) | 2026-12-11 | npx/npm on Windows everywhere; skill evals use the skill's own SKILL.md. |
 | [v3.15.26](v3.15.26.md) | 2026-12-10 | Safe advisor npx fallback; dream off-switch; single-model vector index. |
 | [v3.15.25](v3.15.25.md) | 2026-12-01 | Hooks learn real outcomes; no store until init; plugin works standalone. |
 | [v3.15.24](v3.15.24.md) | 2026-11-27 | Prove and routing report only measured results; real ruflo calls. |
