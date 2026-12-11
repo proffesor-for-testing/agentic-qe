@@ -210,6 +210,10 @@
           "type": "string",
           "description": "Reason for skipping"
         },
+        "prompt_template": {
+          "type": "string",
+          "description": "Optional prompt layout for this case, replacing the default (SKILL.md body + case input). Must include {{skill_body}}, which expands to the SKILL.md body followed by the files it references (relative markdown links and backticked relative paths inside the skill directory; .md/.txt/.yaml/.yml/.json), all under one size cap with SKILL.md first. Placeholders: {{skill_name}}, {{skill_body}}, {{description}}, {{prompt}}, {{code}}, {{language}}, {{file_path}}, {{url}}, {{context}}, {{input}} (every input key other than code/prompt/file_path/url/context, sorted by key; objects and arrays as fenced YAML; each value capped at 16,000 characters with a note), {{input.<key>}} (one input value; objects and arrays as YAML; an error if the case has no such key). The default layout (no template) renders all of these."
+        },
         "input": {
           "$ref": "#/$defs/test_input"
         },
