@@ -21,6 +21,7 @@ import { existsSync, readFileSync, writeFileSync, openSync, writeSync, closeSync
 import type { SqliteDatabase } from '../../shared/sqlite-types.js';
 import { ensureAllBrainTables } from './brain-table-ddl.js';
 import { validateTableName } from '../../shared/sql-safety.js';
+import { enqueueRvfReindex } from '../../learning/rvf-reindex-queue.js';
 
 // --- Types ---
 
@@ -349,6 +350,19 @@ function dynamicInsert(db: SqliteDatabase, tableName: string, row: Record<string
   );
 }
 
+/**
+ * #1585: the local patterns.rvf index may hold the vector an import replaces
+ * or removes, and reconcile only adds ids the index is missing, so queue the
+ * id for re-index. True when `row` carries a vector other than `existing`'s.
+ */
+function replacesVector(existing: Record<string, unknown>, row: Record<string, unknown>): boolean {
+  if (!Object.hasOwn(row, 'embedding')) return false;
+  const before = existing.embedding;
+  const after = row.embedding;
+  if (Buffer.isBuffer(before) && Buffer.isBuffer(after)) return !before.equals(after);
+  return before !== after;
+}
+
 /** Dynamically update a row in any table using its column keys minus the PK. */
 function dynamicUpdate(
   db: SqliteDatabase, tableName: string, row: Record<string, unknown>, idColumn: string
@@ -400,8 +414,10 @@ export function mergeGenericRow(
     if (patternWinners.get(String(row.pattern_id)) !== originalPatternId) {
       return { imported: 0, skipped: 1, conflicts: existing ? 1 : 0 };
     }
-    if (existing) dynamicUpdate(db, validated, row, idColumn);
-    else dynamicInsert(db, validated, row);
+    if (existing) {
+      dynamicUpdate(db, validated, row, idColumn);
+      if (replacesVector(existing, row)) enqueueRvfReindex(db, String(row.pattern_id));
+    } else dynamicInsert(db, validated, row);
     return { imported: 1, skipped: 0, conflicts: existing ? 1 : 0 };
   }
   if (!existing) {
@@ -417,10 +433,14 @@ export function mergeGenericRow(
       const contentColumns = ['name', 'description', 'pattern_type', 'qe_domain', 'domain', 'template_json', 'context_json'];
       if (contentColumns.some(column => Object.hasOwn(row, column) && (row[column] ?? null) !== (existing![column] ?? null)) &&
           tableExists(db, 'qe_pattern_embeddings')) {
-        db.prepare('DELETE FROM qe_pattern_embeddings WHERE pattern_id = ?').run(row.id);
+        const removed = db.prepare('DELETE FROM qe_pattern_embeddings WHERE pattern_id = ?').run(row.id);
+        if (removed.changes > 0) enqueueRvfReindex(db, String(row.id));
       }
     }
     dynamicUpdate(db, validated, row, idColumn);
+    if (tableName === 'qe_pattern_embeddings' && replacesVector(existing!, row)) {
+      enqueueRvfReindex(db, String(row.pattern_id));
+    }
   };
   switch (strategy) {
     case 'skip-conflicts':
