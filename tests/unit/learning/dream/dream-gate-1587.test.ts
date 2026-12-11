@@ -117,6 +117,24 @@ describe('#1587 DreamEngine.getLatestCycleStartMs ignores future and unparseable
     },
   );
 
+  it('reads a start_time with a positive zone offset as the instant it names', () => {
+    // 30 s ago, written as local time in UTC+05:00. As text it sorts after
+    // the UTC "now", so a text comparison would have dropped it.
+    const recent = Math.floor((Date.now() - 30_000) / 1000) * 1000;
+    const shifted = new Date(recent + 5 * 3600_000).toISOString().slice(0, 19);
+    insertCycle('offset', `${shifted}+05:00`);
+
+    expect(engine.getLatestCycleStartMs()).toBe(recent);
+  });
+
+  it('reads a start_time with no zone as UTC, whatever the process timezone', () => {
+    // SQLite datetime() format: "YYYY-MM-DD HH:MM:SS", no zone.
+    const recent = Math.floor((Date.now() - 30_000) / 1000) * 1000;
+    insertCycle('sqlite-format', new Date(recent).toISOString().slice(0, 19).replace('T', ' '));
+
+    expect(engine.getLatestCycleStartMs()).toBe(recent);
+  });
+
   it('returns null when every row is in the future or unparseable', () => {
     insertCycle('future', new Date(Date.now() + YEAR_MS).toISOString());
     insertCycle('bad', 'garbage');
