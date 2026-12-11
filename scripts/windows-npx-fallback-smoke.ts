@@ -20,6 +20,11 @@
  * 7. Runs advisor-call.cjs for real from the project: agentic-qe must start
  *    and print its own JSON error (invalid provider key) well within the
  *    timeout, using none of the project's npm-level files (#1534).
+ * 8. #1530: the other runtime npx/npm sites resolve through shellFreeCommand.
+ *    Runs runRufloTool for real against a project-local fake ruflo bin
+ *    (`npx --no-install <pkg> mcp exec ...` from the project, as the bridges
+ *    do), the execFileSync / test-runner spawn shapes the other sites use,
+ *    and `npm --version` the way the npm sites run it.
  *
  * Usage: npx tsx scripts/windows-npx-fallback-smoke.ts <published agentic-qe version>
  */
@@ -30,7 +35,10 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { prepareOwnCliRun, resolveOwnCliInvocation } from '../src/mcp/own-cli-invocation.js';
-import { windowsCmdLine } from '../src/shared/npm-cli-invocation.js';
+import { execFileSync } from 'node:child_process';
+import { shellFreeCommand, windowsCmdLine } from '../src/shared/npm-cli-invocation.js';
+import { runRufloTool } from '../src/adapters/claude-flow/ruflo-tool.js';
+import { runTestRunnerProcess } from '../src/shared/test-runner-process.js';
 import { npxParentCandidates } from '../src/shared/npx-neutral-dir.js';
 
 const run = promisify(execFile);
@@ -180,6 +188,37 @@ async function main(): Promise<void> {
       { code: helperRes.code, elapsed_ms: elapsed, report, stdout: helperRes.stdout.slice(0, 300) });
     check('advisor-call.cjs ran no planted file from the cwd', !plantedRan(), marker);
     check('advisor-call.cjs used none of the project\'s npm files nor inherited npm config', projectNpmUsed().length === 0, projectNpmUsed());
+
+    // 8. #1530: the other runtime npx/npm sites. A project with a local fake
+    // ruflo bin, resolved by `npx --no-install` from the project as the
+    // claude-flow bridges do (#1540: project cwd intended there).
+    const rufloCwd = join(scratch, 'ruflo-project');
+    const fakeRuflo = join(rufloCwd, 'node_modules', 'fake-ruflo');
+    mkdirSync(fakeRuflo, { recursive: true });
+    mkdirSync(join(rufloCwd, 'node_modules', '.bin'));
+    writeFileSync(join(rufloCwd, 'package.json'), JSON.stringify({ name: 'ruflo-project', version: '1.0.0' }));
+    writeFileSync(join(fakeRuflo, 'package.json'), JSON.stringify({ name: 'fake-ruflo', version: '1.0.0', bin: { 'fake-ruflo': 'cli.js' } }));
+    writeFileSync(join(fakeRuflo, 'cli.js'),
+      "console.log('Result:');\nconsole.log(JSON.stringify({ success: true, argv: process.argv.slice(2) }));\n");
+    writeFileSync(join(rufloCwd, 'node_modules', '.bin', 'fake-ruflo.cmd'), `@"${process.execPath}" "%~dp0\\..\\fake-ruflo\\cli.js" %*\r\n`);
+    const params = { task: 'plan "a & b" at 100%', note: values[1] };
+    const ruflo = await runRufloTool('hooks_intelligence_trajectory-start', params, { cwd: rufloCwd, cliPkg: 'fake-ruflo', timeoutMs: 120_000 });
+    const rufloArgv = ruflo.ok ? (ruflo.data.argv as string[]) : [];
+    check('runRufloTool runs the project\'s ruflo through node.exe + npx-cli.js', ruflo.ok && rufloArgv.slice(0, 4).join(' ') === 'mcp exec --tool hooks_intelligence_trajectory-start', ruflo);
+    check('runRufloTool passes --params literally', rufloArgv[4] === '--params' && rufloArgv[5] === JSON.stringify(params), rufloArgv);
+    const npx = shellFreeCommand('npx', ['--no-install', 'fake-ruflo', 'hooks', 'model-route', '--task', values[1]]);
+    check('shellFreeCommand(npx) is node.exe + npx-cli.js', !!npx && npx[0] === process.execPath && /npx-cli\.js$/.test(npx[1][0]), npx);
+    const bridgeOut = npx ? execFileSync(npx[0], npx[1], { encoding: 'utf-8', timeout: 120_000, cwd: rufloCwd, windowsHide: true }) : '';
+    const bridgeArgv = (JSON.parse(bridgeOut.trim().split('\n').pop() ?? '{}') as { argv?: string[] }).argv ?? [];
+    check('execFileSync site shape (model-router / pretrain bridges) runs and passes values literally', bridgeArgv[3] === values[1], bridgeArgv);
+    const runnerNpx = shellFreeCommand('npx', ['--no-install', 'fake-ruflo', 'run', values[0]]);
+    const runner = runnerNpx ? await runTestRunnerProcess(runnerNpx[0], runnerNpx[1], { cwd: rufloCwd, timeout: 120_000 }) : undefined;
+    check('test-runner site shape (execute-tests handler) runs through runTestRunnerProcess', runner?.status === 0 && runner.stdout.includes(JSON.stringify(values[0])), runner);
+    const npm = shellFreeCommand('npm', ['--version']);
+    const npmOut = npm ? await settle(run(npm[0], npm[1], { cwd: rufloCwd, timeout: 120_000, windowsHide: true })) : undefined;
+    check('shellFreeCommand(npm) runs npm without a shell (plugin source, claim verifiers, vibium installer)', !!npm && npm[0] === process.execPath && npmOut?.code === 0 && /^\d+\.\d+\.\d+/.test(npmOut.stdout.trim()), npmOut);
+    check('#1530 runs ran no planted file', !plantedRan(), marker);
+    check('no command was injected through the #1530 runs', !existsSync(pwned), pwned);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

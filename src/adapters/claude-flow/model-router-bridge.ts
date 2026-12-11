@@ -14,6 +14,7 @@
 
 import type { ModelRoutingResult, ModelRoutingOutcome } from './types.js';
 import { detectClaudeFlow, resolveCliPackage } from './detect.js';
+import { npmCliUnavailableError, shellFreeCommand } from '../../shared/npm-cli-invocation.js';
 
 const cliPkg = resolveCliPackage();
 
@@ -73,8 +74,10 @@ export class ModelRouterBridge {
     if (this.claudeFlowAvailable) {
       try {
         const { execFileSync } = await import('child_process');
-        const result = execFileSync('npx',
-          ['--no-install', cliPkg, 'hooks', 'model-route', '--task', task],
+        // #1530: node + npx-cli.js on Windows (npx.cmd needs a shell); `npx` elsewhere.
+        const npx = shellFreeCommand('npx', ['--no-install', cliPkg, 'hooks', 'model-route', '--task', task]);
+        if (!npx) throw npmCliUnavailableError('npx');
+        const result = execFileSync(npx[0], npx[1],
           { encoding: 'utf-8', timeout: 10000, cwd: this.options.projectRoot }
         );
 
@@ -115,8 +118,10 @@ export class ModelRouterBridge {
     if (this.claudeFlowAvailable) {
       try {
         const { execFileSync } = await import('child_process');
-        execFileSync('npx',
-          ['--no-install', cliPkg, 'hooks', 'model-outcome', '--task', outcome.task, '--model', outcome.model, '--outcome', outcome.outcome],
+        const npx = shellFreeCommand('npx',
+          ['--no-install', cliPkg, 'hooks', 'model-outcome', '--task', outcome.task, '--model', outcome.model, '--outcome', outcome.outcome]);
+        if (!npx) throw npmCliUnavailableError('npx');
+        execFileSync(npx[0], npx[1],
           { encoding: 'utf-8', timeout: 10000, cwd: this.options.projectRoot }
         );
       } catch (error) {

@@ -34,6 +34,43 @@ export function npmCliInvocation(
 }
 
 /**
+ * `[executable, argv]` that runs `command args` without a shell (#1530).
+ *
+ * The bare names `npm` and `npx` go through {@link npmCliInvocation}: unchanged
+ * on POSIX, node.exe + npm's JS CLI on Windows. Any other command, including an
+ * explicit path to an npx binary, is returned as given. Null when `npm`/`npx`
+ * cannot be started without a shell (Windows without npm's JS CLI next to
+ * node.exe); callers then take their existing failure path, for example with
+ * {@link npmCliUnavailableError}.
+ */
+export function shellFreeCommand(
+  command: string,
+  args: readonly string[],
+  platform: NodeJS.Platform = process.platform,
+  execPath: string = process.execPath,
+  exists: (path: string) => boolean = existsSync,
+): [string, string[]] | null {
+  if (command !== 'npm' && command !== 'npx') return [command, [...args]];
+  const invocation = npmCliInvocation(command, platform, execPath, exists);
+  return invocation ? [invocation[0], [...invocation[1], ...args]] : null;
+}
+
+/**
+ * The error a caller reports when {@link shellFreeCommand} or
+ * {@link npmCliInvocation} returns null. `code: 'ENOENT'`, as when the program
+ * is missing, so existing "not installed" handling applies.
+ */
+export function npmCliUnavailableError(tool: NpmCliTool): NodeJS.ErrnoException {
+  return Object.assign(
+    new Error(
+      `Cannot run ${tool} without a shell: node_modules\\npm\\bin\\${tool}-cli.js was not found next to node.exe ` +
+      `(${tool}.cmd needs cmd.exe, which agentic-qe does not use for these arguments)`,
+    ),
+    { code: 'ENOENT' },
+  );
+}
+
+/**
  * npm's JavaScript CLI (`npm-cli.js` / `npx-cli.js`) installed with the node
  * binary at `execPath`, or undefined when that layout is absent (e.g. a distro
  * node with npm packaged elsewhere):

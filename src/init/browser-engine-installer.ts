@@ -17,6 +17,7 @@ import { spawnSync as realSpawnSync, type SpawnSyncReturns } from 'node:child_pr
 import * as os from 'node:os';
 import * as fs from 'node:fs';
 import { toErrorMessage } from '../shared/error-utils.js';
+import { shellFreeCommand } from '../shared/npm-cli-invocation.js';
 
 /**
  * Default Vibium npm spec. Major-line pin via caret (`^26.8.21`) — npm
@@ -271,9 +272,15 @@ export function installBrowserEngine(
   }
 
   const npmBin = options.npmBin || 'npm';
+  // #1530: a bare `npm` is node + npm-cli.js on Windows (npm.cmd needs a
+  // shell); null when that is missing, reported as npm-unavailable.
+  const runNpm = (args: string[], timeoutMs: number): SpawnSyncReturns<string> | null => {
+    const npm = shellFreeCommand(npmBin, args);
+    return npm ? tryRun(spawner, npm[0], npm[1], timeoutMs) : null;
+  };
   // Sanity-check that npm is available before we attempt the install.
-  const npmCheck = tryRun(spawner, npmBin, ['--version'], 5_000);
-  if (npmCheck.error || npmCheck.status !== 0) {
+  const npmCheck = runNpm(['--version'], 5_000);
+  if (!npmCheck || npmCheck.error || npmCheck.status !== 0) {
     return {
       status: 'npm-unavailable',
       packageSpec,
@@ -282,15 +289,15 @@ export function installBrowserEngine(
   }
 
   const timeoutMs = options.timeoutMs || 180_000;
-  const install = tryRun(spawner, npmBin, ['install', '-g', packageSpec], timeoutMs);
-  if (install.status !== 0) {
+  const install = runNpm(['install', '-g', packageSpec], timeoutMs);
+  if (!install || install.status !== 0) {
     return {
       status: 'install-failed',
       packageSpec,
       message:
-        install.stderr?.trim() ||
-        install.stdout?.trim() ||
-        toErrorMessage(install.error) ||
+        install?.stderr?.trim() ||
+        install?.stdout?.trim() ||
+        toErrorMessage(install?.error) ||
         'unknown npm install failure',
     };
   }

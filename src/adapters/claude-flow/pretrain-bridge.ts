@@ -20,6 +20,7 @@ import { rufloErrorText, stripAnsi } from './ruflo-tool.js';
 const cliPkg = resolveCliPackage();
 import { safeJsonParse } from '../../shared/safe-json.js';
 import { toErrorMessage } from '../../shared/error-utils.js';
+import { npmCliUnavailableError, shellFreeCommand } from '../../shared/npm-cli-invocation.js';
 
 /**
  * Counts from `ruflo hooks transfer from-project` text output (3.76.0, 3.80.7):
@@ -77,8 +78,10 @@ export class PretrainBridge {
     if (this.claudeFlowAvailable) {
       try {
         const { execFileSync } = await import('child_process');
-        const result = execFileSync('npx',
-          ['--no-install', cliPkg, 'hooks', 'pretrain', '--path', targetPath, '--depth', depth],
+        // #1530: node + npx-cli.js on Windows (npx.cmd needs a shell); `npx` elsewhere.
+        const npx = shellFreeCommand('npx', ['--no-install', cliPkg, 'hooks', 'pretrain', '--path', targetPath, '--depth', depth]);
+        if (!npx) throw npmCliUnavailableError('npx');
+        const result = execFileSync(npx[0], npx[1],
           { encoding: 'utf-8', timeout: 120000, cwd: this.options.projectRoot }
         );
 
@@ -142,8 +145,10 @@ export class PretrainBridge {
         const { execFileSync } = await import('child_process');
         // #1455: `hooks transfer` only lists its subcommands (and exits 0);
         // the transfer is `hooks transfer from-project --source <path>`.
-        const result = execFileSync('npx',
-          ['--no-install', cliPkg, 'hooks', 'transfer', 'from-project', '--source', sourcePath, '--min-confidence', String(minConfidence)],
+        const npx = shellFreeCommand('npx',
+          ['--no-install', cliPkg, 'hooks', 'transfer', 'from-project', '--source', sourcePath, '--min-confidence', String(minConfidence)]);
+        if (!npx) throw npmCliUnavailableError('npx');
+        const result = execFileSync(npx[0], npx[1],
           { encoding: 'utf-8', timeout: 60000, cwd: this.options.projectRoot }
         );
         return (

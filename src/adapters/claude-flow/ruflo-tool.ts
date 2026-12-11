@@ -15,6 +15,7 @@ import { realpathSync } from 'node:fs';
 import { resolve as resolvePath } from 'node:path';
 import { resolveCliPackage } from './detect.js';
 import { runCommandTree } from './process-tree.js';
+import { npmCliUnavailableError, shellFreeCommand } from '../../shared/npm-cli-invocation.js';
 
 /**
  * The ruflo MCP tools AQE runs. tests/unit/packaging/ruflo-argv-surface-1455.test.ts
@@ -136,9 +137,12 @@ export function runRufloTool(
         reason: `ruflo mcp exec ${tool} skipped: a ruflo call in ${cwd} timed out; retrying after ${new Date(coolingUntil).toISOString()}`,
       };
     }
+    // #1530: node + npx-cli.js on Windows (npx.cmd needs a shell); `npx` elsewhere.
+    const npx = shellFreeCommand('npx', argv);
+    if (!npx) return { ok: false, reason: `ruflo mcp exec ${tool} failed: ${npmCliUnavailableError('npx').message}` };
     let stdout: string;
     try {
-      stdout = await runCommandTree('npx', argv, { cwd, timeoutMs });
+      stdout = await runCommandTree(npx[0], npx[1], { cwd, timeoutMs });
     } catch (error) {
       if ((error as { killed?: boolean }).killed === true) TIMED_OUT_UNTIL.set(cwd, Date.now() + TIMEOUT_COOL_DOWN_MS);
       return { ok: false, reason: `ruflo mcp exec ${tool} failed: ${rufloErrorText(error)}` };

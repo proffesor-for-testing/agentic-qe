@@ -12,6 +12,7 @@ import { execFileSync } from 'child_process';
 import { parseManifest, type QEPluginManifest } from '../manifest';
 import type { PluginSource } from './local';
 import { getProjectStorePath } from '../../kernel/project-root';
+import { npmCliUnavailableError, shellFreeCommand } from '../../shared/npm-cli-invocation.js';
 
 // ============================================================================
 // Input Validation
@@ -73,9 +74,12 @@ export class NpmPluginSource implements PluginSource {
     try {
       const spec = version ? `${name}@${version}` : name;
 
-      // Use execFileSync with array args — no shell, no injection
+      // Use execFileSync with array args — no shell, no injection.
+      // #1530: npm is node + npm-cli.js on Windows (npm.cmd needs a shell).
+      const npm = shellFreeCommand('npm', ['pack', spec, '--pack-destination', targetDir]);
+      if (!npm) throw npmCliUnavailableError('npm');
       const tarball = execFileSync(
-        'npm', ['pack', spec, '--pack-destination', targetDir],
+        npm[0], npm[1],
         { stdio: 'pipe', timeout: 60_000 },
       ).toString().trim();
 

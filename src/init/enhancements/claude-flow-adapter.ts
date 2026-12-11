@@ -20,6 +20,7 @@ import { detectClaudeFlow } from '../../adapters/claude-flow/detect.js';
 import { confidenceFraction } from '../../adapters/claude-flow/model-router-bridge.js';
 import { runRufloTool, type RufloToolName } from '../../adapters/claude-flow/ruflo-tool.js';
 import { safeJsonParse } from '../../shared/safe-json.js';
+import { npmCliUnavailableError, shellFreeCommand } from '../../shared/npm-cli-invocation.js';
 
 /** Shared execFileSync options */
 const EXEC_OPTS = { encoding: 'utf-8' as const };
@@ -28,6 +29,8 @@ const EXEC_OPTS = { encoding: 'utf-8' as const };
  * Build args array for `npx --no-install` ruflo / @claude-flow/cli calls.
  * Uses ruflo first with @claude-flow/cli fallback (matching detect.ts).
  * Using execFileSync with explicit args prevents shell injection.
+ * #1530: `bin` is node.exe + npm's npx-cli.js on Windows (npx.cmd needs a
+ * shell), `npx` elsewhere. Throws when neither can run; callers catch it.
  */
 function cfCliArgs(...subcommand: string[]): { bin: string; args: string[] } {
   // Lazy-resolve: ruflo preferred, @claude-flow/cli as fallback
@@ -37,11 +40,10 @@ function cfCliArgs(...subcommand: string[]): { bin: string; args: string[] } {
     }
     return 'ruflo';
   })();
-  return {
-    bin: 'npx',
-    // ruflo-argv-unverifiable: forwards cfCliArgs(...) arguments; each call site is checked
-    args: ['--no-install', pkg, ...subcommand],
-  };
+  // ruflo-argv-unverifiable: forwards cfCliArgs(...) arguments; each call site is checked
+  const npx = shellFreeCommand('npx', ['--no-install', pkg, ...subcommand]);
+  if (!npx) throw npmCliUnavailableError('npx');
+  return { bin: npx[0], args: npx[1] };
 }
 cfCliArgs._resolvedPkg = undefined as string | undefined;
 
