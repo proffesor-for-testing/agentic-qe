@@ -58,6 +58,32 @@ loadDotenv();
 
 // ---- args ----
 const argv = process.argv.slice(2);
+// Every argument is checked before anything runs (#1525 review): an unknown
+// `--flag`, the `--flag=value` form (which the lookups below would silently
+// ignore, e.g. leaving the default $5 cap under `--max-cost=0.6`), a value flag
+// without a value, or a stray positional argument refuses to start.
+const BOOL_FLAGS = new Set(['--mock', '--live', '--confirm', '--keep-completions', '--no-call-estimate']);
+const VALUE_FLAGS = new Set(['--max-cost', '--escalate-bar', '--bar', '--samples', '--policies', '--out', '--tasks']);
+function validateArgv() {
+  const fail = (msg) => { console.error(`✗ ABORT: ${msg}. Refusing to start.`); process.exit(1); };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (!a.startsWith('--')) fail(`unexpected argument ${JSON.stringify(a)}`);
+    const eq = a.indexOf('=');
+    if (eq > 0) {
+      const name = a.slice(0, eq);
+      fail(VALUE_FLAGS.has(name) || BOOL_FLAGS.has(name)
+        ? `${JSON.stringify(a)}: the --flag=value form is not supported; use ${name} <value>`
+        : `unknown option ${JSON.stringify(name)}`);
+    }
+    if (BOOL_FLAGS.has(a)) continue;
+    if (!VALUE_FLAGS.has(a)) fail(`unknown option ${JSON.stringify(a)}`);
+    const v = argv[i + 1];
+    if (v === undefined || v.startsWith('--')) fail(`${a} needs a value (got ${v === undefined ? 'nothing' : JSON.stringify(v)})`);
+    i += 1;
+  }
+}
+validateArgv();
 const flag = (n) => argv.includes(n);
 const opt = (n, d) => { const i = argv.indexOf(n); return i >= 0 && argv[i + 1] ? argv[i + 1] : d; };
 const MOCK = flag('--mock');
@@ -70,13 +96,7 @@ const CONFIRM = flag('--confirm');
 // The lower of --max-cost and the env var wins, and messages name its source.
 function maxCostArg() {
   const i = argv.indexOf('--max-cost');
-  if (i < 0) return '5';
-  const v = argv[i + 1];
-  if (v === undefined || v.startsWith('--')) {
-    console.error(`✗ ABORT: --max-cost needs a value (got ${v === undefined ? 'nothing' : JSON.stringify(v)}). Refusing to start.`);
-    process.exit(1);
-  }
-  return v;
+  return i < 0 ? '5' : argv[i + 1]; // presence of a value is checked by validateArgv()
 }
 function parseCap(raw, name) {
   if (raw == null || String(raw).trim() === '') return null;

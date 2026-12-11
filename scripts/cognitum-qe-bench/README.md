@@ -77,7 +77,11 @@ node run-bench.mjs --live --confirm --max-cost 5
 Useful flags: `--tasks a,b` · `--samples N` · `--policies p1,p2,p3` ·
 `--bar 0.8` (quality bar for the Pareto pick) · `--escalate-bar 0.7` (P3
 self-confidence threshold) · `--out path.json` · `--keep-completions` (store each
-row's completion text so the run can be regraded offline).
+row's completion text so the run can be regraded offline). Value flags take
+their value as the next argument (`--max-cost 0.6`). The `--max-cost=0.6` form,
+an unknown `--option`, a value flag without a value, and any stray argument make
+the bench refuse to start (exit 1) before anything runs, so a mistyped cap can
+never fall back to the default $5.
 
 Also respects `AQE_MAX_BUDGET_USD` as a client-side ceiling (the lower of it and
 `--max-cost` is the cap), on top of each key's server-side subscription cap —
@@ -363,7 +367,9 @@ graded for diagnostics but never enter the comparison. A `--completions` row
 without a numeric `costUsd` is unpriced, so it can't be named the cheapest
 policy clearing the bar (#1525); the built-in frozen set is billed $0 because
 no model produced it. The pick reports its `reason` and `costIncomplete` when
-it is withheld. A `--report` record older than `cognitum-qe.v4` stored a missing
+it is withheld. A `costUsd` or `knownCostUsd` that is not a finite number >= 0
+(negative, text) in `--completions` or `--report` input is read as unpriced,
+with a warning on stderr naming the row, as in the bench's ledger. A `--report` record older than `cognitum-qe.v4` stored a missing
 receipt as $0, so its row costs are read as unpriced lower bounds
 (`costUsd: null`, `knownCostUsd` = the stored value) and the CLI prints a
 warning on stderr; no cheapest policy is named from them. `paretoPick` itself

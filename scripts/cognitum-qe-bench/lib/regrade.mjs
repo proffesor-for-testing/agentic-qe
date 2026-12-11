@@ -35,6 +35,22 @@ export class RegradeInputError extends Error {
 
 const NOT_OBJECT = Symbol('not-an-object');
 
+/** #1525: the ledger's rule — a cost is a finite number >= 0, or it is unpriced (null). */
+export const validCost = (x) => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? x : null);
+const COST_FIELDS = ['costUsd', 'knownCostUsd'];
+
+/** Rows whose costUsd/knownCostUsd is present but not a finite number >= 0 (read as unpriced). */
+export function invalidCosts(completions) {
+  const out = [];
+  (Array.isArray(completions) ? completions : []).forEach((c, i) => {
+    if (!c || typeof c !== 'object') return;
+    for (const field of COST_FIELDS) {
+      if (c[field] != null && validCost(c[field]) == null) out.push({ source: c.source ?? `completions[${i}]`, field, value: c[field] });
+    }
+  });
+  return out;
+}
+
 /** Normalize a `--completions` array; every row records its source position. */
 export function completionsFromArray(list, source = 'completions') {
   if (!Array.isArray(list)) throw new RegradeInputError(`${source} must be a JSON array of { sampleId, text, policy?, label?, costUsd? }`, { code: 'invalid_input' });
@@ -54,11 +70,11 @@ export function reportCostWarning(report) {
 /** Normalize a bench run-record stored with --keep-completions. */
 export function completionsFromReport(report) {
   const trusted = reportCostWarning(report) == null;
-  const num = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
   // v4 rows carry costUsd (null when unpriced) and knownCostUsd; older rows' costs are lower bounds only.
+  // Values pass through as recorded: invalidCosts() reports bad ones and regradeCompletions() reads them as unpriced.
   const costOf = (row) => (trusted
-    ? { costUsd: num(row.costUsd), knownCostUsd: num(row.knownCostUsd) ?? num(row.costUsd) ?? 0 }
-    : { costUsd: null, knownCostUsd: num(row.costUsd) ?? 0 });
+    ? { costUsd: row.costUsd ?? null, knownCostUsd: row.knownCostUsd ?? validCost(row.costUsd) ?? 0 }
+    : { costUsd: null, knownCostUsd: row.costUsd ?? 0 });
   const tasks = Array.isArray(report?.perTask) ? report.perTask : [];
   const ti = tasks.findIndex((t) => t?.task === 'test-generation');
   if (ti < 0) throw new RegradeInputError('report has no test-generation task', { code: 'invalid_input' });
@@ -133,8 +149,8 @@ export function regradeCompletions({ samples, completions, bar = 0.6, qualityBar
   const byId = new Map(samples.map((s) => [s.id, s]));
   const rows = [];
   for (const c of completions) {
-    const meta = { sampleId: c.sampleId, policy: c.policy ?? null, label: c.label ?? null, costUsd: typeof c.costUsd === 'number' ? c.costUsd : null,
-      ...(typeof c.knownCostUsd === 'number' ? { knownCostUsd: c.knownCostUsd } : {}), ...(c.source ? { source: c.source } : {}) };
+    const meta = { sampleId: c.sampleId, policy: c.policy ?? null, label: c.label ?? null, costUsd: validCost(c.costUsd),
+      ...(validCost(c.knownCostUsd) != null ? { knownCostUsd: c.knownCostUsd } : {}), ...(c.source ? { source: c.source } : {}) };
     const s = byId.get(c.sampleId);
     if (!s) { rows.push({ ...meta, skipped: 'sample is not a qualified fixture' }); continue; }
     const exec = executeMutationSuite({ testCode: c.text, correctImpl: s.impl, mutants: s.mutants, timeoutMs, keepUngated: true });

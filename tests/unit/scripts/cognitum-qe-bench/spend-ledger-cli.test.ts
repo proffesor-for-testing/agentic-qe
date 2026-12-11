@@ -119,6 +119,22 @@ describe('#1525 CLI: cap sources and a $0 cap', { timeout: 60_000 }, () => {
   });
 
   it.each([
+    [['--max-cost=0.6'], '"--max-cost=0.6": the --flag=value form is not supported; use --max-cost <value>'],
+    [['--samples=1'], '"--samples=1": the --flag=value form is not supported; use --samples <value>'],
+    [['--confirm=yes'], '"--confirm=yes": the --flag=value form is not supported; use --confirm <value>'],
+    [['--max-costs', '0.6'], 'unknown option "--max-costs"'],
+    [['--budget=0.6'], 'unknown option "--budget"'],
+    [['0.6'], 'unexpected argument "0.6"'],
+  ])('%j refuses to start: exit 1, no call (never the silent default cap)', (tail, message) => {
+    // The reviewer's repro: --max-cost=0.6 was ignored and 10 calls spent the default $5.
+    const r = cli({ low: [{ price: 0.5 }], high: [{ price: 0.5 }] }, ['--policies', 'p1,p2', ...tail]);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain(`ABORT: ${message}`);
+    expect(r.stubLog).toHaveLength(0);
+    expect(r.report).toBeNull();
+  });
+
+  it.each([
     [{ AQE_MAX_BUDGET_USD: '0' }, ['--max-cost', '5'], 'AQE_MAX_BUDGET_USD'],
     [{}, ['--max-cost', '0'], '--max-cost'],
   ])('a zero cap (env %j, args %j) spends nothing: refused before any call, naming %s', (env, args, source) => {
@@ -254,5 +270,46 @@ describe('#1525 regrade CLI: --report costs by schema version', { timeout: 120_0
     const partial = regradeReport(await record('cognitum-qe.v4', [0.001, null], (i) => (i === 1 ? { knownCostUsd: 0.005, unpricedCalls: 1 } : {})));
     expect(partial.out.rows.map((r: { costUsd: unknown; knownCostUsd: unknown }) => [r.costUsd, r.knownCostUsd])).toEqual([[0.001, 0.001], [null, 0.005]]);
     expect(partial.out.summary.pick.current).toMatchObject({ policy: 'a' });
+  });
+});
+
+describe('#1525 regrade CLI: invalid costs are unpriced, never cheapest', { timeout: 120_000 }, () => {
+  const REGRADE = join(ROOT, 'scripts/cognitum-qe-bench/regrade.mjs');
+  async function strong() {
+    // @ts-expect-error — .mjs bench module has no type declarations
+    const { frozenCompletions } = await import('../../../../scripts/cognitum-qe-bench/lib/regrade.mjs');
+    // @ts-expect-error — .mjs bench module has no type declarations
+    const { FIXTURES } = await import('../../../../scripts/cognitum-qe-bench/corpus/test-generation.mjs');
+    return frozenCompletions(FIXTURES).find((c: { label: string }) => c.label === 'strong');
+  }
+  function run(kind: '--completions' | '--report', payload: object) {
+    const dir = newDir();
+    const file = join(dir, 'in.json');
+    writeFileSync(file, JSON.stringify(payload));
+    const r = spawnSync(process.execPath, [REGRADE, kind, file, '--json'], { cwd: dir, encoding: 'utf8', timeout: 110_000, env: { PATH: process.env.PATH ?? '' } });
+    expect(r.status, r.stderr).toBe(0);
+    return { out: JSON.parse(r.stdout), stderr: r.stderr };
+  }
+
+  it('--completions: a negative costUsd is unpriced with a warning, so the -1 policy is not named cheapest', async () => {
+    const s = await strong();
+    const { out, stderr } = run('--completions', [
+      { sampleId: s.sampleId, policy: 'neg', text: s.text, costUsd: -1 },
+      { sampleId: s.sampleId, policy: 'pos', text: s.text, costUsd: 0.001 },
+    ]);
+    expect(stderr).toContain('completions[0]: costUsd -1 is not a finite number >= 0; read as unpriced (#1525)');
+    expect(out.rows.map((r: { policy: string; costUsd: unknown }) => [r.policy, r.costUsd])).toEqual([['neg', null], ['pos', 0.001]]);
+    for (const k of ['legacy', 'current']) expect(out.summary.pick[k]).toMatchObject({ policy: null, costIncomplete: ['neg'] });
+  });
+
+  it('a v4 --report: negative costUsd and knownCostUsd are unpriced with warnings', async () => {
+    const s = await strong();
+    const row = (costUsd: number, extra = {}) => ({ sampleId: s.sampleId, scored: true, completion: s.text, costUsd, ...extra });
+    const rec = { schemaVersion: 'cognitum-qe.v4', perTask: [{ task: 'test-generation', perPolicy: { neg: { rows: [row(-1)] }, pos: { rows: [row(0.001, { knownCostUsd: -5 })] } } }] };
+    const { out, stderr } = run('--report', rec);
+    expect(stderr).toMatch(/perPolicy\["neg"\]\.rows\[0\]: costUsd -1 is not a finite number >= 0/);
+    expect(stderr).toMatch(/perPolicy\["pos"\]\.rows\[0\]: knownCostUsd -5 is not a finite number >= 0/);
+    expect(out.rows.find((r: { policy: string }) => r.policy === 'neg')).toMatchObject({ costUsd: null });
+    expect(out.summary.pick.current).toMatchObject({ policy: null, costIncomplete: ['neg'] });
   });
 });
