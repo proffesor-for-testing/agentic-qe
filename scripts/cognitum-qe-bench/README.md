@@ -92,7 +92,7 @@ runs drop straight into that analysis.
 Every v3 record carries its evidence (#1522, #1529):
 
 - `benchmarkRevision` (git HEAD), `graders.mutation` (the test-generation grader
-  revision, `mutation-identity-lifecycle.v2`) and, per task, `fixture.hash` plus a content
+  revision, `mutation-identity-lifecycle.v3`) and, per task, `fixture.hash` plus a content
   hash per sample (fixture + reference suite + mutants + witnesses).
 - Test-generation rows carry `dispositionCounts`, per-mutant `mutantOutcomes`
   (with the `registration` diagnostics below) and an `identity` summary: tests,
@@ -179,6 +179,16 @@ The child run is hardened too:
 - Harness internals have per-run random names. Exactly one results line is
   accepted, and it must carry a nonce that the harness reads from stdin before
   any other code runs.
+- Suite code can't rewrite the per-test records (#1578). The harness keeps them
+  in its own null-prototype structures, calls built-ins only through copies taken
+  before the suite loads, settles test promises through the captured
+  `Promise.prototype.then`, and builds the results line by hand. A suite-defined
+  `toJSON` or a patched `Array.prototype` or `Promise.prototype` method never
+  sees a record. Tests run in their async context through captured
+  `AsyncLocalStorage` methods, and the assertion helpers call no built-in a suite
+  can replace. `toEqual`/`deepEqual` compare with the semantics `JSON.stringify`
+  had, but they never call `toJSON` or a getter. Comparing a `Proxy` or an object
+  with an enumerable accessor property fails the assertion.
 - The child's environment holds only `PATH`, a private temp directory (also its
   cwd) and, on Windows, `SystemRoot`/`windir`; never the benchmark keys. Exported
   test names are stripped of control characters and cut to 120 characters.
@@ -218,14 +228,17 @@ the legacy column runs without this gate, so the rows it changed show up. A gate
 row has no per-mutant outcomes, so it appears in `outcomeTransitions` (for
 example `scored→unsupported_lifecycle`) and in `unsupportedLifecycle`, never in
 the per-mutant `transitions`. A suite that replaces the harness's output
-primitive (`fs.writeSync`) is reported as `tampered` and scored as an invalid
+primitive (`fs.writeSync`), or that sets a `Promise` species that breaks the
+harness's captured `then`, is reported as `tampered` and scored as an invalid
 suite. Output past the child's buffer (ENOBUFS) is a suite fault too. The
 prompt states this subset, and the grader revision is
-`mutation-identity-lifecycle.v2`.
+`mutation-identity-lifecycle.v3`.
 
 This is not a security sandbox. Known gaps, tracked in #1532: a suite can still
 pass data through mutable builtins (`Object.assign(Math, ...)`) or prototype
-pollution, and it can use `node:fs` (for example to count runs). Closures over
+pollution, and it can use `node:fs` (for example to count runs, or to read its
+own module and learn the harness's private names; #1579 tracks moving result
+observation out of the suite's process). Closures over
 function values, such as a loop over witness functions, and helpers passed as
 values still earn no credit.
 
