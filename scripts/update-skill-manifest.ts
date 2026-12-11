@@ -90,7 +90,6 @@ interface FrontmatterData {
 // ============================================================================
 
 const SKILLS_DIR = '.claude/skills';
-const MANIFEST_PATH = '.claude/skills/skills-manifest.json';
 const TRUST_TIERS_PATH = '.claude/skills/TRUST-TIERS.md';
 const VERSION = '2.0.0';
 
@@ -666,64 +665,10 @@ function main() {
 
   // Write manifest
   if (!dryRun) {
-    // For the main manifest, we need to merge with the existing one to preserve
-    // category structures and other metadata
-    const manifestPath = join(projectRoot, MANIFEST_PATH);
-
-    // Create a trust-tier focused manifest for ADR-056
-    const trustTierManifest = {
-      '$schema': 'https://agentic-qe.dev/schemas/skill-manifest.json',
-      version: manifest.version,
-      generatedAt: manifest.generatedAt,
-      generator: manifest.generator,
-      trustTierPolicy: manifest.trustTierPolicy,
-      summary: manifest.summary,
-      validationStatus: manifest.validationStatus,
-      skillsByTier: {
-        tier3: manifest.skills.filter(s => s.trustTier === 3).map(s => ({
-          name: s.name,
-          category: s.category,
-          validation: s.validation,
-          file: s.file
-        })),
-        tier2: manifest.skills.filter(s => s.trustTier === 2).map(s => ({
-          name: s.name,
-          category: s.category,
-          validation: s.validation,
-          file: s.file
-        })),
-        tier1: manifest.skills.filter(s => s.trustTier === 1).map(s => ({
-          name: s.name,
-          category: s.category,
-          validation: s.validation,
-          file: s.file
-        })),
-        tier0: manifest.skills.filter(s => s.trustTier === 0).map(s => ({
-          name: s.name,
-          category: s.category,
-          file: s.file
-        }))
-      },
-      // Full skill list for lookup
-      skills: manifest.skills.reduce((acc, skill) => {
-        acc[skill.name] = {
-          trustTier: skill.trustTier,
-          category: skill.category,
-          priority: skill.priority,
-          validation: skill.validation,
-          file: skill.file,
-          tokenEstimate: skill.tokenEstimate,
-          tags: skill.tags,
-          lastUpdated: skill.lastUpdated
-        };
-        return acc;
-      }, {} as Record<string, unknown>)
-    };
-
-    // Write the trust tier manifest as a separate file
-    const trustTierManifestPath = join(projectRoot, '.claude/skills/trust-tier-manifest.json');
-    writeFileSync(trustTierManifestPath, JSON.stringify(trustTierManifest, null, 2));
-    console.log(`\nWritten: ${trustTierManifestPath}`);
+    // trust-tier-manifest.json is generated from SKILL.md frontmatter only, by
+    // scripts/generate-trust-tier-manifest.cjs (#1544). This script infers tiers
+    // from file presence, so it must not write that manifest.
+    console.log('\ntrust-tier-manifest.json is not written here; run: npm run skills:tier-manifest');
 
     // Generate badges if requested
     if (generateBadgesFlag) {
@@ -734,7 +679,6 @@ function main() {
     }
   } else {
     console.log('\n[DRY RUN] Would write:');
-    console.log(`  - ${join(projectRoot, '.claude/skills/trust-tier-manifest.json')}`);
     if (generateBadgesFlag) {
       console.log(`  - ${join(projectRoot, TRUST_TIERS_PATH)}`);
     }
