@@ -11,6 +11,9 @@ import * as path from 'node:path';
 import { GOAPStatusTool } from '../../../../src/mcp/tools/planning/goap-status.js';
 import { PatternMatcherService } from '../../../../src/domains/test-generation/services/pattern-matcher.js';
 import { VitestPhaseExecutor } from '../../../../src/test-scheduling/executors/vitest-executor.js';
+import { KnowledgeGraphService } from '../../../../src/domains/code-intelligence/services/knowledge-graph.js';
+import { CodeIntelligenceIndexProtocol } from '../../../../src/coordination/protocols/code-intelligence-index.js';
+import { QCSDRefinementPlugin } from '../../../../src/domains/requirements-validation/qcsd-refinement-plugin.js';
 import type { MemoryBackend } from '../../../../src/kernel/interfaces.js';
 import type { TestPhase } from '../../../../src/test-scheduling/interfaces.js';
 
@@ -66,5 +69,59 @@ describe('#1598 VitestPhaseExecutor.execute returns an error result when parsing
     const result = await exec.execute(phase, []);
 
     expect(result).toMatchObject({ phaseId: 'unit', success: false, error: 'bad json' });
+  });
+});
+
+describe('#1598 KnowledgeGraphService.query returns err() when the query rejects', () => {
+  it.each([
+    ['cypher', 'executeCypherQuery'],
+    ['natural-language', 'executeNaturalLanguageQuery'],
+  ] as const)('type=%s (%s rejects)', async (type, method) => {
+    const kg = new KnowledgeGraphService({} as MemoryBackend);
+    vi.spyOn(kg as unknown as Record<string, () => Promise<unknown>>, method)
+      .mockRejectedValue(new Error('db locked'));
+
+    const result = await kg.query({ query: 'x', type } as never);
+
+    expect(result.success).toBe(false);
+    expect((result as { error: Error }).error.message).toBe('db locked');
+  });
+});
+
+describe('#1598 CodeIntelligenceIndexProtocol returns err() when the domain API rejects', () => {
+  const api = {
+    index: () => Promise.reject(new Error('index failed')),
+    analyzeImpact: () => Promise.reject(new Error('impact failed')),
+    mapDependencies: () => Promise.reject(new Error('deps failed')),
+  };
+  const kernel = { getDomainAPI: () => api } as never;
+
+  it.each([
+    ['updateKnowledgeGraph', 'index failed'],
+    ['analyzeImpact', 'impact failed'],
+    ['indexDependencies', 'deps failed'],
+  ] as const)('%s', async (method, message) => {
+    const protocol = new CodeIntelligenceIndexProtocol(kernel);
+
+    const result = await protocol[method](['a.ts']);
+
+    expect(result.success).toBe(false);
+    expect((result as { error: Error }).error.message).toBe(message);
+  });
+});
+
+describe('#1598 QCSDRefinementPlugin stores learnings with err() when persisting rejects', () => {
+  it('wraps a persistLearningPattern rejection', async () => {
+    const plugin = new QCSDRefinementPlugin({} as MemoryBackend);
+    const internals = plugin as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
+    vi.spyOn(internals, 'persistLearningPattern' as never).mockRejectedValue(new Error('set failed') as never);
+
+    const result = await internals.storeRefinementLearnings(
+      { targetId: 't1', report: { id: 'r' } },
+      { input: {}, results: {} },
+    ) as { success: boolean; error?: Error };
+
+    expect(result.success).toBe(false);
+    expect(result.error?.message).toBe('set failed');
   });
 });

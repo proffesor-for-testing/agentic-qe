@@ -323,9 +323,9 @@ export class KnowledgeGraphService implements IKnowledgeGraphService {
       const { query: queryStr, type, limit = 100 } = request;
 
       if (type === 'cypher') {
-        return this.executeCypherQuery(queryStr, limit);
+        return await this.executeCypherQuery(queryStr, limit);
       } else {
-        return this.executeNaturalLanguageQuery(queryStr, limit);
+        return await this.executeNaturalLanguageQuery(queryStr, limit);
       }
     } catch (error) {
       return err(toError(error));
