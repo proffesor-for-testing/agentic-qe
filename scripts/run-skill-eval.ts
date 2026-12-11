@@ -1434,7 +1434,7 @@ async function main(): Promise<void> {
 
     console.log(`\nLoaded eval suite: ${suite.skill} v${suite.version}`);
     console.log(`Test cases: ${suite.test_cases.length}`);
-    console.log(`Models: ${suite.models_to_test.join(', ')}`);
+    console.log(`Models: ${suite.models_to_test?.join(', ') ?? '(none)'}`);
 
     if (options.dryRun) {
       console.log('\n[Dry run] Eval file parsed successfully. Exiting.');

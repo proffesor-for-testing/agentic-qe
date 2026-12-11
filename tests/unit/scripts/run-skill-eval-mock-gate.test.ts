@@ -67,4 +67,13 @@ describe('run-skill-eval mock gate', () => {
   it('should_allowDryRun_withoutMock', () => {
     expect(runCli('--eval-file', EVAL, '--dry-run').status).toBe(0);
   }, 60_000);
+
+  it('should_allowDryRun_forASuiteWithoutModelsToTest', () => {
+    // qe-court is a command-mode suite with no models_to_test; the CI eval job
+    // dry-runs every tier-3 skill, so this must not crash.
+    const res = runCli('--skill', 'qe-court', '--dry-run');
+
+    expect(res.status).toBe(0);
+    expect(res.stdout).toMatch(/Models: \(none\)/);
+  }, 60_000);
 });

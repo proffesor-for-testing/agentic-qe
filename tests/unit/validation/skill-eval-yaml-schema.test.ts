@@ -19,7 +19,7 @@ import YAML from 'yaml';
 
 const ROOT = path.resolve(__dirname, '../../..');
 const SCHEMA_PATH = path.join(ROOT, '.claude/skills/.validation/schemas/skill-eval.schema.json');
-const SKILL_ROOTS = ['.claude/skills', 'assets/skills'];
+const SKILL_ROOTS = ['.claude/skills', 'assets/skills', 'plugins/agentic-qe-fleet/skills'];
 
 /**
  * Known schema violations, keyed by `<skill>/<file>`. Each needs a content
@@ -104,7 +104,7 @@ describe('skill eval YAMLs vs skill-eval.schema.json', () => {
 
   it('should_matchSkillField_toDirectoryName', () => {
     const mismatched = parsed
-      .filter((p) => p.doc?.skill !== p.rel.split(path.sep)[2])
+      .filter((p) => p.doc?.skill !== path.basename(path.dirname(path.dirname(p.rel))))
       .map((p) => `${p.rel}: skill=${p.doc?.skill}`);
     expect(mismatched).toEqual([]);
   });
