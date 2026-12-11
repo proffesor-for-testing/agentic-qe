@@ -276,21 +276,23 @@ export class DreamCycleTool extends MCPToolBase<DreamCycleParams, DreamCycleTool
 
     try {
       switch (action) {
+        // #1581/#1587: every case is awaited, so a rejection from any action
+        // reaches the catch below and fails with { action, error } (and the
+        // policy code), not the bridge's generic error.
         case 'dream':
-          // #1581: awaited so a refusal reaches the catch below with its code.
           return await this.runDreamCycle(params, context);
 
         case 'insights':
-          return this.getPendingInsights(params, context);
+          return await this.getPendingInsights(params, context);
 
         case 'apply':
-          return this.applyInsight(params, context);
+          return await this.applyInsight(params, context);
 
         case 'history':
-          return this.getDreamHistory(params, context);
+          return await this.getDreamHistory(params, context);
 
         case 'status':
-          return this.getDreamStatus(params, context);
+          return await this.getDreamStatus(params, context);
 
         default:
           return {

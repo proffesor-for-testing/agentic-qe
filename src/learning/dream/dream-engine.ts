@@ -1126,17 +1126,28 @@ export class DreamEngine {
    */
   /**
    * #1581: start time (ms) of the newest dream cycle in the store, from any
-   * process, or null when there is none. Synchronous so the scheduler can
+   * process, or null when there is none. Rows dated in the future and values
+   * that do not parse are ignored (#1587). Synchronous so the scheduler can
    * check it without yielding between its gap checks and the dream start.
    */
   getLatestCycleStartMs(): number | null {
     this.ensureInitialized();
-    const row = this.db!.prepare('SELECT MAX(start_time) AS latest FROM dream_cycles').get() as
-      | { latest: string | null }
-      | undefined;
-    if (!row?.latest) return null;
-    const ms = new Date(row.latest).getTime();
-    return Number.isNaN(ms) ? null : ms;
+    // #1587: MAX(start_time) compared text, so one row dated in the future
+    // (clock skew on another host, an imported export) or a non-ISO string
+    // won and switched the cross-process gap check off. Compare as time
+    // instead: julianday() parses ISO strings with a zone offset or none
+    // (read as UTC, the SQLite convention), returns NULL for anything it
+    // cannot parse, and MAX skips NULLs. Rows later than now are ignored.
+    const nowIso = new Date().toISOString();
+    const row = this.db!
+      .prepare(
+        `SELECT MAX((julianday(start_time) - 2440587.5) * 86400000.0) AS ms
+           FROM dream_cycles
+          WHERE julianday(start_time) <= julianday(?)`
+      )
+      .get(nowIso) as { ms: number | null } | undefined;
+    const ms = row?.ms;
+    return typeof ms === 'number' && Number.isFinite(ms) ? Math.round(ms) : null;
   }
 
   async getDreamHistory(limit?: number): Promise<DreamCycle[]> {
