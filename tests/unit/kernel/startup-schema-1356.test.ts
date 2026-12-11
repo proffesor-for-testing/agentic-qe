@@ -38,6 +38,7 @@ import {
   deduplicateQePatterns,
   ensurePatternEmbeddingSpaceSchema,
   ensurePatternReuseSchema,
+  ensureRvfReindexQueueSchema,
 } from '../../../src/learning/sqlite-persistence.js';
 
 const CAP_MS = 50;
@@ -52,6 +53,7 @@ const MODULE_TABLES = [
   'pattern_versions', 'pattern_evolution_events', 'pattern_relationships', 'metrics_outcomes',
   'learning_daily_snapshots', 'sona_fisher_matrices', 'pattern_deltas', 'llm_spend',
   'witness_chain_archive', 'witness_chain_receipts', 'qe_pattern_reuse', 'qe_agent_co_execution',
+  'qe_rvf_reindex_queue',
 ];
 
 /** Every module's own schema function: what its constructor/initialize runs. */
@@ -71,7 +73,7 @@ const MODULE_DDL: Array<[string, (db: DatabaseType) => unknown]> = [
   ['CoExecutionRepository', ensureCoExecutionSchema],
   ['PatternNullStore', (db) => new PatternNullStore(db)],
   ['RvfDualWriter', (db) => new RvfDualWriter(db, { rvfPath: path.join(dir, 'patterns.rvf') })],
-  ['SQLitePatternStore', (db) => { deduplicateQePatterns(db); ensurePatternEmbeddingSpaceSchema(db); ensurePatternReuseSchema(db); }],
+  ['SQLitePatternStore', (db) => { deduplicateQePatterns(db); ensurePatternEmbeddingSpaceSchema(db); ensurePatternReuseSchema(db); ensureRvfReindexQueueSchema(db); }],
 ];
 
 let dir: string;
@@ -162,6 +164,10 @@ describe('startup schema step (#1356)', () => {
     expect(columnsOf(um.getDatabase(), 'captured_experiences')).toEqual(expect.arrayContaining(['embedding_space_id', 'reuse_failure_count']));
     expect(columnsOf(um.getDatabase(), 'llm_spend')).toContain('agent_type');
     expect(columnsOf(um.getDatabase(), 'qe_pattern_embeddings')).toContain('space_id');
+    // #1585: the RVF re-index triggers are installed here too, not in the first tool call.
+    const triggers = (um.getDatabase().prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'qe_rvf_reindex_%'")
+      .all() as Array<{ name: string }>).map((t) => t.name).sort();
+    expect(triggers).toEqual(['qe_rvf_reindex_on_delete', 'qe_rvf_reindex_on_replace_v2', 'qe_rvf_reindex_on_update']);
   });
 
   it('every step applies when there is work, and a second run finds nothing to do', async () => {

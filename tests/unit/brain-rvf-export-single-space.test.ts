@@ -6,18 +6,24 @@
  * leaves them out, and the manifest says which space it holds and how many
  * vectors were left out.
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+const active = vi.hoisted(() => ({ spaceId: null as string | null }));
+vi.mock('../../src/learning/real-embeddings.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/learning/real-embeddings.js')>()),
+  getActiveEmbeddingSpaceIdentity: () => (active.spaceId ? { spaceId: active.spaceId } : null),
+}));
+
 import { exportBrainToRvf, importBrainFromRvf } from '../../src/integrations/ruvector/brain-rvf-exporter.js';
 import { ensureTargetTables } from '../../src/integrations/ruvector/brain-shared.js';
 import { isRvfNativeAvailable, openRvfStoreReadonly } from '../../src/integrations/ruvector/rvf-native-adapter.js';
 
 const blob = (v: number[]) => Buffer.from(new Float32Array(v).buffer);
 const directories: string[] = [];
-afterEach(() => { for (const dir of directories.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { active.spaceId = null; for (const dir of directories.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
 function seed(db: Database.Database, rows: Array<[string, number[], string | null]>): void {
   ensureTargetTables(db);
@@ -55,6 +61,35 @@ describe.skipIf(!isRvfNativeAvailable())('brain RVF export indexes one embedding
       expect(manifest.stats.embeddingCount).toBe(3);
       expect(manifest.stats.embeddingSpaceId).toBe('space-a');
       expect(manifest.stats.embeddingsLeftOutOfIndex).toBe(3);
+    } finally { db.close(); }
+  });
+
+  it('without a requested space, indexes the active embedding space when it has vectors', () => {
+    const db = new Database(':memory:');
+    const dir = mkdtempSync(join(tmpdir(), 'aqe-1585-export-')); directories.push(dir);
+    try {
+      seed(db, rows);
+      active.spaceId = 'space-b';
+      const outputPath = join(dir, 'brain.rvf');
+      const manifest = exportBrainToRvf(db, { outputPath, dimension: 2 });
+
+      expect(indexed(outputPath)).toEqual(['b1', 'b2']);
+      expect(manifest.stats.embeddingSpaceId).toBe('space-b');
+      expect(manifest.stats.embeddingsLeftOutOfIndex).toBe(4);
+    } finally { db.close(); }
+  });
+
+  it('falls back to the space with the most vectors when the active space has none', () => {
+    const db = new Database(':memory:');
+    const dir = mkdtempSync(join(tmpdir(), 'aqe-1585-export-')); directories.push(dir);
+    try {
+      seed(db, rows);
+      active.spaceId = 'space-unused';
+      const outputPath = join(dir, 'brain.rvf');
+      const manifest = exportBrainToRvf(db, { outputPath, dimension: 2 });
+
+      expect(indexed(outputPath)).toEqual(['a1', 'a2', 'a3']);
+      expect(manifest.stats.embeddingSpaceId).toBe('space-a');
     } finally { db.close(); }
   });
 

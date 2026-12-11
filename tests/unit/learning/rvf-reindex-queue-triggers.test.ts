@@ -61,6 +61,47 @@ describe('RVF re-index queue triggers (#1585)', () => {
     expect(queued()).toEqual(['p1']);
   });
 
+  it('does not queue a rewrite with identical bytes (re-storing a pattern), and still queues a changed vector', () => {
+    db.prepare('INSERT INTO qe_pattern_embeddings (pattern_id, embedding, dimension, space_id) VALUES (?, ?, 2, ?)')
+      .run('p1', blob([1, 0]), 's1');
+    ensureRvfReindexQueueSchema(db);
+
+    // SQLitePatternStore.insertEmbedding is INSERT OR REPLACE.
+    db.prepare(`INSERT OR REPLACE INTO qe_pattern_embeddings (pattern_id, embedding, dimension, space_id)
+      VALUES (?, ?, 2, ?)`).run('p1', blob([1, 0]), 's1');
+    db.prepare('INSERT OR IGNORE INTO qe_pattern_embeddings (pattern_id, embedding, dimension, space_id) VALUES (?, ?, 2, ?)')
+      .run('p1', blob([1, 0]), 's1');
+    db.prepare(`INSERT INTO qe_pattern_embeddings (pattern_id, embedding, dimension, space_id) VALUES (?, ?, 2, ?)
+      ON CONFLICT(pattern_id) DO NOTHING`).run('p1', blob([1, 0]), 's1');
+    expect(queued()).toEqual([]);
+
+    db.prepare(`INSERT OR REPLACE INTO qe_pattern_embeddings (pattern_id, embedding, dimension, space_id)
+      VALUES (?, ?, 2, ?)`).run('p1', blob([0, 1]), 's1');
+    expect(queued()).toEqual(['p1']);
+  });
+
+  it('replaces the first replace-trigger body (queued any existing id) without seeding again', () => {
+    db.prepare(`INSERT INTO qe_pattern_embeddings (pattern_id, embedding, dimension, model, space_id)
+      VALUES (?, ?, 2, 'transformer-backfill', 's1')`).run('p1', blob([1, 0]));
+    // The schema 489e963b installed: the queue and the unconditional replace trigger.
+    db.exec(`CREATE TABLE ${RVF_REINDEX_QUEUE_TABLE} (pattern_id TEXT PRIMARY KEY, queued_at TEXT NOT NULL DEFAULT (datetime('now')))`);
+    db.exec(`CREATE TRIGGER qe_rvf_reindex_on_replace BEFORE INSERT ON qe_pattern_embeddings
+      WHEN EXISTS (SELECT 1 FROM qe_pattern_embeddings WHERE pattern_id = NEW.pattern_id)
+      BEGIN INSERT INTO ${RVF_REINDEX_QUEUE_TABLE} (pattern_id) SELECT NEW.pattern_id
+        WHERE NOT EXISTS (SELECT 1 FROM ${RVF_REINDEX_QUEUE_TABLE} WHERE pattern_id = NEW.pattern_id); END`);
+
+    ensureRvfReindexQueueSchema(db);
+
+    const triggers = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name").all() as Array<{ name: string }>)
+      .map((t) => t.name);
+    expect(triggers).not.toContain('qe_rvf_reindex_on_replace');
+    expect(triggers).toContain('qe_rvf_reindex_on_replace_v2');
+    expect(queued()).toEqual([]);
+    db.prepare(`INSERT OR REPLACE INTO qe_pattern_embeddings (pattern_id, embedding, dimension, model, space_id)
+      VALUES (?, ?, 2, 'transformer-backfill', ?)`).run('p1', blob([1, 0]), 's1');
+    expect(queued()).toEqual([]);
+  });
+
   it('queues an UPDATE of the vector, but not a metadata-only UPDATE', () => {
     db.prepare('INSERT INTO qe_pattern_embeddings (pattern_id, embedding, dimension, space_id) VALUES (?, ?, 2, ?)')
       .run('p1', blob([1, 0]), 's1');
