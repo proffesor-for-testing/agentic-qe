@@ -7,6 +7,105 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.15.27] - 2026-12-11
+
+AQE's npx and npm calls now work on Windows everywhere they run: model
+routing, pretraining, ruflo tool calls, test runs and flaky detection. Skill
+evals now send each skill's own `SKILL.md` and the full test-case input, so
+an eval measures the skill it names. Before, every skill got the same
+accessibility prompt. A crashed dream no longer blocks hook-triggered dreams
+for the rest of the day.
+
+### Fixed
+
+- **npx and npm work on Windows at every runtime site** ([#1530]). On
+  Windows `npx` and `npm` are `.cmd` files, and Node refuses to start them
+  without a shell. AQE now runs node.exe with npm's own JavaScript CLI
+  instead, with no shell:
+  - Sites: model routing, pretraining, ruflo tool calls, the init
+    claude-flow adapter, agent-browser, the ruvector server client, test
+    execution, flaky detection, retries, plugin `npm pack`, claim
+    verifiers, the vibium installer and chaos-engineering command probes.
+  - Each site keeps the working folder and npm config it used before.
+  - Linux and macOS run exactly the same commands as before.
+- **A crashed dream no longer blocks hook dreams until midnight**
+  ([#1597]). The "a dream started in the last 60 s" check compared an ISO
+  time with SQLite's own format as text, so a cycle left `running` earlier
+  the same UTC day always counted as just started. Times are now compared
+  with `julianday()`.
+- **The dream gap check holds across processes and triggers** ([#1587]).
+  - A stored cycle dated in the future, or with an unreadable time, no
+    longer turns the gap check off.
+  - Failed quality gates, domain milestones and the experience threshold
+    now pass through the same gate as timed dreams. Before, one failed gate
+    could start two dreams.
+  - Every action of the MCP `qe/learning/dream` tool now fails with the
+    same `{ success: false }` shape. Before, only `dream` did.
+- **Async errors return the tool's own error result** ([#1598]). Several
+  places returned a promise from inside `try`/`catch` without awaiting it,
+  so a failure escaped as a thrown error instead of `{ success: false }`:
+  - the MCP `goap_status` tool, pattern matching and the vitest phase
+    executor;
+  - knowledge-graph queries and code-intelligence index updates;
+  - refinement learnings and accessibility simulation.
+
+### Changed
+
+- **Skill evals test the skill they name** ([#1547]).
+  - The eval prompt is the skill's `SKILL.md` body, plus the text files it
+    links to inside its own folder, plus every key of the test case's
+    input. Before, every skill was sent the same hard-coded accessibility
+    prompt.
+  - Links that leave the skill folder, hardlinks and URLs are refused.
+  - The skill text is capped at 32,000 characters, and anything cut is
+    named in the prompt.
+  - A skill without a `SKILL.md` now fails its eval run instead of falling
+    back to a generic prompt.
+  - Test cases can set an optional `prompt_template` with `{{skill_body}}`,
+    `{{input}}` and `{{input.<key>}}`.
+- **The eval tooling no longer reports results it never measured**
+  ([#1544]).
+  - `scripts/run-skill-eval.ts` refuses to run without a model or
+    `--mock`; before, it built passing output from each case's own
+    expectations. `--mock` output is marked not valid evidence.
+  - The agent-sync check now actually compares the repository's agents.
+  - Every eval YAML is validated against the schema in the unit tests.
+
+### Benchmark (repository only, not in the npm package)
+
+- **Unknown costs stay unknown, and the budget is checked before every
+  call** ([#1525]).
+  - A missing, failed or invalid price is unpriced, never $0, and the
+    "cheapest" pick is withheld when it depends on one.
+  - Every call, including escalations and grader calls, is checked against
+    the cap before it is sent. The cap is the lower of `--max-cost` and
+    `AQE_MAX_BUDGET_USD`; `0` means spend nothing, and an invalid value
+    refuses to start.
+  - Every call is recorded in an append-only spend ledger next to the run
+    file, before the request goes out and again after it returns.
+  - Unknown options, the `--flag=value` form and a flag missing its value
+    now stop the bench ([#1613]). Before, `--max-cost=0.6` was ignored and
+    the default $5 cap applied.
+  - The report format is now `cognitum-qe.v4`.
+- **Suite code can no longer forge per-test outcomes** ([#1578]). The
+  grader's results line is built without calling any prototype method the
+  suite could replace. The mutation grader revision is
+  `mutation-identity-lifecycle.v3`.
+- The RVF cold-start performance test now checks the median of five opens
+  after the first, so it no longer fails at random on slow CI runners
+  ([#1586]).
+
+[#1525]: https://github.com/proffesor-for-testing/agentic-qe/issues/1525
+[#1530]: https://github.com/proffesor-for-testing/agentic-qe/issues/1530
+[#1544]: https://github.com/proffesor-for-testing/agentic-qe/issues/1544
+[#1547]: https://github.com/proffesor-for-testing/agentic-qe/issues/1547
+[#1578]: https://github.com/proffesor-for-testing/agentic-qe/issues/1578
+[#1586]: https://github.com/proffesor-for-testing/agentic-qe/issues/1586
+[#1587]: https://github.com/proffesor-for-testing/agentic-qe/issues/1587
+[#1597]: https://github.com/proffesor-for-testing/agentic-qe/issues/1597
+[#1598]: https://github.com/proffesor-for-testing/agentic-qe/issues/1598
+[#1613]: https://github.com/proffesor-for-testing/agentic-qe/issues/1613
+
 ## [3.15.26] - 2026-12-10
 
 The MCP advisor fallback now always runs the real `agentic-qe` package. It

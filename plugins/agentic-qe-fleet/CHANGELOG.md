@@ -2,6 +2,10 @@
 
 Newest first. One `## <version> — <date>` heading per version, then `feat:`, `fix:`, `breaking:` and `chore:` bullets. Since 3.15.0 the plugin version tracks the `agentic-qe` npm package version (see [ADR-0001](docs/adrs/0001-agentic-qe-fleet-contract.md)). Built from git history.
 
+## 3.15.27 — 2026-12-11
+
+- chore: MCP server pin and mod version move to `agentic-qe@3.15.27` (npx and npm run without a shell on Windows at every runtime site, skill evals built from each skill's own SKILL.md, dream gap check fixes; see the root CHANGELOG).
+
 ## 3.15.26 — 2026-12-10
 
 - fix: the advisor helper's npx fallback works on Windows, using npm's `npx-cli.js` with the current Node binary instead of the `npx.cmd` shim (#1528).
