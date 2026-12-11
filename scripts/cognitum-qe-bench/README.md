@@ -184,7 +184,11 @@ The child run is hardened too:
   before the suite loads, settles test promises through the captured
   `Promise.prototype.then`, and builds the results line by hand. A suite-defined
   `toJSON` or a patched `Array.prototype` or `Promise.prototype` method never
-  sees a record.
+  sees a record. Tests run in their async context through captured
+  `AsyncLocalStorage` methods, and the assertion helpers call no built-in a suite
+  can replace. `toEqual`/`deepEqual` compare with the semantics `JSON.stringify`
+  had, but they never call `toJSON` or a getter. Comparing a `Proxy` or an object
+  with an enumerable accessor property fails the assertion.
 - The child's environment holds only `PATH`, a private temp directory (also its
   cwd) and, on Windows, `SystemRoot`/`windir`; never the benchmark keys. Exported
   test names are stripped of control characters and cut to 120 characters.

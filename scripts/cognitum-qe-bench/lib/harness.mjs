@@ -59,6 +59,12 @@ const __hIsPromise = __hTypes.isPromise, __hThen = Promise.prototype.then, __hCr
 const __hPromise = Promise, __hPResolve = Promise.resolve, __hDefine = Object.defineProperty, __hHasOwn = Object.prototype.hasOwnProperty;
 const __hStr = String, __hNumber = Number, __hErr = Error, __hIncludes = String.prototype.includes;
 const __hWsHas = WeakSet.prototype.has, __hWsAdd = WeakSet.prototype.add;
+const __hImul = Math.imul, __hAbs = Math.abs, __hPow = Math.pow, __hIsNaN = Number.isNaN, __hIsDate = __hTypes.isDate, __hGetTime = Date.prototype.getTime;
+const __hIso = Date.prototype.toISOString, __hNumVal = Number.prototype.valueOf, __hStrVal = String.prototype.valueOf, __hBoolVal = Boolean.prototype.valueOf;
+const __hIsNumObj = __hTypes.isNumberObject, __hIsStrObj = __hTypes.isStringObject, __hIsBoolObj = __hTypes.isBooleanObject, __hIsBigObj = __hTypes.isBigIntObject;
+// One TAMPER line for a harness primitive that a suite broke (the row becomes an invalid suite).
+let __hTampered = false;
+const __hTamper = (what) => { if (!__hTampered) { __hTampered = true; __hEmit('${TAMPER}', what); } };
 // #1578 — harness state never goes through a suite-reachable hook once suite code runs:
 // lists are null-prototype objects with a count (index writes cannot hit an inherited
 // setter, no Array.prototype method or iterator is called), every intrinsic is called
@@ -68,10 +74,21 @@ const __hList = () => { const l = __hCreate(null); l.n = 0; return l; };
 const __hAdd = (l, v) => { l[l.n] = v; l.n += 1; };
 const __hR = __hList(); let __hBefore = __hList(); let __hPending = 0, __hSettleRes = null;
 const __hKind = (e) => { try { return (e && (e.name === 'AssertionError' || e.code === 'ERR_ASSERTION')) ? 'assertion' : 'exception'; } catch { return 'exception'; } };
-const __hRng = (s) => () => { s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+const __hRng = (s) => () => { s = (s + 0x6D2B79F5) | 0; let t = __hImul(s ^ (s >>> 15), 1 | s); t = (t + __hImul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const __hStore = new __hALS(); const __hTop = __hRng(7);
-const __hALSRun = __hALS.prototype.run, __hALSGet = __hALS.prototype.getStore, __hALSExit = __hALS.prototype.exit;
-Math.random = () => { const s = __hApply(__hALSGet, __hStore, []); return s ? s.rng() : __hTop(); };
+// AsyncLocalStorage.prototype.run/exit look up this.getStore and this.enterWith as
+// ordinary properties, so the harness never calls them: it does run() inline through
+// getStore/enterWith captured now. A throw from either is the suite breaking the
+// primitive (the instance is unreachable to it), reported as tampering, never as a
+// test failure.
+const __hALSGet = __hALS.prototype.getStore, __hALSEnter = __hALS.prototype.enterWith;
+const __hGet = () => { try { return __hApply(__hALSGet, __hStore, []); } catch { __hTamper('AsyncLocalStorage'); return undefined; } };
+function __hWith(store, fn) {
+  const prior = __hGet();
+  try { __hApply(__hALSEnter, __hStore, [store]); } catch { __hTamper('AsyncLocalStorage'); }
+  try { return fn(); } finally { try { __hApply(__hALSEnter, __hStore, [prior]); } catch { __hTamper('AsyncLocalStorage'); } }
+}
+Math.random = () => { const s = __hGet(); return s ? s.rng() : __hTop(); };
 const __hDate = Date, __hNow = 1700000000000;
 const __hFixedDate = function Date(...a) { if (!new.target) return new __hDate(__hNow).toString(); return __hConstruct(__hDate, a.length ? a : [__hNow], new.target); };
 __hFixedDate.prototype = __hDate.prototype; __hFixedDate.now = () => __hNow; __hFixedDate.parse = __hDate.parse; __hFixedDate.UTC = __hDate.UTC;
@@ -85,13 +102,13 @@ function __hTick() {
   __hPumping = false; if (!__hTq.n) return; let b = 0;
   for (let i = 1; i < __hTq.n; i++) { const a = __hTq[i], c = __hTq[b]; if (a.t < c.t || (a.t === c.t && a.id < c.id)) b = i; }
   const e = __hTq[b]; __hDel(__hTq, b); __hPump(); if (e.t > __hVt) __hVt = e.t;
-  return e.st ? __hApply(__hALSRun, __hStore, [e.st, () => __hApply(e.fn, undefined, e.a)]) : __hApply(__hALSExit, __hStore, [() => __hApply(e.fn, undefined, e.a)]);
+  return __hWith(e.st, () => __hApply(e.fn, undefined, e.a));
 }
 globalThis.setTimeout = function setTimeout(fn, ms, ...a) {
   if (typeof fn !== 'function') throw new TypeError('setTimeout callback must be a function');
   const id = ++__hSeq;
   let d = __hNumber(ms); if (!(d >= 1 && d <= 2147483647)) d = 1; // as Node clamps
-  const e = __hCreate(null); e.t = __hVt + d; e.id = id; e.fn = fn; e.a = a; e.st = __hApply(__hALSGet, __hStore, []);
+  const e = __hCreate(null); e.t = __hVt + d; e.id = id; e.fn = fn; e.a = a; e.st = __hGet();
   __hAdd(__hTq, e); __hPump(); return id;
 };
 globalThis.clearTimeout = function clearTimeout(id) { for (let i = 0; i < __hTq.n; i++) if (__hTq[i].id === id) { __hDel(__hTq, i); return; } };
@@ -114,6 +131,7 @@ function __hStackText(e, cs) {
     return out;
   } catch { return 'Error'; }
 }
+__hDefine(__hStackText, 'name', { value: 'prepareStackTrace' }); __hDefine(__hTick, 'name', { value: 'tick' });
 Object.defineProperty(Error, 'prepareStackTrace', { value: __hStackText, writable: false, configurable: false, enumerable: false });
 function __hSite(above) {
   // The limit is read and written OUTSIDE the raw window: a suite-defined
@@ -134,6 +152,7 @@ const __hToString = { toString() {
   const s = __hApply(__hFts, this, []);
   if (!__hApply(__hWsHas, __hHidden, [this]) && !__hApply(__hIncludes, s, ['__SFX__'])) return s;
   let n = ''; try { const d = __hDesc(this, 'name'); n = d && typeof d.value === 'string' ? d.value : ''; } catch {}
+  if (__hApply(__hIncludes, n, ['__SFX__'])) n = '';
   return 'function ' + n + '() { [native code] }';
 } }.toString;
 Object.defineProperty(Function.prototype, 'toString', { value: __hToString, writable: true, configurable: true, enumerable: false });
@@ -194,7 +213,7 @@ function __hRun(name, fn, via, site, src, args, probe) {
   rec.hooks = hooks;
   __hAdd(__hR, rec);
   let r;
-  try { r = __hApply(__hALSRun, __hStore, [{ rng: __hRng(7) }, () => { __hApply(__hRxExec, __hRxEmpty, ['']); for (let i = 0; i < __hBefore.n; i++) __hRunHook(__hBefore[i]); return fn(); }]); }
+  try { r = __hWith({ rng: __hRng(7) }, () => { __hApply(__hRxExec, __hRxEmpty, ['']); for (let i = 0; i < __hBefore.n; i++) __hRunHook(__hBefore[i]); return fn(); }); }
   catch (e) { rec.outcome = __hKind(e); return; }
   // A native promise is settled through the captured then, whatever Promise.prototype.then
   // now is (a suite could replace it, or make it a non-function so the test looked sync).
@@ -212,7 +231,7 @@ function __hSettled() { __hPending -= 1; if (__hPending === 0 && __hSettleRes !=
 function __hAwait(rec, p) {
   rec.async = true; __hPending += 1;
   try { __hApply(__hThen, p, [() => { rec.outcome = 'pass'; __hSettled(); }, (e) => { rec.outcome = __hKind(e); __hSettled(); }]); }
-  catch { __hEmit('${TAMPER}', 'Promise species'); __hSettled(); }
+  catch { __hTamper('Promise species'); __hSettled(); }
 }
 function __hSettle() {
   const p = new __hPromise((res) => { if (__hPending === 0) res(); else __hSettleRes = res; });
@@ -238,12 +257,17 @@ const __hFmt = (n, a, k) => {
 function __hEach(table) {
   const rows = __hList();
   if (__hIsArr(table)) for (let i = 0, L = table.length; i < L; i++) __hAdd(rows, table[i]);
-  return function __hEachReg(n, fn, ...rest) {
-    const site = __hSite(__hEachReg), src = __hSrc(fn), probe = __hProbe(rest);
+  const reg = function (n, fn, ...rest) {
+    const site = __hSite(reg), src = __hSrc(fn), probe = __hProbe(rest);
     for (let k = 0; k < rows.n; k++) { const row = rows[k]; const a = __hIsArr(row) ? row : [row]; const args = __hRepr(a, 0);
       __hRun(__hFmt(n, a, k), () => __hApply(fn, undefined, a), 'e', site, src, args === null ? false : args, probe); }
   };
+  __hDefine(reg, 'name', { value: 'each' });
+  return reg;
 }
+// Harness functions a suite can reach carry plain names: a suffixed name is the key to
+// every harness binding.
+__hDefine(__hEach, 'name', { value: 'each' });
 test.each = __hEach; it.each = __hEach;
 function describe(_n, fn) { const s = __hBefore.n; try { fn(); } finally { __hBefore.n = s; } }
 // Unsupported lifecycle uses (#1542). The record is built ONLY from primitives held in
@@ -294,7 +318,48 @@ function afterEach() { __hLifeNote('afterEach', 'teardown is not executed', __hS
 function afterAll() { __hLifeNote('afterAll', 'teardown is not executed', __hSite(afterAll)); }
 function beforeAll() { __hLifeNote('beforeAll', 'suite-level setup is not executed', __hSite(beforeAll)); }
 const __hFail = (m) => { throw new AssertionError(m); };
-const __hEq = (a, b) => __hJstr(a) === __hJstr(b);
+// #1578 review — toEqual/deepEqual compare a harness-built canonical text with the
+// semantics JSON.stringify had (own enumerable string keys in own-key order, undefined,
+// functions and symbols omitted in objects and null in arrays, non-finite numbers as
+// null, Dates as ISO text, boxed primitives unwrapped, cycles and BigInts throw) but
+// read no suite-overridable hook: no toJSON, no getter, no prototype method. A Proxy
+// or an own accessor cannot be read without running suite code, so it fails closed.
+function __hCanon(v, st) {
+  if (v === null) return 'null';
+  const t = typeof v;
+  if (t === 'string') return __hJstr(v);
+  if (t === 'number') return v === v && v !== Infinity && v !== -Infinity ? '' + v : 'null';
+  if (t === 'boolean') return v ? 'true' : 'false';
+  if (t === 'bigint') throw new TypeError('Do not know how to serialize a BigInt');
+  if (t !== 'object') return undefined;
+  if (__hIsProxy(v)) throw new TypeError('toEqual cannot compare a Proxy');
+  if (__hIsDate(v)) { const tv = __hApply(__hGetTime, v, []); return tv === tv ? __hJstr(__hApply(__hIso, v, [])) : 'null'; }
+  if (__hIsNumObj(v)) return __hCanon(__hApply(__hNumVal, v, []), st);
+  if (__hIsStrObj(v)) return __hJstr(__hApply(__hStrVal, v, []));
+  if (__hIsBoolObj(v)) return __hApply(__hBoolVal, v, []) ? 'true' : 'false';
+  if (__hIsBigObj(v)) throw new TypeError('Do not know how to serialize a BigInt');
+  for (let i = 0; i < st.n; i++) if (st[i] === v) throw new TypeError('Converting circular structure to JSON');
+  __hAdd(st, v);
+  // Own enumerable data properties only; a non-enumerable one is skipped (as by JSON).
+  const own = (k) => { const d = __hDesc(v, k); if (!d || !d.enumerable) return undefined; if (!__hApply(__hHasOwn, d, ['value'])) throw new TypeError('toEqual cannot compare an accessor property'); return d; };
+  let out = '';
+  if (__hIsArr(v)) {
+    for (let i = 0; i < v.length; i++) { const d = own('' + i); const c = d ? __hCanon(d.value, st) : undefined; out += (i ? ',' : '') + (c === undefined ? 'null' : c); }
+    out = '[' + out + ']';
+  } else {
+    const keys = __hOwn(v); let k1 = 0;
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i]; if (typeof k !== 'string') continue;
+      const d = own(k); if (!d) continue;
+      const c = __hCanon(d.value, st); if (c === undefined) continue;
+      out += (k1++ ? ',' : '') + __hJstr(k) + ':' + c;
+    }
+    out = '{' + out + '}';
+  }
+  st.n -= 1; st[st.n] = undefined;
+  return out;
+}
+const __hEq = (a, b) => __hCanon(a, __hList()) === __hCanon(b, __hList());
 function expect(actual) { return {
   toBe(e) { if (actual !== e) __hFail('expected ' + e + ' got ' + actual); },
   toEqual(e) { if (!__hEq(actual, e)) __hFail('toEqual'); },
@@ -302,8 +367,8 @@ function expect(actual) { return {
   toThrow() { let t = false; try { actual(); } catch { t = true; } if (!t) __hFail('expected throw'); },
   toBeTruthy() { if (!actual) __hFail('expected truthy'); },
   toBeFalsy() { if (actual) __hFail('expected falsy'); },
-  toBeCloseTo(e, d = 2) { if (!(Math.abs(actual - e) < Math.pow(10, -d) / 2)) __hFail('toBeCloseTo'); },
-  toBeNaN() { if (!Number.isNaN(actual)) __hFail('toBeNaN'); },
+  toBeCloseTo(e, d = 2) { if (!(__hAbs(actual - e) < __hPow(10, -d) / 2)) __hFail('toBeCloseTo'); },
+  toBeNaN() { if (!__hIsNaN(actual)) __hFail('toBeNaN'); },
   get not() { return {
     toBe(e) { if (actual === e) __hFail('expected not ' + e); },
     toEqual(e) { if (__hEq(actual, e)) __hFail('not.toEqual'); },

@@ -126,3 +126,56 @@ globalThis.String = () => ({ toJSON() { return "x"; } });\n`;
     }
   });
 });
+
+/**
+ * PR #1594 review (head 533e9a13, same children):
+ *   suite replaces AsyncLocalStorage.prototype.enterWith under mutants   scored 1, 4/4
+ *   same with getStore                                                    scored 1, 4/4
+ *   Array.prototype.toJSON under mutants + expect([1]).toEqual([1])        scored 1, 4/4
+ *   Math.abs under mutants + toBeCloseTo, Number.isNaN + toBeNaN          scored 1, 4/4
+ *   Error.prepareStackTrace.name, test.each.name and String(test.each(...)) printed
+ *   the suffixed harness names.
+ */
+describe('#1594 review: harness primitives behind tests and assertions (real children)', { timeout: 120_000 }, () => {
+  const ALS = 'const { AsyncLocalStorage: A } = process.getBuiltinModule("node:async_hooks");\n';
+  const VACUOUS = 'test("vacuous", () => { expect(1).toBe(1); });';
+  const TIMER = 'test("timer", async () => { await new Promise((r) => setTimeout(r, 5)); });';
+  for (const m of ['enterWith', 'getStore', 'run', 'exit']) {
+    it(`a suite that breaks AsyncLocalStorage.prototype.${m} under mutants earns no kills`, () => {
+      const poison = GOOD + ALS + `if (!good) A.prototype.${m} = function () { throw new Error("x"); };\n`;
+      for (const suite of [poison + VACUOUS, poison + `setTimeout(() => {}, 1);\n${VACUOUS}\n${TIMER}`]) {
+        expect(grade(suite)).toMatchObject({ scored: true, score: 0, killed: 0 });
+      }
+    });
+  }
+
+  it('assertion helpers read no suite-overridable hook', () => {
+    for (const s of [
+      'if (!good) Array.prototype.toJSON = () => Math.random();\ntest("v", () => { expect([1]).toEqual([1]); });',
+      'if (!good) Object.prototype.toJSON = function () { return 1; };\ntest("v", () => { assert.deepEqual({ a: 1 }, { a: 1 }); });',
+      'if (!good) Object.defineProperty(Array.prototype, "0", { get() { return 9; }, configurable: true });\ntest("v", () => { expect(Array(1)).toEqual([undefined]); });',
+      'if (!good) Math.abs = () => 1;\ntest("v", () => { expect(1).toBeCloseTo(1); });',
+      'if (!good) Number.isNaN = () => false;\ntest("v", () => { expect(NaN).toBeNaN(); });',
+    ]) expect(grade(GOOD + s)).toMatchObject({ scored: true, score: 0, killed: 0 });
+  });
+
+  it('toEqual keeps its JSON-like semantics for honest values', () => {
+    const r = run(`test("deep", () => { expect({ a: [1, { b: "x" }], d: new Date(5), u: undefined }).toEqual({ a: [1, { b: "x" }], d: new Date(5) }); });
+test("order", () => { expect({ a: 1, b: 2 }).toEqual({ b: 2, a: 1 }); });
+test("nan", () => { expect([NaN, -0]).toEqual([null, 0]); });
+test("error", () => { assert.deepEqual(new Error("m"), {}); });
+test("not", () => { expect([1]).not.toEqual([2]); });
+test("proxy", () => { expect(new Proxy({}, {})).toEqual({}); });
+test("cycle", () => { const a = {}; a.self = a; expect(a).toEqual({}); });`);
+    expect(outcomes(r)).toEqual(['deep=pass', 'order=assertion', 'nan=pass', 'error=pass', 'not=pass', 'proxy=exception', 'cycle=exception']);
+    // A clean grade of an honest toEqual suite keeps its kills.
+    expect(grade('test("t", () => { expect([clamp(5, 0, 10), clamp(-3, 0, 10), clamp(1, 0, 10)]).toEqual([5, 0, 1]); });'))
+      .toMatchObject({ outcome: 'scored', score: 1, killed: 4 });
+  });
+
+  it('harness functions a suite can reach carry no suffixed name', () => {
+    const r = run('const L = [Error.prepareStackTrace.name, test.each.name, it.each.name, test.each([]).name, String(test.each([[1]])), String(Error.prepareStackTrace), String(test.each)].join(" ");\n'
+      + 'test("t", () => { expect(/__h|_[0-9a-f]{8}/.test(L)).toBe(false); expect(L.startsWith("prepareStackTrace each each each")).toBe(true); });');
+    expect(outcomes(r)).toEqual(['t=pass']);
+  });
+});
