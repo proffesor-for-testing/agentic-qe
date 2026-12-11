@@ -32,6 +32,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { selectTasks } from './corpus/index.mjs';
 import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { makeClient } from './lib/cognitum.mjs';
 import { runBench } from './lib/bench.mjs';
 
@@ -62,8 +63,22 @@ const opt = (n, d) => { const i = argv.indexOf(n); return i >= 0 && argv[i + 1] 
 const MOCK = flag('--mock');
 const LIVE = flag('--live');
 const CONFIRM = flag('--confirm');
-const ENV_CAP = Number(process.env.AQE_MAX_BUDGET_USD);
-const MAX_COST = Math.min(Number(opt('--max-cost', '5')), ENV_CAP > 0 ? ENV_CAP : Infinity);
+// A cap is a finite number >= 0. An unset or empty AQE_MAX_BUDGET_USD is ignored;
+// any other unusable value (NaN, text, negative, Infinity) refuses to start —
+// never a silent uncapped run. The lower of --max-cost and the env var wins.
+function parseCap(raw, name) {
+  if (raw == null || String(raw).trim() === '') return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) {
+    console.error(`✗ ABORT: ${name} must be a finite number >= 0 (got ${JSON.stringify(String(raw).slice(0, 40))}). Refusing to start.`);
+    process.exit(1);
+  }
+  return n;
+}
+const CLI_CAP = parseCap(opt('--max-cost', '5'), '--max-cost');
+const ENV_CAP = parseCap(process.env.AQE_MAX_BUDGET_USD, 'AQE_MAX_BUDGET_USD');
+const MAX_COST = ENV_CAP == null ? CLI_CAP : Math.min(CLI_CAP, ENV_CAP);
+const CALL_ESTIMATE = !flag('--no-call-estimate'); // pre-call worst-case estimate (#1525); off = post-response cap only
 const ESCALATE_BAR = Number(opt('--escalate-bar', '0.7')); // P3 escalates below this self-confidence
 const QUALITY_BAR = Number(opt('--bar', '0.8'));            // "clears the bar" for the Pareto pick
 const SAMPLES = opt('--samples', 'all');
@@ -129,20 +144,23 @@ async function main() {
     if (!WORKER_KEY || !JUDGE_KEY) { log('✗ ABORT: --live needs COG_QE_BENCH_WORKER_KEY and COG_QE_BENCH_JUDGE_KEY.'); process.exit(1); }
   }
 
-  const runId = `cognitum-qe-${mode}-${stamp()}`;
+  // Unique per run, so two runs appending to one ledger file stay apart.
+  const runId = `cognitum-qe-${mode}-${stamp()}-${randomBytes(3).toString('hex')}`;
   const outPath = OUT || join(__dirname, '..', '..', 'docs', 'benchmarks', 'runs', `${runId}.json`);
   const ledgerPath = outPath.replace(/\.json$/i, '') + '.ledger.jsonl';
   // The ledger must be writable before anything is spent.
   try { mkdirSync(dirname(ledgerPath), { recursive: true }); appendFileSync(ledgerPath, ''); }
   catch (e) { log(`✗ ABORT: cannot write the spend ledger ${ledgerPath}: ${e.message}`); process.exit(1); }
   const onLedgerEntry = (e) => {
-    try { appendFileSync(ledgerPath, JSON.stringify(e) + '\n'); } catch (err) { log(`(spend ledger append failed: ${err.message})`); }
+    // A failed append must not lose the entry: the run-record keeps every entry under `spend.entries`.
+    try { appendFileSync(ledgerPath, JSON.stringify(e) + '\n'); }
+    catch (err) { console.error(`⚠ spend ledger append failed (entry ${e.seq}, kept in the run-record's spend.entries): ${err.message}`); }
   };
 
   const report = await runBench({
     tasks, policies: POLICIES, client, mode, samples: SAMPLES, qualityBar: QUALITY_BAR, escalateBar: ESCALATE_BAR,
     maxCost: MAX_COST, keys: { worker: WORKER_KEY, judge: JUDGE_KEY }, revision: gitRevision(), mock: mode === 'mock', keepCompletions: KEEP_COMPLETIONS,
-    runId, estimateCallUsd, onLedgerEntry,
+    runId, estimateCallUsd: CALL_ESTIMATE ? estimateCallUsd : null, onLedgerEntry,
     onTask: (task, _perPolicy, pick, entry) => printTaskTable(task, entry, pick),
   });
   if (Object.keys(report.resolvedModels).length) log(`\nresolved models: ${Object.entries(report.resolvedModels).map(([t, m]) => `${t}→${m}`).join('  ')}`);
@@ -152,7 +170,7 @@ async function main() {
 
 function printSpend(s, ledgerPath) {
   const total = s.complete ? fmt$(s.totalUsd) : `unknown (known $${s.knownUsd}, ${s.unpricedCalls} unpriced call(s))`;
-  log(`\nspend: ${s.calls} call(s) · total ${total} · cap ${s.cap == null ? 'none' : `$${s.cap}`}${s.enforced ? '' : ' (not enforced in this mode)'}`);
+  log(`\nspend: ${s.calls} call(s) · total ${total} · cap ${s.cap == null ? 'none' : `$${s.cap}`}${s.enforced ? '' : ' (not enforced in this mode)'}${CALL_ESTIMATE ? '' : ' · pre-call estimate OFF'}`);
   if (s.stopReason) log(`  dispatch stopped: ${s.stopReason} — ${s.stopDetail} (${s.refused} call(s) refused)`);
   if (s.overrunUsd) log(`  cap overrun: $${s.overrunUsd} (a call's price is only known after it returns)`);
   log(`  ledger ${ledgerPath} · reconciled ${s.reconciled.ok ? 'ok' : `MISMATCH ${JSON.stringify(s.reconciled)}`}`);

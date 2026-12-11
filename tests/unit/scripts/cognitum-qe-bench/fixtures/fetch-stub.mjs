@@ -7,7 +7,9 @@
 //                   Step = { price: number | "missing" | "fail", confidence?: number }
 // BENCH_FETCH_LOG   file that receives one JSON line per answered request
 //                   ({ requestId, tier, price }). Keys are never logged.
-import { appendFileSync } from 'node:fs';
+// BENCH_FETCH_BREAK_LEDGER  optional path made read-only on the first request, to
+//                   simulate a spend-ledger append failure mid-run.
+import { appendFileSync, chmodSync } from 'node:fs';
 import prSeverity from '../../../../../scripts/cognitum-qe-bench/corpus/pr-severity.mjs';
 
 const plan = JSON.parse(process.env.BENCH_FETCH_STUB || '{}');
@@ -16,6 +18,7 @@ let seq = 0;
 
 globalThis.fetch = async (url, init) => {
   if (!String(url).endsWith('/v1/chat/completions')) throw new Error(`fetch-stub: unexpected URL ${url}`);
+  if (process.env.BENCH_FETCH_BREAK_LEDGER && seq === 0) chmodSync(process.env.BENCH_FETCH_BREAK_LEDGER, 0o444);
   const body = JSON.parse(init.body);
   const tier = String(body.model).replace(/^cognitum-/, '');
   const steps = plan[tier] || [{ price: 0.001 }];

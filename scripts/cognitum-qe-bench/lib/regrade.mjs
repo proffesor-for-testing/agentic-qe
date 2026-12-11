@@ -158,8 +158,8 @@ function summarize(rows, samples, qualityBar) {
       qualified: samples.length,
       rows: graded.filter((r) => r.policy === p).map((r) => ({ sampleId: r.sampleId, scored: r[k].scored, pass: r[k].pass, costUsd: r.costUsd })),
     }]));
-    const { status, policy, support, qualified, clearedBar } = paretoPick(per, qualityBar);
-    return { status, policy, support, qualified, clearedBar };
+    const { status, policy, support, qualified, clearedBar, costIncomplete } = paretoPick(per, qualityBar);
+    return { status, policy, support, qualified, clearedBar, ...(costIncomplete ? { costIncomplete } : {}) };
   };
   return {
     completions: rows.length, regraded: graded.length, skipped: rows.length - graded.length,

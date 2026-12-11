@@ -5,8 +5,9 @@
 //
 // Cost is never invented. A call is `priced` only when its receipt carries a
 // finite price (an explicit billed zero counts). A successful response without a
-// price is `missing`; a failed response without one is `failed`. Both keep
-// `priceUsd: null` and count as unpriced: the known subtotal stays visible, the
+// price is `missing`; a failed response without one is `failed`; a price that
+// is not a finite, non-negative number (negative, NaN, Infinity) is `invalid`.
+// All three keep `priceUsd: null` and count as unpriced: the known subtotal stays visible, the
 // total does not exist.
 //
 // Admission, when enforcement is on and the cap is finite, refuses a call when:
@@ -18,7 +19,7 @@
 // a post-response cap (its price is only known afterwards); the overrun is
 // reported, and the key's server-side subscription cap is the hard ceiling.
 
-export const RECEIPT = Object.freeze({ priced: 'priced', missing: 'missing', failed: 'failed' });
+export const RECEIPT = Object.freeze({ priced: 'priced', missing: 'missing', failed: 'failed', invalid: 'invalid' });
 export const STOP = Object.freeze({ allowanceUnknown: 'allowance_unknown', capReached: 'cap_reached', wouldExceed: 'cap_would_exceed' });
 
 const r6 = (x) => (x == null ? null : Math.round(x * 1e6) / 1e6);
@@ -26,9 +27,22 @@ const num = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
 
 /** Classify a completion result's receipt. */
 export function receiptOf(res) {
-  const price = num(res?.priceUsd);
-  if (price != null && res?.costSource !== 'missing') return { receipt: RECEIPT.priced, priceUsd: price };
+  const raw = res?.priceUsd;
+  if (raw != null && res?.costSource !== 'missing') {
+    // A negative price would lower known spend and widen the allowance: never trust it.
+    if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0) return { receipt: RECEIPT.priced, priceUsd: raw };
+    return { receipt: RECEIPT.invalid, priceUsd: null };
+  }
   return { receipt: res?.ok ? RECEIPT.missing : RECEIPT.failed, priceUsd: null };
+}
+
+/**
+ * Reconcile the ledger with the calls the rows carry. A mismatch means a call
+ * was billed outside a row (or a row claims a call the ledger never admitted).
+ */
+export function reconcile({ ledgerCalls, ledgerKnownUsd, rowCalls, rowsKnownUsd }) {
+  const ok = ledgerCalls === rowCalls && Math.abs((ledgerKnownUsd ?? 0) - (rowsKnownUsd ?? 0)) < 1e-9;
+  return { ok, ledgerCalls, rowCalls, ledgerKnownUsd: r6(ledgerKnownUsd), rowsKnownUsd: r6(rowsKnownUsd) };
 }
 
 /**

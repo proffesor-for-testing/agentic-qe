@@ -81,7 +81,10 @@ row's completion text so the run can be regraded offline).
 
 Also respects `AQE_MAX_BUDGET_USD` as a client-side ceiling (the lower of it and
 `--max-cost` is the cap), on top of each key's server-side subscription cap —
-defense in depth.
+defense in depth. An unset or empty `AQE_MAX_BUDGET_USD` is ignored. Any other
+value that is not a finite number >= 0 (`abc`, `NaN`, `-1`, `Infinity`), and
+the same for `--max-cost`, makes the bench refuse to start (exit 1) instead of
+running uncapped.
 
 ## Output
 
@@ -134,6 +137,7 @@ picks may be wrong.
 | `priced` | the receipt has a price, including an explicit billed `0` | the price |
 | `missing` | a successful response without `x_cognitum.price_usd` | `null` |
 | `failed` | a failed or unreadable response without a price | `null` |
+| `invalid` | a price that is negative, `NaN` or infinite | `null` |
 
 A row with any unpriced call has `costUsd: null`, its `knownCostUsd` subtotal
 and `unpricedCalls`. A policy's `totalCostUsd`, `avgCostUsd`, `usdPerQuality`
@@ -156,7 +160,11 @@ the P3 escalation and a model-backed grader. A call is refused when:
 - `cap_reached`: known spend is at or over the cap;
 - `cap_would_exceed`: known spend plus a conservative estimate for this call
   (about 2 prompt characters per token and the full `maxTokens` completion, at
-  the projection prices) is over the cap.
+  the projection prices) is over the cap. The full `maxTokens` is what makes it
+  a bound: a high-tier call on a 600-token task is estimated above $0.009, so it
+  is refused when less than that is left. `--no-call-estimate` turns the
+  estimate off; the cap is then checked only against spend already known, and a
+  call can overrun it by its own price.
 
 The first refusal stops all dispatch; `overall.stopReason` and a note say why.
 A refused first call leaves the sample `not_attempted:budget_cap`. A refused P3
@@ -173,7 +181,13 @@ counts, `priceUsd`, `receipt`, the running known spend and `overrun`. A refusal
 is a `kind: "refused"` entry with its reason and estimate. The run ends with a
 `kind: "close"` entry: the totals, the stop reason, the overrun and a
 reconciliation of the ledger against the calls in the rows (`reconciled.ok`).
-The run-record carries the same entries under `spend`. Grader calls are
+The run-record carries the same entries under `spend`. If an append fails
+mid-run, the bench prints a warning to stderr and keeps going; the run-record's
+`spend.entries` still has every entry. If the ledger can't be created at all,
+the bench refuses to start. Each run has a unique `runId`, so reusing `--out`
+appends a second run to the same ledger file, told apart by `runId` (`seq`
+restarts at 1). When `reconciled.ok` is false (a call billed outside any row),
+the CLI prints `MISMATCH` and the run-record gets a note. Grader calls are
 attributed to the row as `graderCalls` / `graderCostUsd`, separate from the
 policy's inference cost; none of the shipped tasks uses a model grader yet.
 

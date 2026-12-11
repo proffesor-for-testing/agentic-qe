@@ -10,10 +10,6 @@
  * Stub clients and a fetch stub only: no network, no keys, no spend.
  */
 import { describe, it, expect } from 'vitest';
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
 // @ts-expect-error — .mjs bench module has no type declarations
 import { runBench } from '../../../../scripts/cognitum-qe-bench/lib/bench.mjs';
 // @ts-expect-error — .mjs bench module has no type declarations
@@ -21,10 +17,13 @@ import { paretoPick, aggregate, readReport, SCHEMA_VERSION } from '../../../../s
 // @ts-expect-error — .mjs bench module has no type declarations
 import { makeClient } from '../../../../scripts/cognitum-qe-bench/lib/cognitum.mjs';
 // @ts-expect-error — .mjs bench module has no type declarations
+import { receiptOf, reconcile } from '../../../../scripts/cognitum-qe-bench/lib/ledger.mjs';
+// @ts-expect-error — .mjs bench module has no type declarations
 import prSeverity from '../../../../scripts/cognitum-qe-bench/corpus/pr-severity.mjs';
 
 type Msg = { role: string; content: string };
 type Step = { price: number | 'missing' | 'fail'; confidence?: number };
+// CLI-level tests (fetch stub, real run-bench.mjs) live in spend-ledger-cli.test.ts.
 type Entry = Record<string, unknown> & { kind: string; role?: string; priceUsd?: number | null; requestId?: string | null; receipt?: string };
 
 const ONE = { ...prSeverity, samples: prSeverity.samples.slice(0, 1) };
@@ -91,6 +90,19 @@ describe('#1525 unknown cost stays unknown', () => {
     const { task } = await run({ low: [{ price: 'fail' }] }, { policies: ['p1'] });
     expect(task.perPolicy.p1.rows[0]).toMatchObject({ scored: false, reason: 'model_call_failed', costUsd: null, unpricedCalls: 1 });
     expect(task.perPolicy.p1.rows[0].calls[0]).toMatchObject({ ok: false, receipt: 'failed', priceUsd: null });
+  });
+
+  it('a negative, NaN or infinite price is invalid and unpriced, never spend (or credit)', async () => {
+    for (const priceUsd of [-0.001, NaN, Infinity, -Infinity]) {
+      expect(receiptOf({ ok: true, priceUsd, costSource: 'provider-receipt' }), String(priceUsd)).toEqual({ receipt: 'invalid', priceUsd: null });
+    }
+    expect(receiptOf({ ok: true, priceUsd: 0, costSource: 'provider-receipt' })).toEqual({ receipt: 'priced', priceUsd: 0 });
+    // Through the bench: a negative receipt cannot lower known spend or widen the allowance.
+    const { task, report, client } = await run({ low: [{ price: 0.004 }, { price: -0.003 }], high: [{ price: 0.001 }] }, { tasks: [TWO], policies: ['p1'], maxCost: 1 });
+    expect(task.perPolicy.p1.rows[1]).toMatchObject({ costUsd: null, knownCostUsd: 0, unpricedCalls: 1 });
+    expect(task.perPolicy.p1.rows[1].calls[0]).toMatchObject({ receipt: 'invalid', priceUsd: null });
+    expect(report.overall).toMatchObject({ knownCostUsd: 0.004, totalCostUsd: null, unpricedCalls: 1 });
+    expect(client.calls).toHaveLength(2);
   });
 
   it('paretoPick names a priced policy cheapest only when it beats every unpriced known subtotal', () => {
@@ -163,6 +175,16 @@ describe('#1525 budget is checked before every dispatch', () => {
     expect(report.overall).toMatchObject({ aborted: true, stopReason: 'allowance_unknown', totalCostUsd: null, unpricedCalls: 1 });
   });
 
+  it('a failed response without a receipt stops a capped live run (allowance unknown)', async () => {
+    const { task, report, client, entries } = await run({ low: [{ price: 'fail' }], high: [{ price: 0.001 }] }, { tasks: [TWO], maxCost: 1 });
+    expect(client.calls).toHaveLength(1);
+    expect(task.perPolicy.p1.rows[0]).toMatchObject({ scored: false, reason: 'model_call_failed', costUsd: null });
+    expect(task.perPolicy.p1).toMatchObject({ attempted: 1, unavailableReasons: { model_call_failed: 1, 'not_attempted:budget_cap': 1 } });
+    expect(task.perPolicy.p2).toMatchObject({ attempted: 0, unavailableReasons: { 'not_attempted:budget_cap': 2 } });
+    expect(report.overall).toMatchObject({ aborted: true, stopReason: 'allowance_unknown', unpricedCalls: 1 });
+    expect(entries.find((e) => e.kind === 'refused')).toMatchObject({ reason: 'allowance_unknown', policy: 'p1' });
+  });
+
   it('a refused first call leaves the sample not attempted, with no row and no spend', async () => {
     const estimateCallUsd = () => 2;
     const { task, client } = await run({}, { maxCost: 1, estimateCallUsd });
@@ -188,6 +210,39 @@ describe('#1525 spend ledger', () => {
     expect(report.spend.reconciled).toMatchObject({ ok: true, ledgerCalls: calls.length, rowCalls: calls.length });
     expect(entries.at(-1)).toMatchObject({ kind: 'close', knownUsd: report.spend.knownUsd, calls: calls.length });
     expect(report.spend.entries).toEqual(entries);
+  });
+
+  it('reconcile flags a call or a dollar the rows do not account for', () => {
+    expect(reconcile({ ledgerCalls: 2, ledgerKnownUsd: 0.003, rowCalls: 2, rowsKnownUsd: 0.003 })).toMatchObject({ ok: true });
+    expect(reconcile({ ledgerCalls: 3, ledgerKnownUsd: 0.003, rowCalls: 2, rowsKnownUsd: 0.003 })).toMatchObject({ ok: false, ledgerCalls: 3, rowCalls: 2 });
+    expect(reconcile({ ledgerCalls: 2, ledgerKnownUsd: 0.005, rowCalls: 2, rowsKnownUsd: 0.003 })).toMatchObject({ ok: false, ledgerKnownUsd: 0.005, rowsKnownUsd: 0.003 });
+  });
+
+  it('a grader call billed outside its row makes the run fail reconciliation, with a note', async () => {
+    // The grader fires a judge call it never awaits. The provider answers it only
+    // when the next task's call arrives, so the ledger bills it after its row was
+    // counted: the ledger has 3 calls, the rows account for 2.
+    const leaky = {
+      ...ONE, id: 'leaky',
+      async grade(_s: unknown, _out: string, { judge }: { judge: (m: Msg[]) => Promise<unknown> }) {
+        void judge([{ role: 'user', content: 'late' }]);
+        return { pass: 1, detail: 'graded before the judge returned', provenance: 'labeled' };
+      },
+    };
+    const inner = stub({ low: [{ price: 0.001 }], high: [{ price: 0.002 }] });
+    let releaseJudge: (() => void) | null = null;
+    const client = {
+      async complete(args: { tier: string; messages: Msg[] }) {
+        if (args.tier === 'high') { await new Promise<void>((r) => { releaseJudge = r; }); return inner.complete(args); }
+        if (releaseJudge) { releaseJudge(); releaseJudge = null; await new Promise((r) => setTimeout(r, 0)); }
+        return inner.complete(args);
+      },
+    };
+    const report = await runBench({ tasks: [leaky, ONE], policies: ['p1'], client, mode: 'live' });
+    expect(report.spend.reconciled).toMatchObject({ ok: false, ledgerCalls: 3, rowCalls: 2 });
+    expect(report.spend.reconciled.ledgerKnownUsd).toBeCloseTo(0.004, 6);
+    expect(report.notes.join('\n')).toMatch(/does NOT reconcile/);
+    expect(report.spend.entries.at(-1)).toMatchObject({ kind: 'close', reconciled: { ok: false } });
   });
 
   it('routes the grader callback through the ledger, separately attributed, and keeps an unparseable bill visible', async () => {
@@ -217,51 +272,5 @@ describe('#1525 report schema', () => {
     const v3 = readReport({ schemaVersion: 'cognitum-qe.v3', perTask: [], notes: [] });
     expect(v3.legacy).toBe(false);
     expect(v3.notes.at(-1)).toMatch(/#1525/);
-  });
-});
-
-describe('#1525 through the actual CLI with a fetch stub', { timeout: 60_000 }, () => {
-  const ROOT = resolve(__dirname, '../../../..');
-  const CLI = join(ROOT, 'scripts/cognitum-qe-bench/run-bench.mjs');
-  const STUB = join(__dirname, 'fixtures/fetch-stub.mjs');
-
-  function cli(plan: Record<string, Step[]>, args: string[]) {
-    const dir = mkdtempSync(join(tmpdir(), 'bench-1525-'));
-    try {
-      const out = join(dir, 'run.json');
-      const log = join(dir, 'stub.jsonl');
-      const r = spawnSync(process.execPath, ['--import', STUB, CLI, '--live', '--confirm', '--tasks', 'pr-severity', '--samples', '1', '--out', out, ...args], {
-        cwd: dir, encoding: 'utf8', timeout: 50_000,
-        env: { PATH: process.env.PATH ?? '', COG_QE_BENCH_WORKER_KEY: 'fake-worker', COG_QE_BENCH_JUDGE_KEY: 'fake-judge', BENCH_FETCH_STUB: JSON.stringify(plan), BENCH_FETCH_LOG: log },
-      });
-      expect(r.status, r.stderr + r.stdout).toBe(0);
-      const ledgerPath = join(dir, 'run.ledger.jsonl');
-      const read = (p: string) => (existsSync(p) ? readFileSync(p, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
-      return { stdout: r.stdout, report: JSON.parse(readFileSync(out, 'utf8')), ledger: read(ledgerPath), stubLog: read(log) };
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  }
-
-  it('missing receipt stays unknown in the JSON and cannot win; the ledger matches the stub', () => {
-    // P2 first: under the live cap an unpriced receipt stops any later dispatch.
-    const { report, ledger, stubLog, stdout } = cli({ low: [{ price: 'missing' }], high: [{ price: 0.001 }] }, ['--policies', 'p2,p1']);
-    const t = report.perTask[0];
-    expect(t.perPolicy.p1.rows[0]).toMatchObject({ scored: true, pass: 1, costUsd: null, unpricedCalls: 1 });
-    expect(t.perPolicy.p2.rows[0]).toMatchObject({ scored: true, pass: 1, costUsd: 0.001 });
-    expect(t.paretoPick).toMatchObject({ policy: null, status: 'inconclusive', costIncomplete: ['p1'] });
-    expect(report.overall).toMatchObject({ totalCostUsd: null, knownCostUsd: 0.001, unpricedCalls: 1 });
-    expect(stdout).toMatch(/unpriced/);
-    const calls = ledger.filter((e: Entry) => e.kind === 'call');
-    expect(calls.map((e: Entry) => [e.requestId, e.priceUsd])).toEqual(stubLog.map((s: Entry) => [s.requestId, s.price]));
-    expect(ledger.at(-1)).toMatchObject({ kind: 'close', knownUsd: 0.001, unpricedCalls: 1 });
-  });
-
-  it('a first receipt over a $0.010 cap is the only call; the overrun is reported', () => {
-    const { report, ledger, stubLog } = cli({ low: [{ price: 0.011, confidence: 0.2 }], high: [{ price: 0.003 }] }, ['--policies', 'p3', '--max-cost', '0.01']);
-    expect(stubLog).toHaveLength(1);
-    expect(report.perTask[0].perPolicy.p3.rows[0]).toMatchObject({ scored: false, reason: 'budget_stop' });
-    expect(report.overall).toMatchObject({ aborted: true, stopReason: 'cap_reached', overrunUsd: 0.001 });
-    expect(ledger.map((e: Entry) => e.kind)).toEqual(['call', 'refused', 'close']);
   });
 });

@@ -17,7 +17,7 @@
 // attempted. Unknown prices stay null; rows keep their known subtotal.
 import { mockQuality } from './cognitum.mjs';
 import { SCHEMA_VERSION, UNAVAILABLE, aggregate, paretoPick } from './report.mjs';
-import { createLedger } from './ledger.mjs';
+import { createLedger, reconcile } from './ledger.mjs';
 
 /**
  * @param {{ tasks: object[], policies?: string[], client: { complete: Function }, mode: string,
@@ -85,8 +85,9 @@ export async function runBench(opts) {
     if (onTask) onTask(task, perPolicy, pick, entry);
   }
   const s = ledger.summary();
-  const reconciled = { ok: s.calls === rowCalls && Math.abs(s.knownUsd - round6(rowsKnownUsd)) < 1e-9, ledgerCalls: s.calls, rowCalls, ledgerKnownUsd: s.knownUsd, rowsKnownUsd: round6(rowsKnownUsd) };
+  const reconciled = reconcile({ ledgerCalls: s.calls, ledgerKnownUsd: s.knownUsd, rowCalls, rowsKnownUsd: round6(rowsKnownUsd) });
   report.spend = ledger.close(reconciled);
+  if (!reconciled.ok) report.notes.push(`spend ledger does NOT reconcile with the rows: ${JSON.stringify(reconciled)}`);
   report.overall = {
     totalCostUsd: s.totalUsd, knownCostUsd: s.knownUsd, unpricedCalls: s.unpricedCalls, costComplete: s.complete,
     aborted, stopReason: s.stopReason, cap: s.cap, overrunUsd: s.overrunUsd,
