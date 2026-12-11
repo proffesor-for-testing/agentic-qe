@@ -1,0 +1,113 @@
+// ledger.mjs — the run-scoped spend ledger (#1525). Every model call the bench
+// makes (candidate, P3 escalation, model-backed grader) is ADMITTED here before
+// it is dispatched and RECORDED here once it returns. No env, argv or file I/O:
+// the CLI passes a sink that appends each entry to `<run>.ledger.jsonl`.
+//
+// Cost is never invented. A call is `priced` only when its receipt carries a
+// finite price (an explicit billed zero counts). A successful response without a
+// price is `missing`; a failed response without one is `failed`. Both keep
+// `priceUsd: null` and count as unpriced: the known subtotal stays visible, the
+// total does not exist.
+//
+// Admission, when enforcement is on and the cap is finite, refuses a call when:
+//   allowance_unknown  an earlier call is unpriced, so the remaining allowance
+//                      cannot be determined
+//   cap_reached        known spend is already at or over the cap
+//   cap_would_exceed   known spend + the caller's worst-case estimate is over it
+// The first refusal stops all further dispatch. A single call can still overrun
+// a post-response cap (its price is only known afterwards); the overrun is
+// reported, and the key's server-side subscription cap is the hard ceiling.
+
+export const RECEIPT = Object.freeze({ priced: 'priced', missing: 'missing', failed: 'failed' });
+export const STOP = Object.freeze({ allowanceUnknown: 'allowance_unknown', capReached: 'cap_reached', wouldExceed: 'cap_would_exceed' });
+
+const r6 = (x) => (x == null ? null : Math.round(x * 1e6) / 1e6);
+const num = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+
+/** Classify a completion result's receipt. */
+export function receiptOf(res) {
+  const price = num(res?.priceUsd);
+  if (price != null && res?.costSource !== 'missing') return { receipt: RECEIPT.priced, priceUsd: price };
+  return { receipt: res?.ok ? RECEIPT.missing : RECEIPT.failed, priceUsd: null };
+}
+
+/**
+ * @param {{ cap?: number, enforce?: boolean, runId?: string|null,
+ *   estimateCallUsd?: (call: { tier: string, messages: object[], maxTokens?: number, role: string }) => number|null,
+ *   onEntry?: (entry: object) => void }} opts
+ */
+export function createLedger({ cap = Infinity, enforce = true, runId = null, estimateCallUsd = null, onEntry = null } = {}) {
+  const entries = [];
+  let knownUsd = 0, unpricedCalls = 0, calls = 0, refused = 0, stop = null;
+  const capped = enforce && Number.isFinite(cap);
+
+  function push(entry) {
+    const e = { seq: entries.length + 1, runId, ...entry };
+    entries.push(e);
+    if (onEntry) onEntry(e);
+    return e;
+  }
+
+  /** @returns {{ ok: true } | { ok: false, reason: string, detail: string }} */
+  function admit(call) {
+    if (!stop && capped) {
+      let reason = null, detail = '', estimateUsd = null;
+      if (unpricedCalls > 0) { reason = STOP.allowanceUnknown; detail = `${unpricedCalls} earlier call(s) unpriced; remaining allowance under the $${cap} cap is unknown`; }
+      else if (knownUsd >= cap) { reason = STOP.capReached; detail = `known spend $${r6(knownUsd)} reached the $${cap} cap`; }
+      else if (estimateCallUsd) {
+        estimateUsd = num(estimateCallUsd(call));
+        if (estimateUsd != null && knownUsd + estimateUsd > cap) { reason = STOP.wouldExceed; detail = `known $${r6(knownUsd)} + worst-case $${r6(estimateUsd)} for this call exceeds the $${cap} cap`; }
+      }
+      if (reason) stop = { reason, detail, estimateUsd };
+    }
+    if (!stop) return { ok: true };
+    refused += 1;
+    push({ kind: 'refused', ...where(call), reason: stop.reason, detail: stop.detail, estimateUsd: r6(stop.estimateUsd), knownUsd: r6(knownUsd) });
+    return { ok: false, reason: stop.reason, detail: stop.detail };
+  }
+
+  /** Record a returned call; returns the public call record for the row. */
+  function record(call, res) {
+    const { receipt, priceUsd } = receiptOf(res);
+    calls += 1;
+    if (priceUsd == null) unpricedCalls += 1; else knownUsd += priceUsd;
+    const pub = {
+      role: call.role, tier: call.tier, ok: !!res?.ok, model: res?.resolvedModel ?? null, requestId: res?.requestId ?? null,
+      promptTokens: num(res?.promptTokens), completionTokens: num(res?.completionTokens), priceUsd, receipt,
+    };
+    push({ kind: 'call', ...where(call), ...pub, knownUsd: r6(knownUsd), unpricedCalls, overrun: capped && knownUsd > cap });
+    return pub;
+  }
+
+  /** Admit, dispatch and record one call. A refused call is never dispatched. */
+  async function dispatch(call, fn) {
+    const gate = admit(call);
+    if (!gate.ok) return { res: { ok: false, refused: true, budgetStop: gate.reason, error: `budget stop: ${gate.reason}`, tier: call.tier }, pub: null };
+    let res;
+    try { res = await fn(); } catch (e) { res = { ok: false, error: String(e?.message || e) }; }
+    return { res, pub: record(call, res) };
+  }
+
+  function summary() {
+    const complete = unpricedCalls === 0;
+    return {
+      runId, cap: Number.isFinite(cap) ? cap : null, enforced: capped,
+      calls, refused, knownUsd: r6(knownUsd), unpricedCalls, complete, totalUsd: complete ? r6(knownUsd) : null,
+      overrunUsd: capped ? r6(Math.max(0, knownUsd - cap)) : null,
+      stopReason: stop?.reason ?? null, stopDetail: stop?.detail ?? null,
+    };
+  }
+
+  /** Append the closing entry (summary + reconciliation) and return the spend block. */
+  function close(reconciled) {
+    const s = summary();
+    push({ kind: 'close', ...s, reconciled });
+    return { ...s, reconciled, entries: entries.slice() };
+  }
+
+  return { admit, record, dispatch, summary, close, get stopped() { return stop != null; }, get stopReason() { return stop?.reason ?? null; } };
+}
+
+function where(call) {
+  return { task: call.task ?? null, policy: call.policy ?? null, sampleId: call.sampleId ?? null, role: call.role, tier: call.tier };
+}

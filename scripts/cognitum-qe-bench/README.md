@@ -13,7 +13,8 @@ P3  cheap + escalate  low, → high when the cheap attempt self-reports low
 ```
 
 Cost is ground truth: the harness reads `price_usd` off each `x_cognitum`
-receipt. Grading is QE-real — several tasks use **execution oracles** (a
+receipt. A call without a price stays **unpriced** (`null`), never $0 (see
+[Cost accounting](#cost-accounting-and-the-spend-ledger-1525)). Grading is QE-real — several tasks use **execution oracles** (a
 generated test must pass on the correct impl and fail on a seeded mutant), which
 is stronger than LLM-judged "predicted quality."
 
@@ -68,8 +69,8 @@ node run-bench.mjs --live                 # or --tasks test-generation,pr-severi
 node run-bench.mjs --mock
 
 # 3. live — real api.cognitum.one calls. Needs both keys. Gated by --max-cost
-#    (aborts pre-flight if the projection exceeds it) and stops mid-run if actual
-#    receipt spend crosses it:
+#    (aborts pre-flight if the projection exceeds it) and checks the cap again
+#    before every call, P3 escalations included:
 node run-bench.mjs --live --confirm --max-cost 5
 ```
 
@@ -78,18 +79,20 @@ Useful flags: `--tasks a,b` · `--samples N` · `--policies p1,p2,p3` ·
 self-confidence threshold) · `--out path.json` · `--keep-completions` (store each
 row's completion text so the run can be regraded offline).
 
-Also respects `AQE_MAX_BUDGET_USD` as a client-side ceiling, on top of each key's
-server-side subscription cap — defense in depth.
+Also respects `AQE_MAX_BUDGET_USD` as a client-side ceiling (the lower of it and
+`--max-cost` is the cap), on top of each key's server-side subscription cap —
+defense in depth.
 
 ## Output
 
 Per-task tables (scored/qualified, pass%, $/task, $/quality, escalation%,
 latency) + the Pareto pick, then a machine-readable payload after
-`===BENCH_JSON===` and a `schemaVersion: cognitum-qe.v3` run-record written to
-`docs/benchmarks/runs/`. The schema mirrors ruflo's `docs/benchmarks/` shape so
+`===BENCH_JSON===` and a `schemaVersion: cognitum-qe.v4` run-record written to
+`docs/benchmarks/runs/`, with its spend ledger next to it
+(`<run>.ledger.jsonl`). The schema mirrors ruflo's `docs/benchmarks/` shape so
 runs drop straight into that analysis.
 
-Every v3 record carries its evidence (#1522, #1529):
+Every v4 record carries its evidence (#1522, #1529, #1525):
 
 - `benchmarkRevision` (git HEAD), `graders.mutation` (the test-generation grader
   revision, `mutation-identity-lifecycle.v3`) and, per task, `fixture.hash` plus a content
@@ -108,11 +111,71 @@ Every v3 record carries its evidence (#1522, #1529):
   `status` is `inconclusive` (and each incomplete pair is marked) whenever a
   policy is missing a qualified sample.
 
+- Costs: every call has a `role`, a `receipt` disposition and a `priceUsd`
+  that is `null` when unknown; rows, policies and `overall` keep a known
+  subtotal next to a total that is `null` when any call is unpriced. `spend`
+  holds the ledger summary, see below.
+
 `lib/report.mjs` `readReport()` still reads archived `cognitum-qe.v1` records,
 flagged `legacy: true`: their fixtures were not qualified and their
 unavailable outcomes cannot be recovered. Archived `cognitum-qe.v2` records read
 with `graders.mutation: "index-name"` and a note: their test-generation kills
 used the pre-#1529 join, so regrade the completions before comparing.
+Archived `cognitum-qe.v2` and `cognitum-qe.v3` records also get a note that they
+stored a missing price receipt as $0, so their cost totals and cheapest-policy
+picks may be wrong.
+
+## Cost accounting and the spend ledger (#1525)
+
+**Unknown cost stays unknown.** Each call gets a receipt disposition:
+
+| `receipt` | When | `priceUsd` |
+|---|---|---|
+| `priced` | the receipt has a price, including an explicit billed `0` | the price |
+| `missing` | a successful response without `x_cognitum.price_usd` | `null` |
+| `failed` | a failed or unreadable response without a price | `null` |
+
+A row with any unpriced call has `costUsd: null`, its `knownCostUsd` subtotal
+and `unpricedCalls`. A policy's `totalCostUsd`, `avgCostUsd`, `usdPerQuality`
+and `costPer1kPasses` are `null` when one of its rows is unpriced
+(`costComplete: false`); `knownCostUsd` stays. The table prints `unpriced` and
+the known subtotal. Unknown token counts are `null` too.
+
+**The cheapest pick is never made from an unknown cost.** A priced policy is
+named cheapest only when it costs less than every unpriced policy that also
+clears the bar would cost from its known subtotal alone. Otherwise `paretoPick`
+is `inconclusive` with `policy: null` and lists the unpriced policies in
+`costIncomplete`; pass rates stay in `onSupport`. An explicit billed `0`
+competes normally.
+
+**The cap is checked before every call** in a live run: the candidate call,
+the P3 escalation and a model-backed grader. A call is refused when:
+
+- `allowance_unknown`: an earlier call is unpriced, so the remaining allowance
+  can't be known;
+- `cap_reached`: known spend is at or over the cap;
+- `cap_would_exceed`: known spend plus a conservative estimate for this call
+  (about 2 prompt characters per token and the full `maxTokens` completion, at
+  the projection prices) is over the cap.
+
+The first refusal stops all dispatch; `overall.stopReason` and a note say why.
+A refused first call leaves the sample `not_attempted:budget_cap`. A refused P3
+escalation keeps the cheap call as a partial row: `scored: false`, reason
+`budget_stop`, its cost kept, so it is outside every pass-rate denominator. A
+call's price is only known after it returns, so one call can cross the cap;
+`overall.overrunUsd` reports by how much. The key's server-side subscription
+cap is the hard ceiling.
+
+**Ledger.** Every dispatched call is appended to `<run>.ledger.jsonl` as it
+returns: `kind: "call"` with `runId`, `task`, `policy`, `sampleId`, `role`
+(`candidate`, `escalation` or `grader`), `tier`, `model`, `requestId`, token
+counts, `priceUsd`, `receipt`, the running known spend and `overrun`. A refusal
+is a `kind: "refused"` entry with its reason and estimate. The run ends with a
+`kind: "close"` entry: the totals, the stop reason, the overrun and a
+reconciliation of the ledger against the calls in the rows (`reconciled.ok`).
+The run-record carries the same entries under `spend`. Grader calls are
+attributed to the row as `graderCalls` / `graderCostUsd`, separate from the
+policy's inference cost; none of the shipped tasks uses a model grader yet.
 
 ## Mutation oracles: qualification and outcomes (#1522)
 
@@ -258,7 +321,10 @@ any completion executes, both `--completions` and `--report` input is checked:
 a repeated policy/sample row, whether an exact copy or a conflicting one,
 rejects the whole input (exit 2) with a diagnostic naming the policy, the sample
 and the row positions, and no pick is made. Rows without a policy are still
-graded for diagnostics but never enter the comparison. `paretoPick` itself
+graded for diagnostics but never enter the comparison. A `--completions` row
+without a numeric `costUsd` is unpriced, so it can't be named the cheapest
+policy clearing the bar (#1525); the built-in frozen set is billed $0 because
+no model produced it. `paretoPick` itself
 returns `inconclusive` with no policy when a policy has two scored rows for one
 sample.
 

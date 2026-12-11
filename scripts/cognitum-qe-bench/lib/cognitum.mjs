@@ -44,15 +44,22 @@ export function makeClient({ baseUrl = DEFAULT_BASE, mock = false } = {}) {
       // 402 = server-side budget cap reached (the subscription hard cap did its job).
       return { ok: false, status: res.status, error: `http ${res.status}: ${body.slice(0, 200)}`, tier, latencyMs };
     }
-    const j = await res.json();
+    let j;
+    try {
+      j = await res.json();
+    } catch (e) {
+      // #1525: a 200 we cannot read may still be billed — its price is unknown, never $0.
+      return { ok: false, error: `unparseable response body: ${e.message}`, tier, latencyMs, priceUsd: null, costSource: 'missing' };
+    }
     const text = j.choices?.[0]?.message?.content ?? '';
     const usage = j.usage ?? {};
     const rc = j.x_cognitum ?? {};
     return {
       ok: true,
       text,
-      promptTokens: usage.prompt_tokens ?? 0,
-      completionTokens: usage.completion_tokens ?? 0,
+      // Unknown token counts stay null (#1525), like an unknown price.
+      promptTokens: typeof usage.prompt_tokens === 'number' ? usage.prompt_tokens : null,
+      completionTokens: typeof usage.completion_tokens === 'number' ? usage.completion_tokens : null,
       // Ground-truth cost from the receipt; null if the API omitted it (we then
       // fall back to null rather than a fabricated number — honest gap).
       priceUsd: typeof rc.price_usd === 'number' ? rc.price_usd : null,

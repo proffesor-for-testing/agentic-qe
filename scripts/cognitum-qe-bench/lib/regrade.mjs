@@ -49,7 +49,7 @@ export function completionsFromReport(report) {
   const out = [];
   for (const [policy, a] of Object.entries(tasks[ti].perPolicy || {})) {
     (a?.rows || []).forEach((row, j) => {
-      if (typeof row?.completion === 'string') out.push({ sampleId: row.sampleId, policy, label: policy, text: row.completion, costUsd: row.costUsd || 0, source: `perTask[${ti}].perPolicy[${JSON.stringify(policy)}].rows[${j}]` });
+      if (typeof row?.completion === 'string') out.push({ sampleId: row.sampleId, policy, label: policy, text: row.completion, costUsd: typeof row.costUsd === 'number' ? row.costUsd : null, source: `perTask[${ti}].perPolicy[${JSON.stringify(policy)}].rows[${j}]` });
     });
   }
   if (!out.length) throw new RegradeInputError('report rows carry no completion text (run the bench with --keep-completions)', { code: 'invalid_input' });
@@ -81,7 +81,7 @@ export function preflightCompletions({ samples, completions }) {
   for (const group of keys.values()) {
     if (group.length < 2) continue;
     const [first] = group;
-    const same = (x) => x.c.text === first.c.text && (x.c.costUsd ?? 0) === (first.c.costUsd ?? 0);
+    const same = (x) => x.c.text === first.c.text && (x.c.costUsd ?? null) === (first.c.costUsd ?? null);
     duplicates.push({ policy: first.c.policy, sampleId: first.c.sampleId, rows: group.map((g) => g.at), identical: group.every(same) });
   }
   return { ok: !problems.length && !duplicates.length, problems, duplicates };
@@ -117,7 +117,7 @@ export function regradeCompletions({ samples, completions, bar = 0.6, qualityBar
   const byId = new Map(samples.map((s) => [s.id, s]));
   const rows = [];
   for (const c of completions) {
-    const meta = { sampleId: c.sampleId, policy: c.policy ?? null, label: c.label ?? null, costUsd: c.costUsd ?? 0, ...(c.source ? { source: c.source } : {}) };
+    const meta = { sampleId: c.sampleId, policy: c.policy ?? null, label: c.label ?? null, costUsd: typeof c.costUsd === 'number' ? c.costUsd : null, ...(c.source ? { source: c.source } : {}) };
     const s = byId.get(c.sampleId);
     if (!s) { rows.push({ ...meta, skipped: 'sample is not a qualified fixture' }); continue; }
     const exec = executeMutationSuite({ testCode: c.text, correctImpl: s.impl, mutants: s.mutants, timeoutMs, keepUngated: true });
@@ -190,7 +190,8 @@ export function frozenCompletions(fixtures) {
       strong: [f.referenceSuite, ...w.map((t, i) => `test("w${i}",()=>{${t}})`)].join('\n'),
       weak: firstRef, empty: '// no tests', 'branch-switch': branch, 'captured-data': captured, 'loop-witnesses': loop,
     };
-    for (const [label, code] of Object.entries(suites)) out.push({ sampleId: f.id, policy: label, label, text: fence(code) });
+    // No model produced these rows, so nothing was billed: an explicit $0, not an unknown cost (#1525).
+    for (const [label, code] of Object.entries(suites)) out.push({ sampleId: f.id, policy: label, label, text: fence(code), costUsd: 0 });
   }
   return out;
 }
