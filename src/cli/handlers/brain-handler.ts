@@ -161,6 +161,12 @@ export class BrainHandler implements ICommandHandler {
       } else if ('vectorCount' in manifest.stats) {
         console.log(`  Vectors:  ${chalk.cyan((manifest.stats as { vectorCount: number }).vectorCount)}`);
       }
+      const indexStats = manifest.stats as { embeddingSpaceId?: string; embeddingsLeftOutOfIndex?: number };
+      if (indexStats.embeddingsLeftOutOfIndex) {
+        // #1585: the index holds one embedding space; the rest stay in the export.
+        console.log(`  Not indexed: ${chalk.gray(`${indexStats.embeddingsLeftOutOfIndex} vectors from another or no embedding space ` +
+          `(kept in the export; index holds space ${indexStats.embeddingSpaceId ?? 'none'})`)}`);
+      }
 
       if ('rvfStatus' in manifest) {
         const rvf = (manifest as { rvfStatus: { fileSizeBytes: number; totalSegments: number } }).rvfStatus;

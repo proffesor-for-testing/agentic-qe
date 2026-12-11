@@ -100,6 +100,10 @@ describe.runIf(isRvfNativeAvailable())('RVF index polluted by the old backfill h
   it('after a backfill by an earlier release (no queue yet): the first start queues and replaces it', async () => {
     store.close();
     const raw = new Database(dbPath);
+    // A store no queue-aware release opened: neither the queue nor its triggers (#1585).
+    for (const t of raw.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'qe_rvf_reindex_%'").all() as Array<{ name: string }>) {
+      raw.exec(`DROP TRIGGER ${t.name}`);
+    }
     raw.exec(`DROP TABLE ${RVF_REINDEX_QUEUE_TABLE}`);
     const blob = Buffer.from(new Float32Array(REEMBEDDED_VEC).buffer);
     raw.prepare("UPDATE qe_pattern_embeddings SET embedding = ?, model = 'transformer-backfill', space_id = ? WHERE pattern_id = 'F1'")
@@ -118,6 +122,23 @@ describe.runIf(isRvfNativeAvailable())('RVF index polluted by the old backfill h
     store.close();
     store = createSQLitePatternStore({ dbPath, useUnified: false });
     await store.initialize();
+    expect(store.getRvfReindexQueue(10)).toEqual([]);
+  });
+
+  it('after a downgrade: a release that does not queue rewrites an indexed vector; the next start replaces it (#1585)', async () => {
+    store.close();
+    // The older release writes the SQLite vector and knows nothing of the queue.
+    const raw = new Database(dbPath);
+    raw.prepare(`INSERT OR REPLACE INTO qe_pattern_embeddings (pattern_id, embedding, dimension, model, space_id)
+      VALUES ('A1', ?, ?, 'all-MiniLM-L6-v2', ?)`).run(Buffer.from(new Float32Array(REEMBEDDED_VEC).buffer), DIM, ACTIVE);
+    raw.close();
+
+    store = createSQLitePatternStore({ dbPath, useUnified: false });
+    await store.initialize();
+    expect(store.getRvfReindexQueue(10)).toEqual(['A1']);
+
+    expect(reconcile()).toMatchObject({ purgedOutsideSpace: 1, replaced: 1, ingested: 1 });
+    expect(topHit(REEMBEDDED_VEC)).toMatchObject({ id: 'A1', distance: expect.closeTo(0, 3) });
     expect(store.getRvfReindexQueue(10)).toEqual([]);
   });
 
