@@ -11,7 +11,8 @@
  * {@link DEFAULT_SKILL_PROMPT_MAX_CHARS}) covers the SKILL.md body plus the
  * reference blocks. SKILL.md has priority; references fill what is left in
  * order of first mention, the last one that partly fits is truncated, and the
- * rest are omitted. Truncation/omission notes are not counted in the budget.
+ * rest are omitted. Separators and truncation/omission notes count toward the
+ * cap, so the assembled skill body is never longer than `maxChars`.
  *
  * @module validation/skill-eval-prompt
  */
@@ -20,6 +21,14 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type { EvalTestCase } from './parallel-eval-runner.js';
 import { resolveSkillReferences, type SkippedSkillReference } from './skill-eval-references.js';
+import {
+  fenceBlock,
+  hasInputValue,
+  inputValueText,
+  renderExtraInput,
+  renderFields,
+  renderInputField,
+} from './skill-eval-input.js';
 
 /** Default cap on SKILL.md + referenced-file characters placed in the prompt (~8K tokens). */
 export const DEFAULT_SKILL_PROMPT_MAX_CHARS = 32_000;
@@ -39,7 +48,7 @@ export interface SkillPromptReference {
   /** Characters of the file included. */
   includedChars: number;
   truncated: boolean;
-  /** Budget used by this reference: wrapper tags plus included characters. */
+  /** Characters this reference adds to the body: separator, wrapper tags, content and any note. */
   blockChars: number;
 }
 
@@ -117,9 +126,35 @@ function referenceTags(relPath: string): { open: string; close: string } {
   return { open: `<skill_reference path="${attr}">\n`, close: '\n</skill_reference>' };
 }
 
+const SEPARATOR = '\n\n';
+
+/** Room kept for a "[... truncated: showing the first N of M characters.]" note and its separator. */
+const TRUNCATION_NOTE_RESERVE = 120;
+
+/** An omission note longer than this (or a quarter of the cap) lists a count instead of the paths. */
+const MAX_OMISSION_NOTE_CHARS = 1000;
+
+/** Smallest accepted combined cap. */
+export const MIN_SKILL_PROMPT_MAX_CHARS = 1000;
+
+function omissionNote(paths: readonly string[], maxChars: number): string {
+  if (paths.length === 0) return '';
+  const head = `[Skill references omitted to fit the ${maxChars}-character prompt cap: `;
+  const listed = `${head}${paths.join(', ')}]`;
+  const limit = Math.min(MAX_OMISSION_NOTE_CHARS, Math.floor(maxChars / 4));
+  return listed.length <= limit ? listed : `${head}${paths.length} files]`;
+}
+
+/** Characters an omission note listing `paths` takes, with its separator. */
+function omissionCost(paths: readonly string[], maxChars: number): number {
+  return paths.length === 0 ? 0 : SEPARATOR.length + omissionNote(paths, maxChars).length;
+}
+
 /**
  * Load `<skillDir>/SKILL.md` and the files it references for use in an eval
- * prompt, within one combined budget of `maxChars` (SKILL.md first).
+ * prompt, within one combined budget of `maxChars` (SKILL.md first). The
+ * returned `body` — SKILL.md, reference blocks, separators and every
+ * truncation/omission note — is never longer than `maxChars`.
  * Throws if SKILL.md is missing: an eval without the skill would measure a
  * generic prompt, which is what this module exists to prevent.
  */
@@ -128,6 +163,11 @@ export function loadSkillPromptBody(
   skillName: string,
   maxChars: number = DEFAULT_SKILL_PROMPT_MAX_CHARS
 ): SkillPromptBody {
+  if (!Number.isInteger(maxChars) || maxChars < MIN_SKILL_PROMPT_MAX_CHARS) {
+    throw new Error(
+      `skill prompt cap must be an integer >= ${MIN_SKILL_PROMPT_MAX_CHARS}, got ${maxChars}`
+    );
+  }
   const skillPath = path.join(skillDir, 'SKILL.md');
   if (!fs.existsSync(skillPath)) {
     throw new Error(`SKILL.md not found for skill "${skillName}": ${skillPath}`);
@@ -136,45 +176,54 @@ export function loadSkillPromptBody(
   if (body.length === 0) {
     throw new Error(`SKILL.md for skill "${skillName}" has no body: ${skillPath}`);
   }
-  const capped = capSkillBody(body, maxChars);
   const { files, skipped } = resolveSkillReferences(skillDir, body);
+  const allPaths = files.map((f) => f.relPath);
+
+  // SKILL.md first. Space for an omission note naming every reference is kept
+  // back so the body stays within the cap even when no reference fits.
+  const instructionBudget = maxChars - omissionCost(allPaths, maxChars);
+  const capped =
+    body.length <= instructionBudget
+      ? capSkillBody(body, instructionBudget)
+      : capSkillBody(body, instructionBudget - TRUNCATION_NOTE_RESERVE);
 
   const references: SkillPromptReference[] = [];
   const omittedReferences: string[] = [];
   const blocks: string[] = [];
-  let remaining = capped.truncated ? 0 : maxChars - capped.keptChars;
+  let remaining = maxChars - capped.text.length;
 
-  for (const file of files) {
+  files.forEach((file, index) => {
+    // Keep room for a note naming everything that may still be omitted.
+    const reserve = omissionCost([...omittedReferences, ...allPaths.slice(index + 1)], maxChars);
     const { open, close } = referenceTags(file.relPath);
-    const overhead = open.length + close.length;
-    if (remaining < overhead + MIN_REFERENCE_CHARS) {
+    const fixed = SEPARATOR.length + open.length + close.length;
+    const room = remaining - reserve - fixed;
+    const content = normaliseReference(file.relPath, file.content) || '(empty file)';
+    const fits = content.length <= room;
+    if (capped.truncated || (!fits && room - TRUNCATION_NOTE_RESERVE < MIN_REFERENCE_CHARS)) {
       omittedReferences.push(file.relPath);
-      continue;
+      return;
     }
-    const content = normaliseReference(file.relPath, fs.readFileSync(file.absPath, 'utf-8'));
-    const fitted = capSkillBody(content || '(empty file)', remaining - overhead, 'Reference');
-    const blockChars = overhead + fitted.keptChars;
-    remaining -= blockChars;
-    blocks.push(`${open}${fitted.text}${close}`);
+    const fitted = capSkillBody(content, fits ? room : room - TRUNCATION_NOTE_RESERVE, 'Reference');
+    const block = `${open}${fitted.text}${close}`;
+    remaining -= SEPARATOR.length + block.length;
+    blocks.push(block);
     references.push({
       path: file.relPath,
       chars: fitted.originalChars,
       includedChars: fitted.keptChars,
       truncated: fitted.truncated,
-      blockChars,
+      blockChars: SEPARATOR.length + block.length,
     });
-  }
+  });
 
   const parts = [capped.text, ...blocks];
-  if (omittedReferences.length > 0) {
-    parts.push(
-      `[Skill references omitted to fit the ${maxChars}-character prompt cap: ${omittedReferences.join(', ')}]`
-    );
-  }
+  const note = omissionNote(omittedReferences, maxChars);
+  if (note) parts.push(note);
 
   return {
     skillName,
-    body: parts.join('\n\n'),
+    body: parts.join(SEPARATOR),
     instructions: capped.text,
     truncated: capped.truncated,
     originalChars: capped.originalChars,
@@ -197,48 +246,72 @@ export const PROMPT_TEMPLATE_PLACEHOLDERS = [
   'file_path',
   'url',
   'context',
+  'input',
 ] as const;
 
-function formatContext(context: Record<string, unknown> | undefined): string {
-  if (!context) return '';
-  return Object.keys(context)
-    .sort()
-    .filter((k) => context[k] !== undefined && context[k] !== null && context[k] !== '')
-    .map((k) => {
-      const v = context[k];
-      return `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`;
-    })
-    .join('\n');
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/** Text of an input value for the prompt ('' when empty). */
+function asText(v: unknown): string {
+  return hasInputValue(v) ? inputValueText(v).text : '';
+}
+
+function contextText(context: unknown): string {
+  if (isPlainObject(context)) return renderFields(context);
+  return hasInputValue(context) ? renderInputField('context', context) : '';
 }
 
 function placeholderValues(skill: SkillPromptBody, testCase: EvalTestCase): PlaceholderValues {
-  const input = testCase.input ?? ({} as EvalTestCase['input']);
-  const context = (input.context ?? {}) as Record<string, unknown>;
+  const input = (isPlainObject(testCase.input) ? testCase.input : {}) as Record<string, unknown>;
+  const context = input.context;
+  const ctx = isPlainObject(context) ? context : {};
+  const ctxDescription = typeof ctx.description === 'string' ? ctx.description.trim() : '';
+  const caseDescription = typeof testCase.description === 'string' ? testCase.description : '';
   return {
     skill_name: skill.skillName,
     skill_body: skill.body,
-    description: (context.description as string | undefined) ?? testCase.description ?? '',
-    prompt: input.prompt ?? '',
-    code: input.code ?? '',
-    language: (context.language as string | undefined) ?? '',
-    file_path: input.file_path ?? '',
-    url: input.url ?? '',
-    context: formatContext(context),
+    description: ctxDescription || caseDescription,
+    prompt: asText(input.prompt),
+    code: asText(input.code),
+    language: typeof ctx.language === 'string' ? ctx.language : '',
+    file_path: asText(input.file_path),
+    url: asText(input.url),
+    context: contextText(context),
+    input: renderExtraInput(input),
   };
 }
 
-const PLACEHOLDER_RE = /\{\{\s*([a-z_]+)\s*\}\}/g;
+const PLACEHOLDER_RE = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_-]+)?)\s*\}\}/g;
+const INPUT_KEY_PREFIX = 'input.';
 
-function renderTemplate(template: string, values: PlaceholderValues, caseId: string): string {
+function renderTemplate(
+  template: string,
+  values: PlaceholderValues,
+  testCase: EvalTestCase
+): string {
+  const caseId = testCase.id;
+  const input = (isPlainObject(testCase.input) ? testCase.input : {}) as Record<string, unknown>;
   const allowed = new Set<string>(PROMPT_TEMPLATE_PLACEHOLDERS);
   const used = new Set<string>();
   for (const m of template.matchAll(PLACEHOLDER_RE)) used.add(m[1]);
 
-  const unknown = [...used].filter((p) => !allowed.has(p));
+  const unknown = [...used].filter(
+    (p) => !allowed.has(p) && !(p.startsWith(INPUT_KEY_PREFIX) && p.length > INPUT_KEY_PREFIX.length)
+  );
   if (unknown.length > 0) {
     throw new Error(
       `prompt_template for ${caseId} uses unknown placeholder(s): ${unknown.join(', ')}. ` +
-        `Allowed: ${PROMPT_TEMPLATE_PLACEHOLDERS.join(', ')}`
+        `Allowed: ${PROMPT_TEMPLATE_PLACEHOLDERS.join(', ')}, input.<key>`
+    );
+  }
+  const missing = [...used]
+    .filter((p) => p.startsWith(INPUT_KEY_PREFIX))
+    .filter((p) => !Object.prototype.hasOwnProperty.call(input, p.slice(INPUT_KEY_PREFIX.length)));
+  if (missing.length > 0) {
+    throw new Error(
+      `prompt_template for ${caseId} names input key(s) the case does not have: ${missing.join(', ')}`
     );
   }
   if (!used.has('skill_body')) {
@@ -247,18 +320,23 @@ function renderTemplate(template: string, values: PlaceholderValues, caseId: str
     );
   }
   // Single pass: substituted values are never re-scanned for placeholders.
-  return template.replace(PLACEHOLDER_RE, (_, name: string) => values[name]);
+  return template.replace(PLACEHOLDER_RE, (_, name: string) =>
+    name.startsWith(INPUT_KEY_PREFIX) ? asText(input[name.slice(INPUT_KEY_PREFIX.length)]) : values[name]
+  );
 }
 
 /**
- * Build the prompt for one eval case: the skill's SKILL.md body as skill
- * context, then the case input. A per-case `prompt_template` replaces the
- * default layout but must still include `{{skill_body}}`.
+ * Build the prompt for one eval case: the skill's SKILL.md body (with its
+ * referenced files) as skill context, then the case input. Every non-empty
+ * input key reaches the prompt: code, prompt, file_path, url and context in
+ * their own sections, all other keys under "Input fields" (sorted by key).
+ * A per-case `prompt_template` replaces the default layout but must still
+ * include `{{skill_body}}`.
  */
 export function buildSkillEvalPrompt(skill: SkillPromptBody, testCase: EvalTestCase): string {
   const values = placeholderValues(skill, testCase);
   if (typeof testCase.prompt_template === 'string') {
-    return renderTemplate(testCase.prompt_template, values, testCase.id);
+    return renderTemplate(testCase.prompt_template, values, testCase);
   }
 
   const sections: string[] = [
@@ -271,13 +349,8 @@ export function buildSkillEvalPrompt(skill: SkillPromptBody, testCase: EvalTestC
   if (values.context) task.push(`Context:\n${values.context}`);
   if (values.file_path) task.push(`File: ${values.file_path}`);
   if (values.url) task.push(`URL: ${values.url}`);
-  if (values.code) {
-    const lang = values.language.replace(/[^A-Za-z0-9_+-]/g, '');
-    // Fence longer than any backtick run in the code, so the code can't close it.
-    const longestRun = Math.max(2, ...(values.code.match(/`+/g) ?? []).map((r) => r.length));
-    const fence = '`'.repeat(longestRun + 1);
-    task.push(`Input:\n${fence}${lang}\n${values.code}\n${fence}`);
-  }
+  if (values.input) task.push(`Input fields:\n${values.input}`);
+  if (values.code) task.push(`Input:\n${fenceBlock(values.code, values.language)}`);
   if (task.length > 0) sections.push(task.join('\n\n'));
   return sections.join('\n\n');
 }

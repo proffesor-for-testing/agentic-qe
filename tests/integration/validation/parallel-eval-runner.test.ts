@@ -154,6 +154,7 @@ const TEST_EVAL_SUITE: EvalSuite = {
 class TimedMockExecutor implements LLMExecutor {
   public executionTimes: number[] = [];
   public callCount = 0;
+  public prompts: string[] = [];
   private delayMs: number;
 
   constructor(delayMs = 100) {
@@ -167,6 +168,7 @@ class TimedMockExecutor implements LLMExecutor {
   ): Promise<{ output: string; tokensUsed: number; durationMs: number }> {
     const start = Date.now();
     this.callCount++;
+    this.prompts.push(prompt);
 
     // Simulate LLM response time
     await new Promise((resolve) => setTimeout(resolve, this.delayMs));
@@ -209,6 +211,7 @@ class TimedMockExecutor implements LLMExecutor {
   reset(): void {
     this.executionTimes = [];
     this.callCount = 0;
+    this.prompts = [];
   }
 }
 
@@ -344,6 +347,12 @@ describe('ParallelEvalRunner Integration Tests', () => {
       'claude-sonnet-4-6'
     );
     const sequentialDuration = Date.now() - sequentialStart;
+
+    // #1547: every prompt carries the skill's SKILL.md body, not a generic prompt
+    expect(executor.prompts).toHaveLength(TEST_EVAL_SUITE.test_cases.length);
+    for (const prompt of executor.prompts) {
+      expect(prompt).toContain('# Test skill\nCheck images for alt text and text for contrast.');
+    }
 
     // Reset executor
     executor.reset();

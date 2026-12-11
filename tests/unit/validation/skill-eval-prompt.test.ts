@@ -20,6 +20,8 @@ import {
   type LLMExecutor,
 } from '../../../src/validation/parallel-eval-runner.js';
 import type { SkillValidationLearner } from '../../../src/learning/skill-validation-learner.js';
+import { hasInputValue } from '../../../src/validation/skill-eval-input.js';
+import YAML from 'yaml';
 
 const ROOT = path.resolve(__dirname, '../../..');
 const SKILLS_DIR = path.join(ROOT, '.claude/skills');
@@ -322,3 +324,145 @@ describe('ParallelEvalRunner sends the skill prompt', () => {
     await expect(runner.runEvalParallel('demo', 'm')).rejects.toThrow(/SKILL\.md/);
   });
 });
+
+describe('case input beyond code/prompt/context (#1601 review)', () => {
+  const skill = { skillName: 'demo', body: '# Demo\nRules.', instructions: '# Demo\nRules.', truncated: false, originalChars: 13, references: [], omittedReferences: [], skippedReferences: [] };
+
+  function realCase(skillName: string, id: string): EvalTestCase {
+    const file = path.join(SKILLS_DIR, skillName, 'evals', `${skillName}.yaml`);
+    const doc = YAML.parse(fs.readFileSync(file, 'utf8')) as EvalSuite;
+    const tc = doc.test_cases.find((t) => t.id === id);
+    if (!tc) throw new Error(`${id} not in ${file}`);
+    return tc;
+  }
+
+  function realPrompt(skillName: string, id: string): string {
+    return buildSkillEvalPrompt(
+      loadSkillPromptBody(path.join(SKILLS_DIR, skillName), skillName),
+      realCase(skillName, id)
+    );
+  }
+
+  it('a11y-ally tc001: html and wcag_level reach the prompt', () => {
+    const prompt = realPrompt('a11y-ally', 'tc001_wcag_color_contrast');
+    expect(prompt).toContain('<div style="color: #999999; background-color: #ffffff;">');
+    expect(prompt).toContain('Low contrast text that fails WCAG AA standards');
+    expect(prompt).toContain('wcag_level: AA');
+    expect(prompt).toContain('URL: https://example.com/test');
+  });
+
+  it('pentest-validation tc004: findings and target_url reach the prompt', () => {
+    const prompt = realPrompt('pentest-validation', 'tc004_tier2_injection_payload_test');
+    expect(prompt).toContain('target_url: https://staging.example.com');
+    expect(prompt).toContain('exploitation_tier: 2');
+    expect(prompt).toContain('location: src/api/users.ts:45');
+    expect(prompt).toContain('pattern: string concatenation in SQL query');
+    expect(prompt).toContain('type: sql-injection');
+  });
+
+  it('qcsd-production-swarm tc001: telemetry_data and project_type reach the prompt', () => {
+    const prompt = realPrompt('qcsd-production-swarm', 'tc001_dora_metrics_analysis');
+    expect(prompt).toContain('telemetry_data: Production metrics for v3.6.9 release');
+    expect(prompt).toContain('project_type: web_application');
+  });
+
+  it('renders extra keys sorted, objects as fenced YAML, and skips empty values', () => {
+    const prompt = buildSkillEvalPrompt(
+      skill,
+      testCase({
+        input: {
+          zeta: 'last',
+          alpha: { b: 2, a: [1, 'two'] },
+          empty: '',
+          none: null,
+          list: [],
+          multi: 'line one\nline two',
+        },
+      })
+    );
+    const fields = prompt.slice(prompt.indexOf('Input fields:'));
+    expect(fields).toBe(
+      'Input fields:\nalpha:\n```yaml\na:\n  - 1\n  - two\nb: 2\n```\nmulti:\n```\nline one\nline two\n```\nzeta: last'
+    );
+  });
+
+  it('caps a huge input value with a note', () => {
+    const prompt = buildSkillEvalPrompt(skill, testCase({ input: { blob: 'x'.repeat(40_000) } }));
+    expect(prompt).toMatch(/\[Input field "blob" truncated: showing the first 16000 of 40000 characters\.\]/);
+    expect(prompt.length).toBeLessThan(20_000);
+  });
+
+  it('ignores a non-string context.description instead of rendering [object Object]', () => {
+    const prompt = buildSkillEvalPrompt(
+      skill,
+      testCase({ input: { context: { description: { nested: true } } } })
+    );
+    expect(prompt).not.toContain('[object Object]');
+    expect(prompt).toContain('Task: Find the bug in this function');
+    expect(prompt).toContain('nested: true');
+  });
+
+  it('{{input}} and {{input.<key>}} placeholders reach extra keys', () => {
+    const tc = testCase({
+      input: { html: '<img src="a.png">', findings: [{ type: 'xss' }] },
+      prompt_template: '{{skill_body}}\nHTML={{input.html}}\nALL:\n{{input}}',
+    });
+    expect(buildSkillEvalPrompt(skill, tc)).toBe(
+      '# Demo\nRules.\nHTML=<img src="a.png">\nALL:\nfindings:\n```yaml\n- type: xss\n```\nhtml: <img src="a.png">'
+    );
+  });
+
+  it('{{input.<key>}} for a key the case lacks is an error', () => {
+    expect(() =>
+      buildSkillEvalPrompt(skill, testCase({ prompt_template: '{{skill_body}} {{input.html}}' }))
+    ).toThrow(/input\.html/);
+  });
+
+  it('every non-empty input value of every LLM-mode eval case reaches the prompt', () => {
+    const misses: string[] = [];
+    let cases = 0;
+    for (const base of ['.claude/skills', 'assets/skills', 'plugins/agentic-qe-fleet/skills']) {
+    const dir = path.join(ROOT, base);
+    if (!fs.existsSync(dir)) continue;
+    for (const name of fs.readdirSync(dir).sort()) {
+      const evalDir = path.join(dir, name, 'evals');
+      if (!fs.existsSync(evalDir) || !fs.existsSync(path.join(dir, name, 'SKILL.md'))) continue;
+      const loaded = loadSkillPromptBody(path.join(dir, name), name);
+      for (const f of fs.readdirSync(evalDir).filter((x) => /\.ya?ml$/.test(x)).sort()) {
+        const doc = YAML.parse(fs.readFileSync(path.join(evalDir, f), 'utf8'));
+        const tcs: EvalTestCase[] = Array.isArray(doc?.test_cases) ? doc.test_cases : [];
+        if (typeof (tcs[0]?.input as { command?: unknown } | undefined)?.command === 'string') continue;
+        for (const tc of tcs) {
+          if (typeof tc.prompt_template === 'string') continue;
+          cases++;
+          const prompt = buildSkillEvalPrompt(loaded, tc);
+          // Known keys get their own section headers; extra keys are named in the prompt.
+          const known = ['code', 'prompt', 'file_path', 'url', 'context'];
+          const values = Object.entries((tc.input ?? {}) as Record<string, unknown>)
+            .filter(([, x]) => hasInputValue(x))
+            .flatMap(([k, x]) => (known.includes(k) ? leaves(x) : [k, ...leaves(x)]));
+          for (const leaf of values) {
+            for (const line of leaf.split('\n').map((l) => l.trim()).filter(Boolean)) {
+              if (!prompt.includes(line)) misses.push(`${base}/${name}/${f} ${tc.id}: ${line.slice(0, 60)}`);
+            }
+          }
+        }
+      }
+    }
+    }
+    expect(cases).toBeGreaterThan(1000);
+    expect(misses).toEqual([]);
+  });
+});
+
+/** Every scalar leaf of `v` as text (keys of objects included). */
+function leaves(v: unknown): string[] {
+  if (v === null || v === undefined) return [];
+  if (Array.isArray(v)) return v.flatMap(leaves);
+  if (typeof v === 'object') {
+    return Object.entries(v as Record<string, unknown>).flatMap(([k, x]) =>
+      hasInputValue(x) ? [k, ...leaves(x)] : []
+    );
+  }
+  return [String(v)];
+}

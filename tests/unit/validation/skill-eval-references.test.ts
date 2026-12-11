@@ -123,6 +123,38 @@ describe('resolveSkillReferences confinement', () => {
     expect(reasons['SKILL.md']).toMatch(/SKILL\.md/);
   });
 
+  it('refuses a hardlink to a file outside the skill directory (#1350 policy)', () => {
+    fs.linkSync(path.join(tmp, 'outside.md'), path.join(skillDir, 'references', 'hard.md'));
+    const r = resolveSkillReferences(skillDir, '[h](references/hard.md) [ok](references/ok.md)');
+    expect(r.files.map((f) => f.relPath)).toEqual(['references/ok.md']);
+    expect(r.skipped).toEqual([
+      { ref: 'references/hard.md', reason: expect.stringMatching(/hardlink/) },
+    ]);
+    fs.writeFileSync(path.join(skillDir, 'SKILL.md'), '# S\n[h](references/hard.md)\n');
+    expect(buildSkillEvalPrompt(loadSkillPromptBody(skillDir, 'skill'), CASE)).not.toContain(
+      'SECRET OUTSIDE'
+    );
+  });
+
+  it.skipIf(process.getuid?.() === 0)('skips an unreadable reference instead of throwing', () => {
+    const locked = path.join(skillDir, 'references', 'locked.md');
+    fs.writeFileSync(locked, 'locked');
+    fs.chmodSync(locked, 0o000);
+    try {
+      fs.writeFileSync(
+        path.join(skillDir, 'SKILL.md'),
+        '# S\n[l](references/locked.md) [ok](references/ok.md)\n'
+      );
+      const s = loadSkillPromptBody(skillDir, 'skill');
+      expect(s.references.map((r) => r.path)).toEqual(['references/ok.md']);
+      expect(s.skippedReferences).toEqual([
+        { ref: 'references/locked.md', reason: expect.stringMatching(/unreadable/) },
+      ]);
+    } finally {
+      fs.chmodSync(locked, 0o644);
+    }
+  });
+
   it('dedupes by real path, keeping the first mention', () => {
     const r = resolveSkillReferences(
       skillDir,
@@ -180,7 +212,7 @@ describe('reference size cap (shared with SKILL.md, SKILL.md first)', () => {
   });
 
   it('truncates then omits references once the shared budget runs out, and says so', () => {
-    const s = loadSkillPromptBody(tmp, 'cap', 1000);
+    const s = loadSkillPromptBody(tmp, 'cap', 1200);
     expect(s.truncated).toBe(false); // SKILL.md itself fits
     expect(s.references.map((r) => [r.path, r.truncated])).toEqual([
       ['references/a.md', false],
@@ -188,22 +220,30 @@ describe('reference size cap (shared with SKILL.md, SKILL.md first)', () => {
     ]);
     expect(s.omittedReferences).toEqual(['references/c.md']);
     expect(s.body).toMatch(/\[Reference truncated: showing the first \d+ of 499 characters\.\]/);
-    expect(s.body).toContain('[Skill references omitted to fit the 1000-character prompt cap: references/c.md]');
+    expect(s.body).toContain('[Skill references omitted to fit the 1200-character prompt cap: references/c.md]');
     expect(s.body).not.toContain('C line 00');
-    // budget: instructions + reference blocks stay within the cap (notes excluded)
+    // the whole body, separators and notes included, stays within the cap
+    expect(s.body.length).toBeLessThanOrEqual(1200);
     const used = s.instructions.length + s.references.reduce((n, r) => n + r.blockChars, 0);
-    expect(used).toBeLessThanOrEqual(1000);
+    expect(used).toBeLessThan(s.body.length);
   });
 
   it('gives SKILL.md priority: a truncated SKILL.md leaves no room for references', () => {
-    const s = loadSkillPromptBody(tmp, 'cap', 40);
+    fs.writeFileSync(
+      path.join(tmp, 'SKILL.md'),
+      `# Cap skill\n${'Long instructions line.\n'.repeat(80)}See [a](references/a.md), [b](references/b.md), [c](references/c.md).\n`
+    );
+    const s = loadSkillPromptBody(tmp, 'cap', 1000);
+    expect(s.body.length).toBeLessThanOrEqual(1000);
+    expect(s.body).toMatch(/\[Skill instructions truncated/);
+    expect(s.body).toContain('omitted to fit the 1000-character prompt cap');
     expect(s.truncated).toBe(true);
     expect(s.references).toEqual([]);
     expect(s.omittedReferences).toEqual(['references/a.md', 'references/b.md', 'references/c.md']);
   });
 
   it('is deterministic', () => {
-    expect(loadSkillPromptBody(tmp, 'cap', 1000)).toEqual(loadSkillPromptBody(tmp, 'cap', 1000));
+    expect(loadSkillPromptBody(tmp, 'cap', 1200)).toEqual(loadSkillPromptBody(tmp, 'cap', 1200));
   });
 
   it('folds references into {{skill_body}} for prompt_template', () => {
@@ -253,6 +293,15 @@ describe('real skills with referenced files', () => {
     expect(steps).toEqual(
       fs.readdirSync(path.join(SKILLS_DIR, 'qcsd-cicd-swarm/steps')).sort().map((f) => `steps/${f}`)
     );
+  });
+
+  it('every real skill body stays within the cap', () => {
+    for (const name of fs.readdirSync(SKILLS_DIR)) {
+      if (!fs.existsSync(path.join(SKILLS_DIR, name, 'SKILL.md'))) continue;
+      for (const cap of [1000, 8000, 32_000]) {
+        expect(load(name, cap).body.length, `${name} @ ${cap}`).toBeLessThanOrEqual(cap);
+      }
+    }
   });
 
   it('sibling-skill links stay out of the prompt', () => {

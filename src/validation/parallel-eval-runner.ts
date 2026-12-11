@@ -161,6 +161,8 @@ export interface EvalTestCaseInput {
     options?: Record<string, unknown>;
     [key: string]: unknown;
   };
+  /** Any other input key (html, findings, scenario, ...) is rendered into the prompt too (#1547). */
+  [key: string]: unknown;
 }
 
 /**

@@ -9,7 +9,8 @@
  *
  * Every reference is confined to the skill's own directory: absolute paths,
  * URLs, `..` escapes and symlinks that resolve outside the directory are
- * rejected. Only text files (.md, .txt, .yaml, .yml, .json) are accepted.
+ * rejected, as are hardlinked files and files that cannot be read. Only text
+ * files (.md, .txt, .yaml, .yml, .json) are accepted.
  * References are followed one level deep (no recursion into referenced files).
  *
  * @module validation/skill-eval-references
@@ -17,6 +18,12 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
+import {
+  ConfinedReadError,
+  readConfinedTextSync,
+  type ConfinedReadReason,
+} from '../shared/io/confined-read.js';
+import { toErrorMessage } from '../shared/error-utils.js';
 
 /** File extensions accepted as skill references (lower case). */
 export const REFERENCE_EXTENSIONS: readonly string[] = ['.md', '.txt', '.yaml', '.yml', '.json'];
@@ -30,6 +37,8 @@ export interface ResolvedSkillReference {
   relPath: string;
   /** Absolute real path of the file. */
   absPath: string;
+  /** File content as read (UTF-8, not yet normalised). */
+  content: string;
 }
 
 /** A reference that was not included, and why. */
@@ -89,10 +98,25 @@ function isInside(dir: string, target: string): boolean {
   );
 }
 
+const CONFINED_REASON_TEXT: Record<ConfinedReadReason, string> = {
+  'not-found': 'file not found',
+  'not-a-file': 'not a regular file',
+  'outside-project-root': 'resolves outside the skill directory',
+  unreadable: 'unreadable',
+  'too-large': `larger than ${MAX_REFERENCE_FILE_BYTES} bytes`,
+  'changed-during-read': 'changed while being read',
+  hardlinked: 'hardlinked file (more than one link) refused',
+};
+
 /**
- * Resolve the references in a SKILL.md `body` against `skillDir`.
+ * Resolve the references in a SKILL.md `body` against `skillDir` and read them.
  * Returns accepted files (deduped by real path, first mention wins) and the
  * references that were skipped with a reason. Never throws for a bad reference.
+ *
+ * Content is read with readConfinedFileSync (#1161/#1186): the opened
+ * descriptor must be a regular file inside the skill directory, hardlinked
+ * files are refused (a path check cannot confine a hardlink), and the bytes
+ * come from the descriptor that was validated.
  */
 export function resolveSkillReferences(
   skillDir: string,
@@ -103,6 +127,7 @@ export function resolveSkillReferences(
   const seenReal = new Set<string>();
   const realSkillDir = fs.realpathSync(skillDir);
   const skillMdReal = path.join(realSkillDir, 'SKILL.md');
+  const extOk = (p: string) => REFERENCE_EXTENSIONS.includes(path.extname(p).toLowerCase());
 
   for (const ref of extractReferenceCandidates(body)) {
     const skip = (reason: string) => skipped.push({ ref, reason });
@@ -116,38 +141,49 @@ export function resolveSkillReferences(
       skip('resolves outside the skill directory');
       continue;
     }
-    if (!fs.existsSync(lexical)) {
-      skip('file not found');
+    let real: string;
+    try {
+      real = fs.realpathSync(lexical);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      skip(code === 'ENOENT' || code === 'ENOTDIR' ? 'file not found' : `unreadable (${code})`);
       continue;
     }
-    const real = fs.realpathSync(lexical);
     if (!isInside(realSkillDir, real)) {
       skip('resolves outside the skill directory (symlink)');
-      continue;
-    }
-    const stat = fs.statSync(real);
-    if (!stat.isFile()) {
-      skip('not a regular file');
       continue;
     }
     if (real === skillMdReal) {
       skip('SKILL.md itself');
       continue;
     }
-    const extOk = (p: string) => REFERENCE_EXTENSIONS.includes(path.extname(p).toLowerCase());
     if (!extOk(lexical) || !extOk(real)) {
       skip(`file type not allowed (allowed: ${REFERENCE_EXTENSIONS.join(', ')})`);
       continue;
     }
-    if (stat.size > MAX_REFERENCE_FILE_BYTES) {
-      skip(`larger than ${MAX_REFERENCE_FILE_BYTES} bytes`);
+    if (seenReal.has(real)) continue; // duplicate of an earlier mention
+
+    let content: string;
+    try {
+      content = readConfinedTextSync(lexical, {
+        projectRoot: realSkillDir,
+        hardlinks: 'refuse',
+        maxBytes: MAX_REFERENCE_FILE_BYTES,
+      });
+    } catch (error) {
+      if (error instanceof ConfinedReadError) {
+        const base = CONFINED_REASON_TEXT[error.reason] ?? error.reason;
+        skip(error.reason === 'unreadable' ? `${base} (${error.code})` : base);
+      } else {
+        skip(`unreadable (${toErrorMessage(error)})`);
+      }
       continue;
     }
-    if (seenReal.has(real)) continue; // duplicate of an earlier mention
     seenReal.add(real);
     files.push({
       relPath: path.relative(realSkillDir, lexical).split(path.sep).join('/'),
       absPath: real,
+      content,
     });
   }
   return { files, skipped };
