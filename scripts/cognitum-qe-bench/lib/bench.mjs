@@ -61,7 +61,6 @@ export async function runBench(opts) {
         const r = await RUNNERS[p]({ ...ctx, where: { task: task.id, policy: p, sampleId: sample.id } }, task, sample);
         if (r.notAttempted) { notAttempted += 1; aborted = true; continue; }
         for (const c of [...r.calls, ...r.graderCalls]) { rowCalls += 1; rowsKnownUsd += c.priceUsd ?? 0; }
-        if (r.reason === UNAVAILABLE.budgetStop) aborted = true;
         rows.push(r);
       }
       if (notAttempted) report.notes.push(`budget stop (${ledger.stopReason}) — ${notAttempted} ${task.id}/${p} sample(s) NOT ATTEMPTED (counted as unavailable)`);
@@ -90,7 +89,8 @@ export async function runBench(opts) {
   if (!reconciled.ok) report.notes.push(`spend ledger does NOT reconcile with the rows: ${JSON.stringify(reconciled)}`);
   report.overall = {
     totalCostUsd: s.totalUsd, knownCostUsd: s.knownUsd, unpricedCalls: s.unpricedCalls, costComplete: s.complete,
-    aborted, stopReason: s.stopReason, cap: s.cap, overrunUsd: s.overrunUsd,
+    // aborted whenever dispatch was stopped, whichever call (candidate, escalation, grader) was refused.
+    aborted: aborted || s.stopReason != null, stopReason: s.stopReason, cap: s.cap, overrunUsd: s.overrunUsd,
   };
   if (s.stopReason) report.notes.push(`dispatch stopped: ${s.stopReason} — ${s.stopDetail}`);
   if (s.overrunUsd) report.notes.push(`known spend $${s.knownUsd} overran the $${s.cap} cap by $${s.overrunUsd} (a call's price is only known after it returns)`);
@@ -166,11 +166,13 @@ async function finalize(ctx, task, sample, calls, escalated, refusedEscalation =
   const last = calls[calls.length - 1];
   for (const c of calls) if (c.resolvedModel) ctx.resolved[c.tier] = c.resolvedModel;
   const graderCalls = [];
+  let graderRefused = null;
   // A model-backed grader is billed through the same ledger, attributed to the row as evaluation spend.
   const judge = async (m) => {
     const { res, pub } = await ctx.ledger.dispatch({ ...ctx.where, role: 'grader', tier: 'high', messages: m, maxTokens: 1024 },
       () => ctx.client.complete({ key: ctx.keys.judge, tier: 'high', messages: m }));
     if (pub) graderCalls.push(pub);
+    if (res.refused) graderRefused = graderRefused ?? res.budgetStop;
     return res;
   };
   let graded;
@@ -189,6 +191,11 @@ async function finalize(ctx, task, sample, calls, escalated, refusedEscalation =
       graded = { scored: false, outcome: 'runner_error', reason: 'runner_error', pass: null, provenance: task.oracleType,
         detail: `grader threw: ${e?.name || 'Error'}: ${String(e?.message || e).slice(0, 120)}` };
     }
+  }
+  // #1525: a grader call refused by the budget leaves the judgment incomplete,
+  // whatever the grader made of the refusal: budget_stop, never a verdict.
+  if (graderRefused) {
+    graded = { ...graded, scored: false, reason: UNAVAILABLE.budgetStop, detail: `grader call refused before dispatch: ${graderRefused}` };
   }
   // A grader marks infrastructure-only evidence scored:false (or ran:false for the judge).
   const scored = graded.scored ?? graded.ran !== false;

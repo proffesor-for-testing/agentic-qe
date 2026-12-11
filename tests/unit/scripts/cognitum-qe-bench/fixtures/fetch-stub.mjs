@@ -4,7 +4,8 @@
 //
 // BENCH_FETCH_STUB  JSON { low: Step[], high: Step[] }; each tier's steps are used
 //                   in order and the last one repeats.
-//                   Step = { price: number | "missing" | "fail", confidence?: number }
+//                   Step = { price: number | "missing" | "fail" | "die", confidence?: number }
+//                   "die" kills the process (exit 9) while the request is in flight.
 // BENCH_FETCH_LOG   file that receives one JSON line per answered request
 //                   ({ requestId, tier, price }). Keys are never logged.
 // BENCH_FETCH_BREAK_LEDGER  optional path made read-only on the first request, to
@@ -25,6 +26,8 @@ globalThis.fetch = async (url, init) => {
   const step = steps[Math.min(used[tier] = (used[tier] ?? 0) + 1, steps.length) - 1];
   const requestId = `stub-${tier}-${++seq}`;
   const log = (price) => { if (process.env.BENCH_FETCH_LOG) appendFileSync(process.env.BENCH_FETCH_LOG, JSON.stringify({ requestId, tier, price }) + '\n'); };
+  if (step.price === 'die') process.exit(9);
+  if (step.price === 'die') process.exit(9);
   if (step.price === 'fail') { log(null); return new Response('stub outage', { status: 503 }); }
   const user = body.messages.filter((m) => m.role === 'user').map((m) => m.content).join('\n');
   const sample = prSeverity.samples.find((s) => user.includes(s.task));

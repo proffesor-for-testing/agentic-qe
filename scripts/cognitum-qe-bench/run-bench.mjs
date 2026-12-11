@@ -63,9 +63,21 @@ const opt = (n, d) => { const i = argv.indexOf(n); return i >= 0 && argv[i + 1] 
 const MOCK = flag('--mock');
 const LIVE = flag('--live');
 const CONFIRM = flag('--confirm');
-// A cap is a finite number >= 0. An unset or empty AQE_MAX_BUDGET_USD is ignored;
-// any other unusable value (NaN, text, negative, Infinity) refuses to start —
-// never a silent uncapped run. The lower of --max-cost and the env var wins.
+// A cap is a finite number >= 0; 0 means "spend nothing". An unset or empty
+// AQE_MAX_BUDGET_USD is not set; any other unusable value (NaN, text, negative,
+// Infinity) refuses to start — never a silent uncapped run. `--max-cost` must be
+// followed by a value; a following flag (`--max-cost --live`) is not a value.
+// The lower of --max-cost and the env var wins, and messages name its source.
+function maxCostArg() {
+  const i = argv.indexOf('--max-cost');
+  if (i < 0) return '5';
+  const v = argv[i + 1];
+  if (v === undefined || v.startsWith('--')) {
+    console.error(`✗ ABORT: --max-cost needs a value (got ${v === undefined ? 'nothing' : JSON.stringify(v)}). Refusing to start.`);
+    process.exit(1);
+  }
+  return v;
+}
 function parseCap(raw, name) {
   if (raw == null || String(raw).trim() === '') return null;
   const n = Number(raw);
@@ -75,9 +87,11 @@ function parseCap(raw, name) {
   }
   return n;
 }
-const CLI_CAP = parseCap(opt('--max-cost', '5'), '--max-cost');
+const CLI_CAP = parseCap(maxCostArg(), '--max-cost');
 const ENV_CAP = parseCap(process.env.AQE_MAX_BUDGET_USD, 'AQE_MAX_BUDGET_USD');
 const MAX_COST = ENV_CAP == null ? CLI_CAP : Math.min(CLI_CAP, ENV_CAP);
+const CAP_SOURCE = ENV_CAP != null && ENV_CAP <= CLI_CAP ? 'AQE_MAX_BUDGET_USD' : '--max-cost';
+const CAP_LABEL = `$${MAX_COST} (${CAP_SOURCE})`;
 const CALL_ESTIMATE = !flag('--no-call-estimate'); // pre-call worst-case estimate (#1525); off = post-response cap only
 const ESCALATE_BAR = Number(opt('--escalate-bar', '0.7')); // P3 escalates below this self-confidence
 const QUALITY_BAR = Number(opt('--bar', '0.8'));            // "clears the bar" for the Pareto pick
@@ -133,19 +147,21 @@ async function main() {
   log(`=== Cognitum QE cost-Pareto benchmark · mode=${mode} · policies=${POLICIES.join(',')} · tasks=${tasks.map((t) => t.id).join(',')} ===`);
 
   const proj = projectCost();
-  log(`projected: ${proj.calls} calls · ~$${proj.usd.toFixed(4)} (conservative upper bound, P3 all-escalate, before fixture qualification) · cap $${MAX_COST}`);
+  log(`projected: ${proj.calls} calls · ~$${proj.usd.toFixed(4)} (conservative upper bound, P3 all-escalate, before fixture qualification) · cap ${CAP_LABEL}`);
 
   if (mode === 'projection') {
-    log(proj.usd <= MAX_COST ? `✓ fits under --max-cost $${MAX_COST}. Re-run with --live --confirm to spend.` : `✗ EXCEEDS --max-cost $${MAX_COST}. Lower --samples or raise --max-cost.`);
+    log(proj.usd <= MAX_COST ? `✓ fits under the cap ${CAP_LABEL}. Re-run with --live --confirm to spend.` : `✗ EXCEEDS the cap ${CAP_LABEL}. Lower --samples or raise ${CAP_SOURCE}.`);
     return;
   }
   if (mode === 'live') {
-    if (proj.usd > MAX_COST) { log(`✗ ABORT: projection $${proj.usd.toFixed(4)} > --max-cost $${MAX_COST}. Refusing to start.`); process.exit(1); }
+    if (MAX_COST === 0) { log(`✗ ABORT: the cap is ${CAP_LABEL}: spend nothing. Refusing to start.`); process.exit(1); }
+    if (proj.usd > MAX_COST) { log(`✗ ABORT: projection $${proj.usd.toFixed(4)} > the cap ${CAP_LABEL}. Refusing to start.`); process.exit(1); }
     if (!WORKER_KEY || !JUDGE_KEY) { log('✗ ABORT: --live needs COG_QE_BENCH_WORKER_KEY and COG_QE_BENCH_JUDGE_KEY.'); process.exit(1); }
   }
 
-  // Unique per run, so two runs appending to one ledger file stay apart.
-  const runId = `cognitum-qe-${mode}-${stamp()}-${randomBytes(3).toString('hex')}`;
+  // Unique per run (milliseconds + 48 random bits), so two runs appending to one
+  // ledger file — the same --out, or the same moment — stay apart.
+  const runId = `cognitum-qe-${mode}-${stamp()}-${randomBytes(6).toString('hex')}`;
   const outPath = OUT || join(__dirname, '..', '..', 'docs', 'benchmarks', 'runs', `${runId}.json`);
   const ledgerPath = outPath.replace(/\.json$/i, '') + '.ledger.jsonl';
   // The ledger must be writable before anything is spent.
@@ -170,7 +186,7 @@ async function main() {
 
 function printSpend(s, ledgerPath) {
   const total = s.complete ? fmt$(s.totalUsd) : `unknown (known $${s.knownUsd}, ${s.unpricedCalls} unpriced call(s))`;
-  log(`\nspend: ${s.calls} call(s) · total ${total} · cap ${s.cap == null ? 'none' : `$${s.cap}`}${s.enforced ? '' : ' (not enforced in this mode)'}${CALL_ESTIMATE ? '' : ' · pre-call estimate OFF'}`);
+  log(`\nspend: ${s.calls} call(s) · total ${total} · cap ${s.cap == null ? 'none' : CAP_LABEL}${s.enforced ? '' : ' (not enforced in this mode)'}${CALL_ESTIMATE ? '' : ' · pre-call estimate OFF'}`);
   if (s.stopReason) log(`  dispatch stopped: ${s.stopReason} — ${s.stopDetail} (${s.refused} call(s) refused)`);
   if (s.overrunUsd) log(`  cap overrun: $${s.overrunUsd} (a call's price is only known after it returns)`);
   log(`  ledger ${ledgerPath} · reconciled ${s.reconciled.ok ? 'ok' : `MISMATCH ${JSON.stringify(s.reconciled)}`}`);
@@ -210,6 +226,6 @@ function emit(report, outPath) {
 
 const fmt$ = (x) => x == null ? 'n/a' : `$${x < 0.001 ? x.toExponential(2) : x.toFixed(4)}`;
 // Timestamp passed nowhere-sensitive; new Date() is fine in a normal script.
-function stamp() { return new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19) + 'Z'; }
+function stamp() { return new Date().toISOString().replace(/[:.]/g, '-'); }
 
 main().catch((e) => { console.error('FATAL', e?.stack || e); process.exit(1); });

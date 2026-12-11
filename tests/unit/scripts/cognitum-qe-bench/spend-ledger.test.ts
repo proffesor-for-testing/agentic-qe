@@ -185,6 +185,33 @@ describe('#1525 budget is checked before every dispatch', () => {
     expect(entries.find((e) => e.kind === 'refused')).toMatchObject({ reason: 'allowance_unknown', policy: 'p1' });
   });
 
+  it('a $0 cap spends nothing: the first call is refused before dispatch', async () => {
+    const { task, report, client, entries } = await run({}, { maxCost: 0 });
+    expect(client.calls).toHaveLength(0);
+    expect(entries.map((e) => e.kind)).toEqual(['refused', 'close']);
+    expect(entries[0]).toMatchObject({ reason: 'cap_reached' });
+    expect(task.perPolicy.p1).toMatchObject({ attempted: 0, unavailableReasons: { 'not_attempted:budget_cap': 1 } });
+    expect(report.overall).toMatchObject({ aborted: true, stopReason: 'cap_reached', totalCostUsd: 0, cap: 0 });
+  });
+
+  it('a grader call refused by the budget makes the row budget_stop and the run aborted', async () => {
+    const lenient = {
+      ...ONE, id: 'lenient',
+      // A grader that ignores the refusal and passes anyway must not produce a verdict.
+      async grade(_s: unknown, _out: string, { judge }: { judge: (m: Msg[]) => Promise<{ ok: boolean }> }) {
+        await judge([{ role: 'user', content: 'grade it' }]);
+        return { pass: 1, detail: 'passed regardless', provenance: 'judge:llm' };
+      },
+    };
+    const estimateCallUsd = ({ role }: { role: string }) => (role === 'grader' ? 5 : 0.0001);
+    const client = stub({ low: [{ price: 0.001 }] });
+    const report = await runBench({ tasks: [lenient], policies: ['p1'], client, mode: 'live', maxCost: 1, estimateCallUsd });
+    expect(client.calls).toHaveLength(1);
+    expect(report.perTask[0].perPolicy.p1.rows[0]).toMatchObject({ scored: false, pass: null, reason: 'budget_stop', costUsd: 0.001 });
+    expect(report.perTask[0].perPolicy.p1.rows[0].detail).toMatch(/grader call refused before dispatch: cap_would_exceed/);
+    expect(report.overall).toMatchObject({ aborted: true, stopReason: 'cap_would_exceed' });
+  });
+
   it('a refused first call leaves the sample not attempted, with no row and no spend', async () => {
     const estimateCallUsd = () => 2;
     const { task, client } = await run({}, { maxCost: 1, estimateCallUsd });
@@ -210,6 +237,24 @@ describe('#1525 spend ledger', () => {
     expect(report.spend.reconciled).toMatchObject({ ok: true, ledgerCalls: calls.length, rowCalls: calls.length });
     expect(entries.at(-1)).toMatchObject({ kind: 'close', knownUsd: report.spend.knownUsd, calls: calls.length });
     expect(report.spend.entries).toEqual(entries);
+  });
+
+  it('writes a dispatch entry before each request, and a call entry even when the client throws', async () => {
+    const entries: Entry[] = [];
+    let seenAtDispatch: string[] = [];
+    const client = {
+      async complete() {
+        seenAtDispatch = entries.map((e) => e.kind); // what the ledger held while the request was in flight
+        throw new Error('socket hang up');
+      },
+    };
+    const report = await runBench({ tasks: [ONE], policies: ['p1'], client, mode: 'live', maxCost: 1, onLedgerEntry: (e: Entry) => entries.push(e) });
+    expect(seenAtDispatch).toEqual(['dispatch']);
+    expect(entries.map((e) => e.kind)).toEqual(['dispatch', 'call', 'close']);
+    expect(entries[0]).toMatchObject({ seq: 1, role: 'candidate', tier: 'low', policy: 'p1', sampleId: ONE.samples[0].id, estimateUsd: null, knownUsd: 0 });
+    expect(entries[1]).toMatchObject({ dispatchSeq: 1, ok: false, receipt: 'failed', priceUsd: null });
+    expect(report.spend).toMatchObject({ dispatched: 1, calls: 1, inFlight: 0 });
+    expect(report.perTask[0].perPolicy.p1.rows[0]).toMatchObject({ scored: false, reason: 'model_call_failed', costUsd: null });
   });
 
   it('reconcile flags a call or a dollar the rows do not account for', () => {

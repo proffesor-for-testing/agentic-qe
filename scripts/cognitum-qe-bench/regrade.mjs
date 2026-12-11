@@ -14,7 +14,7 @@
 // the input: exit 2, a diagnostic naming the rows, and no pick.
 import { readFileSync } from 'node:fs';
 import { makeTestGenerationTask, FIXTURES } from './corpus/test-generation.mjs';
-import { regradeCompletions, frozenCompletions, completionsFromArray, completionsFromReport, RegradeInputError } from './lib/regrade.mjs';
+import { regradeCompletions, frozenCompletions, completionsFromArray, completionsFromReport, reportCostWarning, RegradeInputError } from './lib/regrade.mjs';
 
 const argv = process.argv.slice(2);
 const opt = (n) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : null; };
@@ -24,7 +24,12 @@ const source = opt('--report') ?? opt('--completions') ?? 'built-in frozen set';
 
 function loadCompletions() {
   const report = opt('--report');
-  if (report) return completionsFromReport(JSON.parse(readFileSync(report, 'utf8')));
+  if (report) {
+    const rec = JSON.parse(readFileSync(report, 'utf8'));
+    const warning = reportCostWarning(rec); // stderr, so a --json stdout stays parseable
+    if (warning) console.error(`⚠ ${warning}`);
+    return completionsFromReport(rec);
+  }
   const file = opt('--completions');
   if (file) return completionsFromArray(JSON.parse(readFileSync(file, 'utf8')));
   return frozenCompletions(FIXTURES);

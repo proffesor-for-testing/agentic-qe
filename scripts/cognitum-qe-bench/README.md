@@ -81,10 +81,13 @@ row's completion text so the run can be regraded offline).
 
 Also respects `AQE_MAX_BUDGET_USD` as a client-side ceiling (the lower of it and
 `--max-cost` is the cap), on top of each key's server-side subscription cap —
-defense in depth. An unset or empty `AQE_MAX_BUDGET_USD` is ignored. Any other
-value that is not a finite number >= 0 (`abc`, `NaN`, `-1`, `Infinity`), and
-the same for `--max-cost`, makes the bench refuse to start (exit 1) instead of
-running uncapped.
+defense in depth. An unset or empty `AQE_MAX_BUDGET_USD` means not set. A cap
+of `0` (from either source) means "spend nothing": a live run refuses to start
+and no call is made. Any other value that is not a finite number >= 0 (`abc`,
+`NaN`, `-1`, `Infinity`), in either source, and a `--max-cost` with no value
+(`--max-cost --live` does not take `--live` as the value), make the bench
+refuse to start (exit 1) with a message naming the source, instead of running
+uncapped. Abort and spend messages name the source of the effective cap.
 
 ## Output
 
@@ -166,16 +169,36 @@ the P3 escalation and a model-backed grader. A call is refused when:
   estimate off; the cap is then checked only against spend already known, and a
   call can overrun it by its own price.
 
-The first refusal stops all dispatch; `overall.stopReason` and a note say why.
+The estimate uses the projection prices (`PROJ_PRICE`) of the tier the bench
+requests. If the server escalates a request to a pricier model, or real prices
+rise above the projection, a call can cost more than estimated, so the run can
+overshoot the cap by up to one call. That overrun is reported, and the key's
+server-side subscription cap is the backstop. Requests have no client-side
+timeout yet: a hung request blocks the run (#1608).
+
+The first refusal stops all dispatch; `overall.stopReason` and a note say why,
+and `overall.aborted` is true whenever `stopReason` is set.
+
+One failed call is enough to stop a capped live run. A failed request (a 503,
+a network error, an unreadable body) usually carries no price receipt, so it is
+unpriced, and the allowance left is then unknown (`allowance_unknown`). This is
+deliberate: the bench can't tell whether the provider billed the failed call.
 A refused first call leaves the sample `not_attempted:budget_cap`. A refused P3
 escalation keeps the cheap call as a partial row: `scored: false`, reason
 `budget_stop`, its cost kept, so it is outside every pass-rate denominator. A
 call's price is only known after it returns, so one call can cross the cap;
 `overall.overrunUsd` reports by how much. The key's server-side subscription
-cap is the hard ceiling.
+cap is the hard ceiling. A model-backed grader call refused by the budget makes
+its row `budget_stop` too, whatever the grader returned, so no verdict is made
+from an incomplete judgment.
 
-**Ledger.** Every dispatched call is appended to `<run>.ledger.jsonl` as it
-returns: `kind: "call"` with `runId`, `task`, `policy`, `sampleId`, `role`
+**Ledger.** Every admitted call is appended to `<run>.ledger.jsonl` twice.
+First a `kind: "dispatch"` entry, written before the request leaves, with
+`runId`, `task`, `policy`, `sampleId`, `role`, `tier`, the pre-call estimate
+and the known spend so far. If the process dies mid-request, this entry is the
+trace of a request that may have been billed: a `dispatch` with no matching
+`call` (`spend.inFlight` counts them in-process). Then, when the request returns
+or throws, a `kind: "call"` entry with its `dispatchSeq` and `runId`, `task`, `policy`, `sampleId`, `role`
 (`candidate`, `escalation` or `grader`), `tier`, `model`, `requestId`, token
 counts, `priceUsd`, `receipt`, the running known spend and `overrun`. A refusal
 is a `kind: "refused"` entry with its reason and estimate. The run ends with a
@@ -184,8 +207,9 @@ reconciliation of the ledger against the calls in the rows (`reconciled.ok`).
 The run-record carries the same entries under `spend`. If an append fails
 mid-run, the bench prints a warning to stderr and keeps going; the run-record's
 `spend.entries` still has every entry. If the ledger can't be created at all,
-the bench refuses to start. Each run has a unique `runId`, so reusing `--out`
-appends a second run to the same ledger file, told apart by `runId` (`seq`
+the bench refuses to start. Each run has a unique `runId` (millisecond timestamp
+plus 48 random bits), so reusing `--out`, or two runs started at the same moment,
+append a second run to the same ledger file, told apart by `runId` (`seq`
 restarts at 1). When `reconciled.ok` is false (a call billed outside any row),
 the CLI prints `MISMATCH` and the run-record gets a note. Grader calls are
 attributed to the row as `graderCalls` / `graderCostUsd`, separate from the
@@ -338,7 +362,11 @@ and the row positions, and no pick is made. Rows without a policy are still
 graded for diagnostics but never enter the comparison. A `--completions` row
 without a numeric `costUsd` is unpriced, so it can't be named the cheapest
 policy clearing the bar (#1525); the built-in frozen set is billed $0 because
-no model produced it. `paretoPick` itself
+no model produced it. The pick reports its `reason` and `costIncomplete` when
+it is withheld. A `--report` record older than `cognitum-qe.v4` stored a missing
+receipt as $0, so its row costs are read as unpriced lower bounds
+(`costUsd: null`, `knownCostUsd` = the stored value) and the CLI prints a
+warning on stderr; no cheapest policy is named from them. `paretoPick` itself
 returns `inconclusive` with no policy when a policy has two scored rows for one
 sample.
 

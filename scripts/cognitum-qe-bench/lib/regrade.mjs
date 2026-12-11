@@ -20,7 +20,7 @@
 // outcome transition is counted in `summary.outcomeTransitions`, and the summary
 // reports `unsupportedLifecycle` rows overall and per policy.
 import { executeMutationSuite, scoreMutationExecution, JOIN, MUTATION_GRADER_REVISION } from './grade.mjs';
-import { paretoPick } from './report.mjs';
+import { paretoPick, SCHEMA_VERSION } from './report.mjs';
 
 export class RegradeInputError extends Error {
   /** @param {string} message @param {{ code: string, duplicates?: object[], problems?: string[] }} details */
@@ -41,15 +41,31 @@ export function completionsFromArray(list, source = 'completions') {
   return list.map((c, i) => (c && typeof c === 'object' && !Array.isArray(c) ? { ...c, source: `${source}[${i}]` } : { [NOT_OBJECT]: true, source: `${source}[${i}]` }));
 }
 
+/**
+ * #1525: records before cognitum-qe.v4 stored a missing price receipt as $0, so
+ * their row costs are only LOWER bounds. Returns the warning for such a record.
+ */
+export function reportCostWarning(report) {
+  const v = report?.schemaVersion;
+  return v === SCHEMA_VERSION ? null
+    : `${v ?? 'unversioned'} record: missing price receipts were stored as $0 (#1525); row costs are read as unpriced lower bounds, so no cheapest policy is named from them.`;
+}
+
 /** Normalize a bench run-record stored with --keep-completions. */
 export function completionsFromReport(report) {
+  const trusted = reportCostWarning(report) == null;
+  const num = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+  // v4 rows carry costUsd (null when unpriced) and knownCostUsd; older rows' costs are lower bounds only.
+  const costOf = (row) => (trusted
+    ? { costUsd: num(row.costUsd), knownCostUsd: num(row.knownCostUsd) ?? num(row.costUsd) ?? 0 }
+    : { costUsd: null, knownCostUsd: num(row.costUsd) ?? 0 });
   const tasks = Array.isArray(report?.perTask) ? report.perTask : [];
   const ti = tasks.findIndex((t) => t?.task === 'test-generation');
   if (ti < 0) throw new RegradeInputError('report has no test-generation task', { code: 'invalid_input' });
   const out = [];
   for (const [policy, a] of Object.entries(tasks[ti].perPolicy || {})) {
     (a?.rows || []).forEach((row, j) => {
-      if (typeof row?.completion === 'string') out.push({ sampleId: row.sampleId, policy, label: policy, text: row.completion, costUsd: typeof row.costUsd === 'number' ? row.costUsd : null, source: `perTask[${ti}].perPolicy[${JSON.stringify(policy)}].rows[${j}]` });
+      if (typeof row?.completion === 'string') out.push({ sampleId: row.sampleId, policy, label: policy, text: row.completion, ...costOf(row), source: `perTask[${ti}].perPolicy[${JSON.stringify(policy)}].rows[${j}]` });
     });
   }
   if (!out.length) throw new RegradeInputError('report rows carry no completion text (run the bench with --keep-completions)', { code: 'invalid_input' });
@@ -117,7 +133,8 @@ export function regradeCompletions({ samples, completions, bar = 0.6, qualityBar
   const byId = new Map(samples.map((s) => [s.id, s]));
   const rows = [];
   for (const c of completions) {
-    const meta = { sampleId: c.sampleId, policy: c.policy ?? null, label: c.label ?? null, costUsd: typeof c.costUsd === 'number' ? c.costUsd : null, ...(c.source ? { source: c.source } : {}) };
+    const meta = { sampleId: c.sampleId, policy: c.policy ?? null, label: c.label ?? null, costUsd: typeof c.costUsd === 'number' ? c.costUsd : null,
+      ...(typeof c.knownCostUsd === 'number' ? { knownCostUsd: c.knownCostUsd } : {}), ...(c.source ? { source: c.source } : {}) };
     const s = byId.get(c.sampleId);
     if (!s) { rows.push({ ...meta, skipped: 'sample is not a qualified fixture' }); continue; }
     const exec = executeMutationSuite({ testCode: c.text, correctImpl: s.impl, mutants: s.mutants, timeoutMs, keepUngated: true });
@@ -156,10 +173,10 @@ function summarize(rows, samples, qualityBar) {
     if (!policies.length) return null;
     const per = Object.fromEntries(policies.map((p) => [p, {
       qualified: samples.length,
-      rows: graded.filter((r) => r.policy === p).map((r) => ({ sampleId: r.sampleId, scored: r[k].scored, pass: r[k].pass, costUsd: r.costUsd })),
+      rows: graded.filter((r) => r.policy === p).map((r) => ({ sampleId: r.sampleId, scored: r[k].scored, pass: r[k].pass, costUsd: r.costUsd, knownCostUsd: r.knownCostUsd })),
     }]));
-    const { status, policy, support, qualified, clearedBar, costIncomplete } = paretoPick(per, qualityBar);
-    return { status, policy, support, qualified, clearedBar, ...(costIncomplete ? { costIncomplete } : {}) };
+    const { status, policy, support, qualified, clearedBar, reason, costIncomplete } = paretoPick(per, qualityBar);
+    return { status, policy, support, qualified, clearedBar, ...(reason ? { reason } : {}), ...(costIncomplete ? { costIncomplete } : {}) };
   };
   return {
     completions: rows.length, regraded: graded.length, skipped: rows.length - graded.length,

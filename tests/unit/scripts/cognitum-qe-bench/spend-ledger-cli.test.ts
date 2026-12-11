@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync, chmodSync
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-type Step = { price: number | 'missing' | 'fail'; confidence?: number };
+type Step = { price: number | 'missing' | 'fail' | 'die'; confidence?: number };
 type Entry = Record<string, unknown> & { kind: string };
 
 const ROOT = resolve(__dirname, '../../../..');
@@ -58,7 +58,7 @@ describe('#1525 CLI: cost accounting and the cap', { timeout: 60_000 }, () => {
     expect(stubLog).toHaveLength(1);
     expect(report.perTask[0].perPolicy.p3.rows[0]).toMatchObject({ scored: false, reason: 'budget_stop' });
     expect(report.overall).toMatchObject({ aborted: true, stopReason: 'cap_reached', overrunUsd: 0.001 });
-    expect(ledger.map((e) => e.kind)).toEqual(['call', 'refused', 'close']);
+    expect(ledger.map((e) => e.kind)).toEqual(['dispatch', 'call', 'refused', 'close']);
   });
 
   it('default estimator: the escalation is priced at the full maxTokens, so $0.004 + a high call cannot fit $0.010', () => {
@@ -99,13 +99,54 @@ describe('#1525 CLI: cost accounting and the cap', { timeout: 60_000 }, () => {
       ? cli({}, ['--policies', 'p2', '--max-cost', value])
       : cli({}, ['--policies', 'p2'], { env: { AQE_MAX_BUDGET_USD: value } });
     expect(r.status).toBe(1);
-    expect(r.stderr).toContain(`${name} must be a finite number >= 0`);
+    expect(r.stderr).toContain(`${name} must be a finite number >= 0`); // names the source
     expect(r.stubLog).toHaveLength(0);
     expect(r.report).toBeNull();
   });
 });
 
+describe('#1525 CLI: cap sources and a $0 cap', { timeout: 60_000 }, () => {
+  it.each([
+    [['--max-cost', '--live', '--confirm'], '"--live"'],
+    [['--max-cost'], 'nothing'],
+  ])('--max-cost without a value (%j) refuses to start instead of running uncapped', (tail, got) => {
+    // cli() puts --live --confirm first; the tail makes --max-cost swallow a flag, or end the line.
+    const r = cli({ high: [{ price: 0.001 }] }, ['--policies', 'p2', ...tail]);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain(`--max-cost needs a value (got ${got})`);
+    expect(r.stubLog).toHaveLength(0);
+    expect(r.report).toBeNull();
+  });
+
+  it.each([
+    [{ AQE_MAX_BUDGET_USD: '0' }, ['--max-cost', '5'], 'AQE_MAX_BUDGET_USD'],
+    [{}, ['--max-cost', '0'], '--max-cost'],
+  ])('a zero cap (env %j, args %j) spends nothing: refused before any call, naming %s', (env, args, source) => {
+    const r = cli({ low: [{ price: 0.001 }] }, ['--policies', 'p1', ...args], { env });
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain(`the cap is $0 (${source}): spend nothing`);
+    expect(r.stubLog).toHaveLength(0);
+  });
+
+  it('the projection abort names the source of the cap', () => {
+    const r = cli({ high: [{ price: 0.001 }] }, ['--policies', 'p2', '--max-cost', '5'], { env: { AQE_MAX_BUDGET_USD: '0.001' } });
+    expect(r.status).toBe(1);
+    expect(r.stdout).toMatch(/projection \$[\d.]+ > the cap \$0\.001 \(AQE_MAX_BUDGET_USD\)/);
+    expect(r.stubLog).toHaveLength(0);
+  });
+});
+
 describe('#1525 CLI: the spend ledger file', { timeout: 60_000 }, () => {
+  it('a process that dies mid-request leaves a dispatch entry with no call entry', () => {
+    const r = cli({ low: [{ price: 0.001 }], high: [{ price: 'die' }] }, ['--policies', 'p1,p2']);
+    expect(r.status).toBe(9);
+    expect(r.ledger.map((e) => [e.kind, e.tier])).toEqual([['dispatch', 'low'], ['call', 'low'], ['dispatch', 'high']]);
+    expect(r.ledger[1]).toMatchObject({ dispatchSeq: 1 });
+    expect(r.ledger[2]).toMatchObject({ role: 'candidate', policy: 'p2', sampleId: 'auth-bypass', knownUsd: 0.001 });
+    expect(typeof r.ledger[2].estimateUsd).toBe('number'); // the default estimate is recorded before the request leaves
+  });
+
+
   it('an unwritable ledger path aborts before any call', () => {
     const dir = newDir();
     writeFileSync(join(dir, 'blocker'), 'a file, not a directory');
@@ -119,9 +160,10 @@ describe('#1525 CLI: the spend ledger file', { timeout: 60_000 }, () => {
     const dir = newDir();
     const r = ok(cli({ low: [{ price: 0.001 }], high: [{ price: 0.002 }] }, ['--policies', 'p1,p2'], { dir, env: { BENCH_FETCH_BREAK_LEDGER: join(dir, 'run.ledger.jsonl') } }));
     expect(r.stubLog).toHaveLength(2); // both policies still ran
-    expect(r.stderr).toMatch(/spend ledger append failed \(entry 1, kept in the run-record's spend\.entries\)/);
-    expect(r.ledger).toEqual([]); // every append after the break failed
-    expect(r.report.spend.entries.map((e: Entry) => e.kind)).toEqual(['call', 'call', 'close']);
+    // The first dispatch entry is written before the request that breaks the file; every later append fails.
+    expect(r.ledger.map((e) => [e.seq, e.kind])).toEqual([[1, 'dispatch']]);
+    for (const seq of [2, 3, 4, 5]) expect(r.stderr).toContain(`spend ledger append failed (entry ${seq}, kept in the run-record's spend.entries)`);
+    expect(r.report.spend.entries.map((e: Entry) => e.kind)).toEqual(['dispatch', 'call', 'dispatch', 'call', 'close']);
     expect(r.report.spend.entries.filter((e: Entry) => e.kind === 'call').map((e: Entry) => e.requestId)).toEqual(r.stubLog.map((s) => s.requestId));
     expect(r.report.spend).toMatchObject({ knownUsd: 0.003, reconciled: { ok: true } });
   });
@@ -133,8 +175,9 @@ describe('#1525 CLI: the spend ledger file', { timeout: 60_000 }, () => {
     const ids = [first.report.spend.runId, second.report.spend.runId];
     expect(ids[0]).not.toBe(ids[1]);
     const ledger = second.ledger;
-    expect(ledger.map((e) => [e.runId, e.kind])).toEqual([[ids[0], 'call'], [ids[0], 'close'], [ids[1], 'call'], [ids[1], 'close']]);
-    expect(ledger.filter((e) => e.runId === ids[1]).map((e) => e.seq)).toEqual([1, 2]);
+    for (const id of ids) expect(id).toMatch(/^cognitum-qe-live-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z-[0-9a-f]{12}$/); // ms + 48 random bits
+    expect(ledger.map((e) => [e.runId, e.kind])).toEqual([[ids[0], 'dispatch'], [ids[0], 'call'], [ids[0], 'close'], [ids[1], 'dispatch'], [ids[1], 'call'], [ids[1], 'close']]);
+    expect(ledger.filter((e) => e.runId === ids[1]).map((e) => e.seq)).toEqual([1, 2, 3]);
     expect(ledger.filter((e) => e.kind === 'close').map((e) => e.knownUsd)).toEqual([0.001, 0.002]);
     expect(second.report.spend.runId).toBe(ids[1]); // the run file holds the latest run only
   });
@@ -172,5 +215,44 @@ describe('#1525 regrade CLI: --completions without costUsd', { timeout: 120_000 
     const out = regrade(rows);
     expect(out.summary.pick.current).toMatchObject({ policy: 'b', clearedBar: true });
     expect(out.summary.pick.current.costIncomplete).toBeUndefined();
+  });
+});
+
+describe('#1525 regrade CLI: --report costs by schema version', { timeout: 120_000 }, () => {
+  const REGRADE = join(ROOT, 'scripts/cognitum-qe-bench/regrade.mjs');
+  async function record(schemaVersion: string, costs: Array<number | null>, extra: (i: number) => object = () => ({})) {
+    // @ts-expect-error — .mjs bench module has no type declarations
+    const { frozenCompletions } = await import('../../../../scripts/cognitum-qe-bench/lib/regrade.mjs');
+    // @ts-expect-error — .mjs bench module has no type declarations
+    const { FIXTURES } = await import('../../../../scripts/cognitum-qe-bench/corpus/test-generation.mjs');
+    const strong = frozenCompletions(FIXTURES).find((c: { label: string }) => c.label === 'strong');
+    const perPolicy = Object.fromEntries(['a', 'b'].map((p, i) => [p, { rows: [{ sampleId: strong.sampleId, scored: true, completion: strong.text, costUsd: costs[i], ...extra(i) }] }]));
+    return { schemaVersion, perTask: [{ task: 'test-generation', perPolicy }] };
+  }
+  function regradeReport(rec: object) {
+    const dir = newDir();
+    const file = join(dir, 'run.json');
+    writeFileSync(file, JSON.stringify(rec));
+    const r = spawnSync(process.execPath, [REGRADE, '--report', file, '--json'], { cwd: dir, encoding: 'utf8', timeout: 110_000, env: { PATH: process.env.PATH ?? '' } });
+    expect(r.status, r.stderr).toBe(0);
+    return { out: JSON.parse(r.stdout), stderr: r.stderr };
+  }
+
+  it('a v3 record: its $0 may be a missing receipt, so costs are unpriced lower bounds, with a warning and no cheapest pick', async () => {
+    const { out, stderr } = regradeReport(await record('cognitum-qe.v3', [0, 0.002]));
+    expect(stderr).toMatch(/cognitum-qe\.v3 record: missing price receipts were stored as \$0 \(#1525\)/);
+    expect(out.rows.map((r: { costUsd: unknown; knownCostUsd: unknown }) => [r.costUsd, r.knownCostUsd])).toEqual([[null, 0], [null, 0.002]]);
+    expect(out.summary.pick.current).toMatchObject({ policy: null, costIncomplete: ['a', 'b'] });
+    expect(out.summary.pick.current.reason).toMatch(/cheapest policy not established/);
+  });
+
+  it('a v4 record keeps its priced and unpriced rows as recorded, without a warning', async () => {
+    const priced = regradeReport(await record('cognitum-qe.v4', [0.002, 0.001]));
+    expect(priced.stderr).not.toMatch(/#1525/);
+    expect(priced.out.summary.pick.current).toMatchObject({ policy: 'b' });
+    // b is unpriced but its known subtotal already exceeds a's price, so a is still provably cheapest.
+    const partial = regradeReport(await record('cognitum-qe.v4', [0.001, null], (i) => (i === 1 ? { knownCostUsd: 0.005, unpricedCalls: 1 } : {})));
+    expect(partial.out.rows.map((r: { costUsd: unknown; knownCostUsd: unknown }) => [r.costUsd, r.knownCostUsd])).toEqual([[0.001, 0.001], [null, 0.005]]);
+    expect(partial.out.summary.pick.current).toMatchObject({ policy: 'a' });
   });
 });
