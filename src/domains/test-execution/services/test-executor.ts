@@ -657,7 +657,7 @@ Provide:
       // #1530: `npx` is node + npx-cli.js on Windows (npx.cmd needs a shell).
       const runnable = shellFreeCommand(command, args);
       if (!runnable) {
-        finish(err(new Error(`Failed to spawn test runner: ${npmCliUnavailableError('npx').message}`)));
+        finish(err(new Error(`Failed to spawn test runner: ${npmCliUnavailableError(command === 'npm' ? 'npm' : 'npx').message}`)));
         return;
       }
       let proc: ChildProcess;

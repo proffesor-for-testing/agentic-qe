@@ -7,7 +7,8 @@
  * Covered: NpmPluginSource (`npm pack`), OutputBasedVerifier and
  * TestBasedVerifier (`npm run ...` / `npm test` in the project, #1540: the
  * project's own scripts, so its cwd and npm config are intended), and
- * installBrowserEngine (`npm install -g`). Plus shellFreeCommand itself.
+ * installBrowserEngine (`npm install -g`), and ChaosEngineerService command
+ * probes (`npm` is an allowed probe executable). Plus shellFreeCommand itself.
  * The platform is injected at the npm-cli-invocation module boundary.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -55,6 +56,7 @@ import { NpmPluginSource } from '../../../src/plugins/sources/npm.js';
 import { OutputBasedVerifier } from '../../../src/agents/claim-verifier/verifiers/output-verifier.js';
 import { TestBasedVerifier } from '../../../src/agents/claim-verifier/verifiers/test-verifier.js';
 import { installBrowserEngine, type Spawner } from '../../../src/init/browser-engine-installer.js';
+import { ChaosEngineerService } from '../../../src/domains/chaos-resilience/services/chaos-engineer.js';
 
 const NPM_CLI = /[\\/]npm[\\/]bin[\\/]npm-cli\.js$/;
 
@@ -212,5 +214,41 @@ describe('installBrowserEngine npm (#1530)', () => {
 
     expect(result.status).toBe('npm-unavailable');
     expect(npmCalls(calls)).toEqual([]);
+  });
+});
+
+describe('ChaosEngineerService npm command probe (#1530)', () => {
+  const probe = (target: string) => {
+    const service = new ChaosEngineerService({ memory: {} as never });
+    return (service as unknown as { executeCommandProbe(p: unknown): Promise<boolean> })
+      .executeCommandProbe({ name: 'npm-version', type: 'command', target, expected: true, timeout: 5000 });
+  };
+
+  it('should_runNodeWithNpmCli_when_win32', async () => {
+    const passed = await probe('npm --version');
+
+    expect(passed).toBe(true);
+    const [call] = state.execFile;
+    expect(call.command).toBe(state.node);
+    expect(call.args[0]).toMatch(NPM_CLI);
+    expect(call.args.slice(1)).toEqual(['--version']);
+  });
+
+  it('should_keepPlainNpm_and_otherExecutables_when_linux', async () => {
+    state.platform = 'linux';
+
+    await probe('npm --version');
+    await probe('node --version');
+
+    expect(state.execFile.map(c => [c.command, ...c.args])).toEqual([['npm', '--version'], ['node', '--version']]);
+  });
+
+  it('should_failTheProbe_withoutSpawning_when_win32AndNoNpmCli', async () => {
+    state.cliPresent = false;
+
+    const passed = await probe('npm --version');
+
+    expect(passed).toBe(false);
+    expect(state.execFile).toEqual([]);
   });
 });

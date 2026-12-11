@@ -664,7 +664,7 @@ export class RetryHandlerService implements IRetryHandler {
       // #1530: `npx` is node + npx-cli.js on Windows (npx.cmd needs a shell).
       const runnable = shellFreeCommand(command, args);
       if (!runnable) {
-        settle(reject, new Error(`Failed to execute test runner: ${npmCliUnavailableError('npx').message}`));
+        settle(reject, new Error(`Failed to execute test runner: ${npmCliUnavailableError(command === 'npm' ? 'npm' : 'npx').message}`));
         return;
       }
       const proc = spawn(runnable[0], runnable[1], {

@@ -519,7 +519,7 @@ export class FlakyDetectorService implements IFlakyTestDetector {
       const runnable = shellFreeCommand(runner, args);
       if (!runnable) {
         report?.cleanup();
-        reject(new Error(`Failed to execute test runner: ${npmCliUnavailableError('npx').message}`));
+        reject(new Error(`Failed to execute test runner: ${npmCliUnavailableError(runner === 'npm' ? 'npm' : 'npx').message}`));
         return;
       }
       const child = spawn(runnable[0], runnable[1], {

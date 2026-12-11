@@ -41,6 +41,7 @@ on:
       - 'src/agents/claim-verifier/verifiers/output-verifier.ts'
       - 'src/agents/claim-verifier/verifiers/test-verifier.ts'
       - 'src/init/browser-engine-installer.ts'
+      - 'src/domains/chaos-resilience/services/chaos-engineer.ts'
       - 'tests/unit/**/*-win32-1530.test.ts'
       - '.github/workflows/windows-npx-fallback.yml'
 

@@ -182,6 +182,14 @@ describe('FlakyDetectorService npx (#1530)', () => {
     await expect(runOnce()).rejects.toThrow(/Failed to execute test runner: .*npx-cli\.js was not found/);
     expect(spawn).not.toHaveBeenCalled();
   });
+
+  it('should_nameNpm_inTheError_when_theRunnerIsBareNpm_and_win32AndNoNpmCli', async () => {
+    state.cliPresent = false;
+
+    await expect(runOnce({ testRunner: 'npm', testRunnerArgs: ['test', '--'] }))
+      .rejects.toThrow(/Cannot run npm without a shell: .*npm-cli\.js was not found/);
+    expect(spawn).not.toHaveBeenCalled();
+  });
 });
 
 describe('RetryHandlerService npx (#1530)', () => {
@@ -233,6 +241,14 @@ describe('RetryHandlerService npx (#1530)', () => {
 });
 
 describe('execute-tests handler npx (#1530)', () => {
+  // The handler accepts only `[A-Za-z0-9_./@-]` paths, so an absolute Windows
+  // path (`C:\\...`) is refused before any runner starts: run from the project
+  // and pass the file relative to the cwd.
+  const originalCwd = process.cwd();
+  beforeEach(() => { process.chdir(root); });
+  afterEach(() => { process.chdir(originalCwd); });
+  const rel = 'x.test.ts';
+
   function handler() {
     const handlers = new Map<string, (task: unknown) => Promise<{ success: boolean; value?: unknown; error?: Error }>>();
     registerTestExecutionHandlers({ registerHandler: (type: string, h: never) => { handlers.set(type, h); } } as never);
@@ -242,7 +258,7 @@ describe('execute-tests handler npx (#1530)', () => {
   it('should_runNodeWithNpxCli_when_win32', async () => {
     runTestRunnerProcess.mockResolvedValue({ status: 1, signal: null, stdout: '', stderr: 'boom' });
 
-    await handler()({ payload: { testFiles: [file] } });
+    await handler()({ payload: { testFiles: [rel] } });
 
     const [command, args, options] = runTestRunnerProcess.mock.calls[0];
     expect(command).toBe(state.node);
@@ -255,7 +271,7 @@ describe('execute-tests handler npx (#1530)', () => {
     state.platform = 'linux';
     runTestRunnerProcess.mockResolvedValue({ status: 1, signal: null, stdout: '', stderr: 'boom' });
 
-    await handler()({ payload: { testFiles: [file] } });
+    await handler()({ payload: { testFiles: [rel] } });
 
     const [command, args] = runTestRunnerProcess.mock.calls[0];
     expect(command).toBe('npx');
@@ -265,7 +281,7 @@ describe('execute-tests handler npx (#1530)', () => {
   it('should_failTheTask_withoutSpawning_when_win32AndNoNpxCli', async () => {
     state.cliPresent = false;
 
-    const result = await handler()({ payload: { testFiles: [file] } });
+    const result = await handler()({ payload: { testFiles: [rel] } });
 
     expect(runTestRunnerProcess).not.toHaveBeenCalled();
     expect(result.success).toBe(false);
