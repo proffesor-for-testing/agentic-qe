@@ -16,7 +16,8 @@ import { createVitestJsonReport } from '../../shared/vitest-json-report.js';
 import { jestExactPathPattern, runnerFilePath } from '../../shared/test-runner-args.js';
 import { testCaseFailureMessage, testCasesFromRunnerReport } from '../../domains/test-execution/services/runner-test-cases.js';
 import { createPytestJunitReport, isPythonTestFile, pytestCommand, pytestRunFromReport, PYTEST_ENV } from '../../shared/pytest-junit-report.js';
-import { runTestRunnerProcess } from '../../shared/test-runner-process.js';
+import { runTestRunnerProcess, type TestRunnerProcessResult } from '../../shared/test-runner-process.js';
+import { npmCliUnavailableError, shellFreeCommand } from '../../shared/npm-cli-invocation.js';
 import { MAX_PAYLOAD_FILE_BYTES, requirePayloadFiles } from '../../shared/io/payload-path-guard.js';
 import { groupByRunnerProject, requireTestRunTargets, runnerFrameworkFor } from '../../shared/test-runner-project.js';
 import { unexecutableReason } from '../../domains/test-generation/gates/gate-verdict.js';
@@ -109,6 +110,17 @@ async function runPytestTests(testFiles: string[], cwd: string): Promise<Result<
 }
 
 /**
+ * `npx <args>` through runTestRunnerProcess: node + npx-cli.js on Windows,
+ * where npx.cmd cannot start without a shell (#1530); a spawn-style ENOENT
+ * result when neither is available.
+ */
+function runNpx(args: string[], options: { cwd: string; timeout: number }): Promise<TestRunnerProcessResult> {
+  const npx = shellFreeCommand('npx', args);
+  if (!npx) return Promise.resolve({ status: null, signal: null, stdout: '', stderr: '', error: npmCliUnavailableError('npx') });
+  return runTestRunnerProcess(npx[0], npx[1], options);
+}
+
+/**
  * Run `testFiles` (paths relative to the process cwd, or absolute) with the
  * runner started in `cwd`.
  */
@@ -117,7 +129,7 @@ async function runProjectTests(testFiles: string[], cwd: string): Promise<Result
   // #1074: run the runner asynchronously so the MCP server keeps serving
   // other requests (task_status, task_cancel, ...) during the test run.
   const options = { cwd, timeout: 120000 };
-  const runJest = () => runTestRunnerProcess('npx', ['jest', ...testFiles.map(file => jestExactPathPattern(file)), '--json'], options);
+  const runJest = () => runNpx(['jest', ...testFiles.map(file => jestExactPathPattern(file)), '--json'], options);
   let runner = 'vitest';
   let execution;
   let output = '';
@@ -132,7 +144,7 @@ async function runProjectTests(testFiles: string[], cwd: string): Promise<Result
     const report = createVitestJsonReport();
     try {
       // #909: absolute paths cannot be read as flags (e.g. a "--watch" entry).
-      execution = await runTestRunnerProcess('npx', ['vitest', 'run', ...testFiles.map(file => runnerFilePath(file)), '--reporter=json', ...report.args], options);
+      execution = await runNpx(['vitest', 'run', ...testFiles.map(file => runnerFilePath(file)), '--reporter=json', ...report.args], options);
       output = execution.error || execution.signal
         ? ''
         : report.read(execution.stdout || '') ?? '';

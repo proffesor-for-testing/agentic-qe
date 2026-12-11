@@ -19,6 +19,7 @@ import { MemoryBackend } from '../../../kernel/interfaces';
 import { TEST_EXECUTION_CONSTANTS, RETRY_CONSTANTS } from '../../constants.js';
 import { toError } from '../../../shared/error-utils.js';
 import { safeJsonParse } from '../../../shared/safe-json.js';
+import { npmCliUnavailableError, shellFreeCommand } from '../../../shared/npm-cli-invocation.js';
 import { secureRandom } from '../../../shared/utils/crypto-random.js';
 import { terminateTestRunner, trackTestRunnerExit } from '../../../shared/test-runner-process.js';
 import { redactFailureText } from './runner-test-cases.js';
@@ -660,7 +661,13 @@ export class RetryHandlerService implements IRetryHandler {
 
       // Note: shell: false (default) to prevent command injection (CWE-78)
       // Arguments are passed as array to avoid shell interpretation
-      const proc = spawn(command, args, {
+      // #1530: `npx` is node + npx-cli.js on Windows (npx.cmd needs a shell).
+      const runnable = shellFreeCommand(command, args);
+      if (!runnable) {
+        settle(reject, new Error(`Failed to execute test runner: ${npmCliUnavailableError(command === 'npm' ? 'npm' : 'npx').message}`));
+        return;
+      }
+      const proc = spawn(runnable[0], runnable[1], {
         cwd,
         detached: process.platform !== 'win32',
         env: { ...process.env, FORCE_COLOR: '0', CI: 'true', ...PYTEST_ENV },
