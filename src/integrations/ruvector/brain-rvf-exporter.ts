@@ -35,6 +35,7 @@ import {
   type MergeResult,
 } from './brain-shared.js';
 import { appendBrainImportWitness } from './brain-import-audit.js';
+import { getActiveEmbeddingSpaceIdentity } from '../../learning/real-embeddings.js';
 import {
   assertNotPoorerThanMirror,
   CODE_INDEX_VECTOR_ID_PREFIX,
@@ -64,7 +65,7 @@ export interface RvfBrainManifest {
     readonly skippedCacheRows?: Readonly<Record<string, number>>;
     /** #1585: the one embedding space whose vectors the HNSW index holds. */
     readonly embeddingSpaceId?: string;
-    /** #1585: stored vectors kept in the kernel but not indexed (other or no space, other dimension). */
+    /** #1585: stored vectors kept in the kernel but not indexed (other or no space, other dimension, rejected by the index). */
     readonly embeddingsLeftOutOfIndex?: number;
   };
   readonly domains: readonly string[];
@@ -113,8 +114,9 @@ export interface RvfBrainExportOptions {
   /** Kernel size ceiling in bytes. Defaults to RVF_MAX_KERNEL_BYTES; lowered only by tests. */
   readonly maxKernelBytes?: number;
   /**
-   * #1585: the embedding space to index. Defaults to the space with the most
-   * stored vectors of the export dimension.
+   * #1585: the embedding space to index. Defaults to the active embedding
+   * space when it has vectors here, otherwise the space with the most stored
+   * vectors of the export dimension.
    */
   readonly embeddingSpaceId?: string;
 }
@@ -142,6 +144,13 @@ function mostCommonSpace(rows: ReadonlyArray<{ space_id: string | null }>): stri
     if (!best || entry[1] > best[1] || (entry[1] === best[1] && entry[0] < best[0])) best = entry;
   }
   return best?.[0];
+}
+
+/** #1585: the active embedding space when it has vectors here, else the most common one. */
+function defaultIndexSpace(rows: ReadonlyArray<{ space_id: string | null }>): string | undefined {
+  const active = getActiveEmbeddingSpaceIdentity()?.spaceId;
+  if (active && rows.some((row) => row.space_id === active)) return active;
+  return mostCommonSpace(rows);
 }
 
 /**
@@ -415,7 +424,7 @@ export function exportBrainToRvf(
       // #1585: nor may two labelled spaces share the index, so one space is
       // indexed and the others stay in the kernel only.
       const indexable = rows.filter((row) => row.embedding && row.dimension === dimension && row.space_id);
-      embeddingSpaceId = options.embeddingSpaceId ?? mostCommonSpace(indexable);
+      embeddingSpaceId = options.embeddingSpaceId ?? defaultIndexSpace(indexable);
       for (const row of indexable) {
         if (row.space_id !== embeddingSpaceId) continue;
         embeddingEntries.push({
@@ -424,7 +433,7 @@ export function exportBrainToRvf(
           metadata: { tableName: 'qe_pattern_embeddings', spaceId: row.space_id },
         });
       }
-      embeddingsLeftOutOfIndex = rows.length - embeddingEntries.length;
+      embeddingsLeftOutOfIndex = rows.length;
     }
 
     // captured_experiences and sona_patterns are still included in the kernel
@@ -437,6 +446,8 @@ export function exportBrainToRvf(
       const result = rvf.ingest(embeddingEntries);
       embeddingCount = result.accepted;
     }
+    // Vectors the index rejected are left out too.
+    embeddingsLeftOutOfIndex -= embeddingCount;
 
     // --- Embed full brain data as kernel ---
     rvf.embedKernel(kernelBuffer);

@@ -29,11 +29,16 @@ const queueId = (expr: string) =>
   `INSERT INTO ${RVF_REINDEX_QUEUE_TABLE} (pattern_id) SELECT ${expr}
      WHERE NOT EXISTS (SELECT 1 FROM ${RVF_REINDEX_QUEUE_TABLE} WHERE pattern_id = ${expr});`;
 
+// #1585 review: the replace trigger queues only a different vector, so
+// INSERT OR REPLACE of identical bytes (SQLitePatternStore re-storing a
+// pattern) adds no delete + re-ingest. Its first body queued any existing id;
+// that version is dropped and replaced. Bump the suffix when a body changes.
 const TRIGGERS: ReadonlyArray<readonly [name: string, sql: string]> = [
   // BEFORE INSERT still sees the row INSERT OR REPLACE is about to replace.
-  ['qe_rvf_reindex_on_replace', `CREATE TRIGGER IF NOT EXISTS qe_rvf_reindex_on_replace
+  ['qe_rvf_reindex_on_replace_v2', `CREATE TRIGGER IF NOT EXISTS qe_rvf_reindex_on_replace_v2
     BEFORE INSERT ON ${EMBEDDINGS_TABLE}
-    WHEN EXISTS (SELECT 1 FROM ${EMBEDDINGS_TABLE} WHERE pattern_id = NEW.pattern_id)
+    WHEN EXISTS (SELECT 1 FROM ${EMBEDDINGS_TABLE}
+                  WHERE pattern_id = NEW.pattern_id AND embedding IS NOT NEW.embedding)
     BEGIN ${queueId('NEW.pattern_id')} END`],
   ['qe_rvf_reindex_on_update', `CREATE TRIGGER IF NOT EXISTS qe_rvf_reindex_on_update
     AFTER UPDATE OF pattern_id, embedding ON ${EMBEDDINGS_TABLE}
@@ -44,6 +49,9 @@ const TRIGGERS: ReadonlyArray<readonly [name: string, sql: string]> = [
     BEGIN ${queueId('OLD.pattern_id')} END`],
 ];
 
+/** Earlier versions of the triggers above, dropped when the current ones are installed. */
+const RETIRED_TRIGGERS: readonly string[] = ['qe_rvf_reindex_on_replace'];
+
 function objectExists(db: SqliteDatabase, type: 'table' | 'trigger', name: string): boolean {
   return db.prepare('SELECT 1 FROM sqlite_master WHERE type = ? AND name = ?').get(type, name) !== undefined;
 }
@@ -51,7 +59,8 @@ function objectExists(db: SqliteDatabase, type: 'table' | 'trigger', name: strin
 function isSchemaComplete(db: SqliteDatabase): boolean {
   if (!objectExists(db, 'table', RVF_REINDEX_QUEUE_TABLE)) return false;
   if (!objectExists(db, 'table', EMBEDDINGS_TABLE)) return true;
-  return TRIGGERS.every(([name]) => objectExists(db, 'trigger', name));
+  return TRIGGERS.every(([name]) => objectExists(db, 'trigger', name))
+    && !RETIRED_TRIGGERS.some((name) => objectExists(db, 'trigger', name));
 }
 
 /**
@@ -72,8 +81,15 @@ export function ensureRvfReindexQueueSchema(db: SqliteDatabase): void {
       queued_at TEXT NOT NULL DEFAULT (datetime('now'))
     )`);
     if (!objectExists(db, 'table', EMBEDDINGS_TABLE)) return;
-    db.exec(`INSERT OR IGNORE INTO ${RVF_REINDEX_QUEUE_TABLE} (pattern_id)
-      SELECT pattern_id FROM ${EMBEDDINGS_TABLE} WHERE model IN ${BACKFILL_MODELS}`);
+    // Seed only when no version of the triggers was installed: a store that
+    // had an earlier version recorded every rewrite already.
+    const hadTriggers = [...TRIGGERS.map(([name]) => name), ...RETIRED_TRIGGERS]
+      .some((name) => objectExists(db, 'trigger', name));
+    if (!hadTriggers) {
+      db.exec(`INSERT OR IGNORE INTO ${RVF_REINDEX_QUEUE_TABLE} (pattern_id)
+        SELECT pattern_id FROM ${EMBEDDINGS_TABLE} WHERE model IN ${BACKFILL_MODELS}`);
+    }
+    for (const name of RETIRED_TRIGGERS) db.exec(`DROP TRIGGER IF EXISTS ${name}`);
     for (const [, sql] of TRIGGERS) db.exec(sql);
   }).immediate();
 }
