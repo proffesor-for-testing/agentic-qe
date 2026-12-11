@@ -150,7 +150,7 @@ export async function checkAndTriggerDream(memoryBackend: MemoryBackend): Promis
           .prepare(
             `SELECT COUNT(*) AS n FROM dream_cycles
              WHERE status = 'running'
-               AND start_time > datetime('now', '-60 seconds')`,
+               AND julianday(start_time) > julianday('now', '-60 seconds')`,
           )
           .get() as { n: number } | undefined;
         if (running && running.n > 0) {

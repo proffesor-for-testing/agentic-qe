@@ -455,7 +455,7 @@ export class CodeIntelligenceIndexProtocol implements ICodeIntelligenceIndexProt
         languages: this.config.languages,
       };
 
-      return codeIntelligence.index(request);
+      return await codeIntelligence.index(request);
     } catch (error) {
       return err(toError(error));
     }
@@ -471,7 +471,7 @@ export class CodeIntelligenceIndexProtocol implements ICodeIntelligenceIndexProt
         return err(new Error('Code intelligence domain not available'));
       }
 
-      return codeIntelligence.analyzeImpact({
+      return await codeIntelligence.analyzeImpact({
         changedFiles,
         depth: 5,
         includeTests: true,
@@ -491,7 +491,7 @@ export class CodeIntelligenceIndexProtocol implements ICodeIntelligenceIndexProt
         return err(new Error('Code intelligence domain not available'));
       }
 
-      return codeIntelligence.mapDependencies({
+      return await codeIntelligence.mapDependencies({
         files,
         direction: 'both',
         depth: 3,

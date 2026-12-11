@@ -115,7 +115,7 @@ export class VitestPhaseExecutor implements PhaseExecutor {
       const result = await this.runVitest(args, phase.timeoutMs);
       const endTime = Date.now();
 
-      return this.parseResult(phase, result, endTime - startTime);
+      return await this.parseResult(phase, result, endTime - startTime);
     } catch (error) {
       const endTime = Date.now();
       return this.createErrorResult(phase, error as Error, endTime - startTime);
