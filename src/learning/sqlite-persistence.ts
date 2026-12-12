@@ -450,7 +450,21 @@ export class SQLitePatternStore {
   private ensureEmbeddingSpaceSchema(): void {
     if (!this.db) throw new Error('Database not initialized');
     ensurePatternEmbeddingSpaceSchema(this.db);
-    ensureRvfReindexQueueSchema(this.db);
+    // #1585: installing the queue and its triggers is a write (the MCP server
+    // runs it in its startup step). Here it may meet a lock held past
+    // busy_timeout; that must not fail the pattern store. Retried on the next
+    // start. Until then the queue reads as empty, and a vector rewrite by a
+    // writer that relies on the triggers is not queued (as before #1585).
+    try {
+      ensureRvfReindexQueueSchema(this.db);
+    } catch (error) {
+      console.warn(`[SQLitePatternStore] RVF re-index queue schema deferred to a later start: ${toErrorMessage(error)}`);
+    }
+  }
+
+  private hasRvfReindexQueue(): boolean {
+    return this.db?.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
+      .get(RVF_REINDEX_QUEUE_TABLE) !== undefined;
   }
 
   private prepareStatements(): void {
@@ -874,6 +888,7 @@ export class SQLitePatternStore {
   getRvfReindexQueue(limit: number): string[] {
     if (!this.db) throw new Error('Database not initialized');
     const cap = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 1000;
+    if (!this.hasRvfReindexQueue()) return [];
     const rows = this.db.prepare(
       `SELECT pattern_id FROM ${RVF_REINDEX_QUEUE_TABLE} ORDER BY queued_at, pattern_id LIMIT ?`,
     ).all(cap) as Array<{ pattern_id: string }>;
@@ -881,7 +896,7 @@ export class SQLitePatternStore {
   }
 
   clearRvfReindexQueue(ids: string[]): void {
-    if (!this.db || ids.length === 0) return;
+    if (!this.db || ids.length === 0 || !this.hasRvfReindexQueue()) return;
     const stmt = this.db.prepare(`DELETE FROM ${RVF_REINDEX_QUEUE_TABLE} WHERE pattern_id = ?`);
     this.db.transaction(() => { for (const id of ids) stmt.run(id); })();
   }
@@ -1454,7 +1469,9 @@ export class SQLitePatternStore {
       // Insert computed embeddings in a sync transaction
       const embeddingTag = method === 'transformer' ? 'transformer-backfill' : 'hash-backfill';
       // #1188: the RVF index may still hold the old vector under this id;
-      // reconcile only adds missing ids, so queue a replace.
+      // reconcile only adds missing ids, so queue a replace. The schema may
+      // have been deferred at initialize (#1585).
+      ensureRvfReindexQueueSchema(this.db!);
       const queueReindex = this.db!.prepare(
         `INSERT OR IGNORE INTO ${RVF_REINDEX_QUEUE_TABLE} (pattern_id) VALUES (?)`,
       );
