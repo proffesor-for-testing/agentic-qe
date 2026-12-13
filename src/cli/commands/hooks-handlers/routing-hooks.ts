@@ -30,6 +30,7 @@ import {
 } from './hooks-shared.js';
 import { deriveTaskType } from '../../../learning/agent-routing.js';
 import { detectQEDomains } from '../../../learning/qe-patterns.js';
+import { sanitizePatternDescription, sanitizePatternName } from '../../../shared/security/untrusted-text.js';
 
 /**
  * Extract a routable task description from a Claude Code hook event JSON
@@ -116,8 +117,10 @@ export function registerRoutingHooks(hooks: Command): void {
             patternCount: routing.patterns.length,
             patterns: routing.patterns.map((pattern) => ({
               id: pattern.id,
-              name: pattern.name,
-              description: pattern.description,
+              // #1611: this JSON reaches the model's context; stored text may
+              // come from an imported pattern file.
+              name: sanitizePatternName(pattern.name),
+              description: sanitizePatternDescription(pattern.description),
               confidence: pattern.confidence,
             })),
             guidance: routing.guidance,

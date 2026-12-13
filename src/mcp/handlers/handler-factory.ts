@@ -29,6 +29,7 @@ import {
   type ToolOutcome,
 } from '../../learning/usage-outcome.js';
 import { redactLogText } from '../../logging/redaction.js';
+import { sanitizePatternDescription, sanitizePatternName } from '../../shared/security/untrusted-text.js';
 
 // ============================================================================
 // Types
@@ -604,8 +605,9 @@ async function searchPatternsForTask(
     return result.value
       .filter(r => r.similarity >= 0.4)
       .map(r => ({
-        name: r.pattern.name,
-        description: r.pattern.description,
+        // #1611: hints reach agent prompts; stored text may come from an import
+        name: sanitizePatternName(r.pattern.name),
+        description: sanitizePatternDescription(r.pattern.description),
         similarity: r.similarity,
         confidence: r.pattern.confidence,
         canReuse: r.canReuse,

@@ -27,6 +27,7 @@ import {
   HOOK_OBSERVED_OUTCOME_BASIS,
   OBSERVED_HOOK_EDIT_SOURCE,
 } from '../../../learning/hook-outcome-provenance.js';
+import { stripUnsafeText } from '../../../shared/security/untrusted-text.js';
 
 /**
  * Register pre-edit and post-edit subcommands on the hooks command.
@@ -59,9 +60,11 @@ export function registerEditingHooks(hooks: Command): void {
           const agentHint = result.routing?.recommendedAgent
             ? `Recommended agent: ${result.routing.recommendedAgent} (${(result.routing.confidence * 100).toFixed(0)}% confidence).`
             : '';
+          // #1611: guidance can carry learned-pattern hints; keep each line
+          // a single clean line before it enters the model's context.
           const contextStr = [
             agentHint,
-            ...guidanceLines.map((g: string) => g),
+            ...guidanceLines.map((g: unknown) => stripUnsafeText(g)),
           ].filter(Boolean).join(' ');
 
           printJson({

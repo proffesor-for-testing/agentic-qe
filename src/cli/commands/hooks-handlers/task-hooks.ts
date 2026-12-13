@@ -34,6 +34,7 @@ import { parseHookPayload, payloadInputString, resolveHookOutcome, type HookPayl
 import { deriveTaskType } from '../../../learning/agent-routing.js';
 import { detectQEDomains } from '../../../learning/qe-patterns.js';
 import { parseNestingProvenance } from './nesting-provenance.js';
+import { sanitizeUntrustedText } from '../../../shared/security/untrusted-text.js';
 import { HOOK_OBSERVED_OUTCOME_BASIS } from '../../../learning/hook-outcome-provenance.js';
 
 // ============================================================================
@@ -359,8 +360,9 @@ export function registerTaskHooks(hooks: Command): void {
             // Nagual cross-project context
             nagualPatterns: nagualPatterns.map((p) => ({
               id: p.id,
-              problem: p.problem,
-              solution: p.solution.slice(0, 400),
+              // #1611: cross-project text is untrusted; one clean line each
+              problem: sanitizeUntrustedText(p.problem, 300),
+              solution: sanitizeUntrustedText(p.solution, 400),
               domain: p.domain,
               reward: p.reward,
             })),

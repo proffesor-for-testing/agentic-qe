@@ -41,6 +41,7 @@ import { createSQLitePatternStore } from '../../learning/sqlite-persistence.js';
 import { getActiveEmbeddingSpaceIdentity } from '../../learning/real-embeddings.js';
 import { inspectEmbeddingSpaceRows } from '../../learning/embedding-space.js';
 import { committedPendingIndexPatternId } from '../../learning/pattern-mutation-error.js';
+import { cleanImportedPatterns, printCleaningSummary } from './learning-import-clean.js';
 import { formatLearningOutcomes, formatPatternSuccessRate } from '../../learning/usage-outcome.js';
 import { OBSERVED_ROUTING_OUTCOME_SQL } from '../../routing/routing-outcomes-migration.js';
 import { OBSERVED_EXPERIENCE_SQL, observedTrajectorySql } from '../../learning/hook-outcome-provenance.js';
@@ -550,13 +551,15 @@ function registerImportCommand(learning: Command): void {
         let skipped = 0;
         let pendingIndex = 0;
         const errors: string[] = [];
+        // #1611: names and descriptions are cleaned and bounded before storage.
+        const cleaning = cleanImportedPatterns(importData.patterns);
 
         if (!options.dryRun) {
           // #1422: only a real import starts the learning system (it writes).
           const reasoningBank = await initializeLearningSystem();
           // #1421: read after start-up, so seeded rows are matched too.
           const targets = readImportTargets(getDbPath());
-          for (const pattern of importData.patterns) {
+          for (const pattern of cleaning.patterns) {
             try {
               const result = await reasoningBank.storePattern({
                 patternType: pattern.patternType, name: pattern.name,
@@ -579,7 +582,7 @@ function registerImportCommand(learning: Command): void {
         }
 
         if (options.json) {
-          printJson({ dryRun: options.dryRun || false, totalPatterns: importData.patterns.length, imported, skipped, pendingIndex, errors, curatedInFile, curatedByFlag: options.curate === true });
+          printJson({ dryRun: options.dryRun || false, totalPatterns: importData.patterns.length, imported, skipped, pendingIndex, errors, curatedInFile, curatedByFlag: options.curate === true, cleaned: cleaning.report });
         } else {
           console.log(chalk.bold('\n📥 Pattern Import\n'));
           console.log(`  Source: ${inputPath}`);
@@ -593,6 +596,7 @@ function registerImportCommand(learning: Command): void {
             if (pendingIndex > 0) console.log(chalk.yellow(`  Vector index pending: ${pendingIndex} (run "aqe learning backfill-embeddings" once an embedder is available)`));
             if (skipped > 0) console.log(chalk.yellow(`  Skipped: ${skipped}`));
           }
+          printCleaningSummary(cleaning.report);
           console.log('');
         }
         return;
@@ -1106,6 +1110,8 @@ function registerImportMergeCommand(learning: Command): void {
 
         let imported = 0, skipped = 0, updated = 0;
         const errors: string[] = [];
+        // #1611: names and descriptions are cleaned and bounded before storage.
+        const cleaning = cleanImportedPatterns(importData.patterns);
         // #1421/#1422: existing rows are read read-only; a real import reads them
         // after start-up, so seeded rows count as existing.
         let existingCount = 0;
@@ -1118,7 +1124,7 @@ function registerImportMergeCommand(learning: Command): void {
         if (!options.dryRun) {
           const reasoningBank = await initializeLearningSystem();
           const targets = existingTargets();
-          for (const pattern of importData.patterns) {
+          for (const pattern of cleaning.patterns) {
             const target = targets.resolve(pattern.name, pattern.patternType, pattern.qeDomain);
             const isDuplicate = target.exists;
             if (isDuplicate && options.skipDuplicates) { skipped++; continue; }
@@ -1135,7 +1141,7 @@ function registerImportMergeCommand(learning: Command): void {
         let wouldImport = 0, wouldSkip = 0, wouldUpdate = 0;
         if (options.dryRun) {
           const targets = existingTargets();
-          for (const pattern of importData.patterns) {
+          for (const pattern of cleaning.patterns) {
             const isDuplicate = targets.resolve(pattern.name, pattern.patternType, pattern.qeDomain).exists;
             if (isDuplicate && options.skipDuplicates) wouldSkip++;
             else if (isDuplicate) wouldUpdate++;
@@ -1144,7 +1150,7 @@ function registerImportMergeCommand(learning: Command): void {
         }
 
         if (options.json) {
-          printJson({ dryRun: options.dryRun || false, importVersion: importData.version, totalPatterns: importData.patterns.length, imported: options.dryRun ? wouldImport : imported, updated: options.dryRun ? wouldUpdate : updated, skipped: options.dryRun ? wouldSkip : skipped, errors: errors.slice(0, 10), curatedInFile, curatedByFlag: options.curate === true });
+          printJson({ dryRun: options.dryRun || false, importVersion: importData.version, totalPatterns: importData.patterns.length, imported: options.dryRun ? wouldImport : imported, updated: options.dryRun ? wouldUpdate : updated, skipped: options.dryRun ? wouldSkip : skipped, errors: errors.slice(0, 10), curatedInFile, curatedByFlag: options.curate === true, cleaned: cleaning.report });
         } else {
           console.log(chalk.bold('\n📥 Learning Data Import (Merge)\n'));
           console.log(`  Source: ${inputPath}`);
@@ -1162,6 +1168,7 @@ function registerImportMergeCommand(learning: Command): void {
             if (skipped > 0) console.log(chalk.yellow(`  Skipped: ${skipped}`));
             if (errors.length > 0) console.log(chalk.red(`  Errors: ${errors.length}`));
           }
+          printCleaningSummary(cleaning.report);
           console.log('');
         }
         return;
