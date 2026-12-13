@@ -1,8 +1,7 @@
 /**
  * qe-browser: batch.js unit tests
  *
- * Tests the M6 pre-validation pass and the dispatch contract. The actual
- * vibium calls are not exercised here — those go through the smoke test.
+ * Tests the pre-validation pass and records dispatch against a stub engine.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -10,6 +9,69 @@ import { createRequire } from 'module';
 
 const require = createRequire(import.meta.url);
 const batch = require('../../../.claude/skills/qe-browser/scripts/batch.js');
+const { runRecordedCli } = require('../../../.claude/skills/qe-browser/fixtures/record-browser-cli.cjs');
+const click = { action: 'click', selector: '#apply' };
+const emptyAssertion = { action: 'assert', checks: [] };
+const clickResponse = { status: 0, stdout: '', stderr: '' };
+
+describe('qe-browser batch CLI', () => {
+  it.each([
+    { name: 'standalone step', steps: [emptyAssertion], flags: [], index: 0 },
+    { name: 'after a valid click', steps: [click, emptyAssertion], flags: [], index: 1 },
+    { name: 'after a valid click with continue-on-failure', steps: [click, emptyAssertion], flags: ['--continue-on-failure'], index: 1 },
+  ])('rejects empty checks $name before any engine call', ({ steps, flags, index }) => {
+    const result = runRecordedCli('batch.js', ['--steps', JSON.stringify(steps), ...flags], { click: clickResponse });
+
+    expect(result.exitCode).toBe(1);
+    expect(result.engineCalls).toEqual([]);
+    expect(result.envelope).toMatchObject({
+      status: 'failed',
+      output: {
+        operation: 'batch',
+        error: `1 step(s) failed pre-validation: step ${index} (assert): checks must contain at least one assertion`,
+      },
+    });
+    expect(result.envelope.output.batch).toBeUndefined();
+  });
+
+  it.each([true, false])('preserves child assertion observations with ok=%s', (ok) => {
+    const checks = [{ kind: 'attribute_equals', selector: '#state', attribute: 'data-state', value: 'applied' }];
+    const steps = [click, { action: 'assert', checks }];
+    const actual = ok ? 'applied' : 'pending';
+    const result = runRecordedCli('batch.js', ['--steps', JSON.stringify(steps)], {
+      click: clickResponse,
+      eval: { status: 0, stdout: JSON.stringify({ ok: true, result: JSON.stringify({ ok, actual }) }) },
+    });
+
+    expect(result.exitCode).toBe(ok ? 0 : 1);
+    expect(result.engineCalls).toEqual(['click', 'eval']);
+    expect(result.envelope.output.batch.passedSteps).toBe(ok ? 2 : 1);
+    if (!ok) {
+      expect(result.envelope.output.batch.failedStep).toMatchObject({ index: 1, action: 'assert' });
+      expect(result.postcondition).toMatchObject({ passed: false, unavailable: false, actual: 'pending' });
+    }
+  });
+
+  it('preserves unavailable telemetry in a delegated assertion failure', () => {
+    const steps = [click, { action: 'assert', checks: [{ kind: 'no_console_errors' }] }];
+    const result = runRecordedCli('batch.js', ['--steps', JSON.stringify(steps)], {
+      click: clickResponse,
+      console: { status: 1, stdout: '', stderr: 'console unavailable' },
+    });
+
+    expect(result.exitCode).toBe(1);
+    expect(result.engineCalls).toEqual(['click', 'console']);
+    expect(result.postcondition).toMatchObject({ passed: false, unavailable: true });
+  });
+
+  it('still runs an action-only plan', () => {
+    const result = runRecordedCli('batch.js', ['--steps', JSON.stringify([click])], { click: clickResponse });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.engineCalls).toEqual(['click']);
+    expect(result.envelope.output.batch.passedSteps).toBe(1);
+  });
+});
 
 describe('qe-browser batch', () => {
   describe('VALID_ACTIONS', () => {
@@ -74,9 +136,8 @@ describe('qe-browser batch', () => {
       expect(err).toMatch(/"checks" must be an array/);
     });
 
-    it('accepts assert with empty checks array', () => {
-      // No checks is a no-op but not an error — keep dispatch consistent.
-      expect(batch.validateStep({ action: 'assert', checks: [] }, 0)).toBeNull();
+    it('flags assert with empty checks array', () => {
+      expect(batch.validateStep(emptyAssertion, 0)).toContain('at least one assertion');
     });
 
     it('flags non-object steps', () => {

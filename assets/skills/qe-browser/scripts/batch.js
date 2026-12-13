@@ -33,6 +33,7 @@ const {
   envelope,
   parseArgs,
   readInlineOrFile,
+  validateCheckList,
   emit,
   fail,
   runOrSkip,
@@ -101,11 +102,11 @@ function validateStep(step, index) {
     case 'storage_restore':
       if (!step.path) return `step ${index} (${a}): missing "path"`;
       break;
-    case 'assert':
-      if (!Array.isArray(step.checks)) {
-        return `step ${index} (assert): "checks" must be an array`;
-      }
+    case 'assert': {
+      const listError = validateCheckList(step.checks, '"checks" must be an array');
+      if (listError) return `step ${index} (assert): ${listError}`;
       break;
+    }
     // wait_load, map, screenshot have no required fields
   }
   return null;

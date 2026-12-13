@@ -4,8 +4,8 @@
  * Purpose: catch regressions where a yaml edit (new test case, new assertion
  * kind, typo in a JSONPath) would silently break `aqe eval run --skill
  * qe-browser`. We load the actual file shipped in .claude/skills/qe-browser/
- * and feed the runner mock stdouts that match each primitive's happy-path
- * JSON envelope.
+ * and feed the runner canned outputs for the original cases. The batch
+ * postcondition cases exercise the skill CLI against a recording stub.
  *
  * This test does NOT invoke Vibium or the fixture server — it verifies the
  * suite is shaped correctly and that passing outputs pass.
@@ -15,6 +15,7 @@ import { describe, it, expect } from 'vitest';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
 import * as yaml from 'yaml';
+import { createRequire } from 'node:module';
 
 import {
   CommandEvalRunner,
@@ -25,6 +26,9 @@ import {
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
 const SKILLS_DIR = path.join(REPO_ROOT, '.claude', 'skills');
 const YAML_PATH = path.join(SKILLS_DIR, 'qe-browser', 'evals', 'qe-browser.yaml');
+const { runRecordedCli } = createRequire(import.meta.url)(
+  '../../../.claude/skills/qe-browser/fixtures/record-browser-cli.cjs'
+);
 
 describe('CommandEvalRunner — qe-browser integration', () => {
   it('the shipped yaml is a valid command-mode suite', () => {
@@ -33,12 +37,18 @@ describe('CommandEvalRunner — qe-browser integration', () => {
     expect(raw.skill).toBe('qe-browser');
     expect(raw.status).toBe('active');
     expect(Array.isArray(raw.test_cases)).toBe(true);
-    // 10 cases: tc001–tc008 minus tc009 (poisoned-page, needs local fixture
-    // server) + tc010–tc011 = 10.
-    expect(raw.test_cases.length).toBe(10);
+    expect(raw.test_cases.length).toBe(15);
+    expect(raw.test_cases.slice(-5).map((test: { id: string }) => test.id)).toEqual([
+      'tc012_batch_click_proves_postcondition',
+      'tc013_batch_click_contradicts_postcondition',
+      'tc014_batch_rejects_empty_assertion_list',
+      'tc015_batch_rejects_omitted_checks_field',
+      'tc016_batch_supports_action_only_plan',
+    ]);
+    expect(raw.test_cases.at(-5).input.command).toBe(raw.test_cases.at(-4).input.command);
   });
 
-  it('passes when every primitive returns its happy-path JSON envelope', async () => {
+  it('matches the expected envelopes for success, contradiction, and invalid plans', async () => {
     // visual-diff is called twice in the yaml (tc006 creates baseline after
     // `rm -rf`, tc007 matches existing baseline). We track call order so the
     // mock returns baseline_created first, then match.
@@ -60,6 +70,22 @@ describe('CommandEvalRunner — qe-browser integration', () => {
       }
       if (cmd.startsWith('vibium ')) return { status: 0, stdout: '', stderr: '' };
       if (cmd.startsWith('rm -rf')) return { status: 0, stdout: '', stderr: '' };
+
+      if (cmd.includes('fixtures/record-browser-cli.cjs')) {
+        const plan = cmd.match(/'(\[[^\r\n]*\])'/)?.[1];
+        if (plan === undefined) throw new Error(`Missing inline plan: ${cmd}`);
+        const args = ['--steps', plan];
+        if (cmd.includes('--continue-on-failure')) args.push('--continue-on-failure');
+        const ok = currentUrl.endsWith('?click=apply');
+        const result = runRecordedCli('batch.js', args, {
+          click: { status: 0, stdout: '', stderr: '' },
+          eval: {
+            status: 0,
+            stdout: JSON.stringify({ ok: true, result: JSON.stringify({ ok, actual: ok ? 'applied' : 'pending' }) }),
+          },
+        });
+        return { status: result.exitCode, stdout: JSON.stringify(result), stderr: '' };
+      }
 
       if (cmd.includes('scripts/assert.js')) {
         const intentionalFail = cmd.includes('this-does-not-exist');
@@ -174,11 +200,7 @@ describe('CommandEvalRunner — qe-browser integration', () => {
       console.error(`[FAIL] ${f.testId}: ${JSON.stringify(f.failures)}`);
     }
 
-    // yaml has 10 cases after tc009 (poisoned-page) was dropped — it needs
-    // a local fixture server out of band which is intentionally outside
-    // CommandEvalRunner's scope. The yaml covers tc001–tc008 (minus 009) +
-    // tc010–tc011 = 10 cases.
-    expect(result.totalTests).toBe(10);
+    expect(result.totalTests).toBe(15);
     expect(result.passed).toBe(true);
     expect(result.passedTests).toBe(result.totalTests);
     expect(result.criticalPassed).toBe(true);
