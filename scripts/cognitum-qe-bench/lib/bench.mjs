@@ -88,10 +88,11 @@ export async function runBench(opts) {
   report.spend = ledger.close(reconciled);
   if (!reconciled.ok) report.notes.push(`spend ledger does NOT reconcile with the rows: ${JSON.stringify(reconciled)}`);
   report.overall = {
-    totalCostUsd: s.totalUsd, knownCostUsd: s.knownUsd, unpricedCalls: s.unpricedCalls, costComplete: s.complete,
+    totalCostUsd: s.totalUsd, knownCostUsd: s.knownUsd, unpricedCalls: s.unpricedCalls, timedOutCalls: s.timedOutCalls, costComplete: s.complete,
     // aborted whenever dispatch was stopped, whichever call (candidate, escalation, grader) was refused.
     aborted: aborted || s.stopReason != null, stopReason: s.stopReason, cap: s.cap, overrunUsd: s.overrunUsd,
   };
+  if (s.timedOutCalls) report.notes.push(`${s.timedOutCalls} call(s) timed out before a complete response (unpriced: the provider may still bill them)`);
   if (s.stopReason) report.notes.push(`dispatch stopped: ${s.stopReason} — ${s.stopDetail}`);
   if (s.overrunUsd) report.notes.push(`known spend $${s.knownUsd} overran the $${s.cap} cap by $${s.overrunUsd} (a call's price is only known after it returns)`);
   if (!s.complete) report.notes.push(`${s.unpricedCalls} call(s) had no price receipt: total cost unknown, known subtotal $${s.knownUsd}`);
@@ -166,19 +167,23 @@ async function finalize(ctx, task, sample, calls, escalated, refusedEscalation =
   const last = calls[calls.length - 1];
   for (const c of calls) if (c.resolvedModel) ctx.resolved[c.tier] = c.resolvedModel;
   const graderCalls = [];
-  let graderRefused = null;
+  let graderRefused = null, graderTimedOut = null;
   // A model-backed grader is billed through the same ledger, attributed to the row as evaluation spend.
   const judge = async (m) => {
     const { res, pub } = await ctx.ledger.dispatch({ ...ctx.where, role: 'grader', tier: 'high', messages: m, maxTokens: 1024 },
       () => ctx.client.complete({ key: ctx.keys.judge, tier: 'high', messages: m }));
     if (pub) graderCalls.push(pub);
     if (res.refused) graderRefused = graderRefused ?? res.budgetStop;
+    if (res.timedOut) graderTimedOut = graderTimedOut ?? res.error;
     return res;
   };
   let graded;
   if (refusedEscalation) {
     graded = { scored: false, reason: UNAVAILABLE.budgetStop, pass: null, provenance: task.oracleType,
       detail: `escalation refused before dispatch: ${refusedEscalation.budgetStop}` };
+  } else if (!last.ok && last.timedOut) {
+    // #1608: no verdict on a completion that never arrived; its cost stays unknown.
+    graded = { scored: false, reason: UNAVAILABLE.callTimeout, pass: null, detail: `model call ${last.error}`, provenance: task.oracleType };
   } else if (!last.ok) {
     graded = { scored: false, reason: UNAVAILABLE.modelCallFailed, pass: null, detail: `model call failed: ${last.error || 'unknown'}`, provenance: task.oracleType };
   } else if (ctx.mock) {
@@ -194,7 +199,11 @@ async function finalize(ctx, task, sample, calls, escalated, refusedEscalation =
   }
   // #1525: a grader call refused by the budget leaves the judgment incomplete,
   // whatever the grader made of the refusal: budget_stop, never a verdict.
-  if (graderRefused) {
+  // #1608: a grader call that timed out leaves the judgment incomplete too; it
+  // is the root cause when a later grader call is then refused (unknown allowance).
+  if (graderTimedOut) {
+    graded = { ...graded, scored: false, reason: UNAVAILABLE.callTimeout, detail: `grader call ${graderTimedOut}` };
+  } else if (graderRefused) {
     graded = { ...graded, scored: false, reason: UNAVAILABLE.budgetStop, detail: `grader call refused before dispatch: ${graderRefused}` };
   }
   // A grader marks infrastructure-only evidence scored:false (or ran:false for the judge).

@@ -7,7 +7,9 @@
 // finite price (an explicit billed zero counts). A successful response without a
 // price is `missing`; a failed response without one is `failed`; a price that
 // is not a finite, non-negative number (negative, NaN, Infinity) is `invalid`.
-// All three keep `priceUsd: null` and count as unpriced: the known subtotal stays visible, the
+// A call cut off by the client deadline (#1608) is `timeout`: the request may
+// have reached the provider and been billed, so its price is unknown.
+// All four keep `priceUsd: null` and count as unpriced: the known subtotal stays visible, the
 // total does not exist.
 //
 // Admission, when enforcement is on and the cap is finite, refuses a call when:
@@ -25,7 +27,7 @@
 // a post-response cap (its price is only known afterwards); the overrun is
 // reported, and the key's server-side subscription cap is the hard ceiling.
 
-export const RECEIPT = Object.freeze({ priced: 'priced', missing: 'missing', failed: 'failed', invalid: 'invalid' });
+export const RECEIPT = Object.freeze({ priced: 'priced', missing: 'missing', failed: 'failed', invalid: 'invalid', timeout: 'timeout' });
 export const STOP = Object.freeze({ allowanceUnknown: 'allowance_unknown', capReached: 'cap_reached', wouldExceed: 'cap_would_exceed' });
 
 const r6 = (x) => (x == null ? null : Math.round(x * 1e6) / 1e6);
@@ -33,6 +35,7 @@ const num = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
 
 /** Classify a completion result's receipt. */
 export function receiptOf(res) {
+  if (res?.timedOut) return { receipt: RECEIPT.timeout, priceUsd: null };
   const raw = res?.priceUsd;
   if (raw != null && res?.costSource !== 'missing') {
     // A negative price would lower known spend and widen the allowance: never trust it.
@@ -58,7 +61,7 @@ export function reconcile({ ledgerCalls, ledgerKnownUsd, rowCalls, rowsKnownUsd 
  */
 export function createLedger({ cap = Infinity, enforce = true, runId = null, estimateCallUsd = null, onEntry = null } = {}) {
   const entries = [];
-  let knownUsd = 0, unpricedCalls = 0, calls = 0, refused = 0, dispatched = 0, stop = null;
+  let knownUsd = 0, unpricedCalls = 0, timedOutCalls = 0, calls = 0, refused = 0, dispatched = 0, stop = null;
   const capped = enforce && Number.isFinite(cap);
 
   function push(entry) {
@@ -89,6 +92,7 @@ export function createLedger({ cap = Infinity, enforce = true, runId = null, est
     const { receipt, priceUsd } = receiptOf(res);
     calls += 1;
     if (priceUsd == null) unpricedCalls += 1; else knownUsd += priceUsd;
+    if (receipt === RECEIPT.timeout) timedOutCalls += 1;
     const pub = {
       role: call.role, tier: call.tier, ok: !!res?.ok, model: res?.resolvedModel ?? null, requestId: res?.requestId ?? null,
       promptTokens: num(res?.promptTokens), completionTokens: num(res?.completionTokens), priceUsd, receipt,
@@ -113,7 +117,7 @@ export function createLedger({ cap = Infinity, enforce = true, runId = null, est
     const complete = unpricedCalls === 0;
     return {
       runId, cap: Number.isFinite(cap) ? cap : null, enforced: capped,
-      dispatched, calls, inFlight: dispatched - calls, refused, knownUsd: r6(knownUsd), unpricedCalls, complete, totalUsd: complete ? r6(knownUsd) : null,
+      dispatched, calls, inFlight: dispatched - calls, refused, knownUsd: r6(knownUsd), unpricedCalls, timedOutCalls, complete, totalUsd: complete ? r6(knownUsd) : null,
       overrunUsd: capped ? r6(Math.max(0, knownUsd - cap)) : null,
       stopReason: stop?.reason ?? null, stopDetail: stop?.detail ?? null,
     };

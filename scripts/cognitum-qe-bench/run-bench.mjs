@@ -20,7 +20,8 @@
 //   --live             real api.cognitum.one calls. Without --confirm: projection only.
 //   --live --confirm   REAL run. Gated by --max-cost and AQE_MAX_BUDGET_USD (the lower
 //                      wins); aborts pre-flight if the projection exceeds the cap, and
-//                      checks the cap again BEFORE every call (#1525).
+//                      checks the cap again BEFORE every call (#1525). Every call
+//                      has a deadline (--call-timeout, default 120000 ms, #1608).
 //
 // Cost is ground truth from each receipt's x_cognitum.price_usd (never estimated
 // on a live run; a missing receipt stays unknown, never $0). Projections use
@@ -33,7 +34,7 @@ import { fileURLToPath } from 'node:url';
 import { selectTasks } from './corpus/index.mjs';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { makeClient } from './lib/cognitum.mjs';
+import { makeClient, DEFAULT_CALL_TIMEOUT_MS, MAX_CALL_TIMEOUT_MS, isValidCallTimeout } from './lib/cognitum.mjs';
 import { runBench } from './lib/bench.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -63,7 +64,7 @@ const argv = process.argv.slice(2);
 // ignore, e.g. leaving the default $5 cap under `--max-cost=0.6`), a value flag
 // without a value, or a stray positional argument refuses to start.
 const BOOL_FLAGS = new Set(['--mock', '--live', '--confirm', '--keep-completions', '--no-call-estimate']);
-const VALUE_FLAGS = new Set(['--max-cost', '--escalate-bar', '--bar', '--samples', '--policies', '--out', '--tasks']);
+const VALUE_FLAGS = new Set(['--max-cost', '--escalate-bar', '--bar', '--samples', '--policies', '--out', '--tasks', '--call-timeout']);
 function validateArgv() {
   const fail = (msg) => { console.error(`✗ ABORT: ${msg}. Refusing to start.`); process.exit(1); };
   for (let i = 0; i < argv.length; i++) {
@@ -112,6 +113,21 @@ const ENV_CAP = parseCap(process.env.AQE_MAX_BUDGET_USD, 'AQE_MAX_BUDGET_USD');
 const MAX_COST = ENV_CAP == null ? CLI_CAP : Math.min(CLI_CAP, ENV_CAP);
 const CAP_SOURCE = ENV_CAP != null && ENV_CAP <= CLI_CAP ? 'AQE_MAX_BUDGET_USD' : '--max-cost';
 const CAP_LABEL = `$${MAX_COST} (${CAP_SOURCE})`;
+// #1608: the deadline for one provider call, in whole milliseconds (request,
+// headers and body). Anything else (0, negative, fractional, `30s`, beyond the
+// largest Node timer) refuses to start rather than running without a deadline.
+function parseCallTimeout() {
+  const i = argv.indexOf('--call-timeout');
+  if (i < 0) return DEFAULT_CALL_TIMEOUT_MS;
+  const raw = argv[i + 1]; // presence of a value is checked by validateArgv()
+  const n = /^\d+$/.test(raw) ? Number(raw) : NaN;
+  if (!isValidCallTimeout(n)) {
+    console.error(`✗ ABORT: --call-timeout must be a whole number of milliseconds from 1 to ${MAX_CALL_TIMEOUT_MS} (got ${JSON.stringify(String(raw).slice(0, 40))}). Refusing to start.`);
+    process.exit(1);
+  }
+  return n;
+}
+const CALL_TIMEOUT_MS = parseCallTimeout();
 const CALL_ESTIMATE = !flag('--no-call-estimate'); // pre-call worst-case estimate (#1525); off = post-response cap only
 const ESCALATE_BAR = Number(opt('--escalate-bar', '0.7')); // P3 escalates below this self-confidence
 const QUALITY_BAR = Number(opt('--bar', '0.8'));            // "clears the bar" for the Pareto pick
@@ -128,7 +144,7 @@ const JUDGE_KEY = process.env.COG_QE_BENCH_JUDGE_KEY || '';
 // receipt). Order-of-magnitude; deliberately high so projections don't under-call.
 const PROJ_PRICE = { low: { in: 0.15, out: 0.6 }, mid: { in: 0.6, out: 2.4 }, high: { in: 3, out: 15 } };
 
-const client = makeClient({ mock: MOCK });
+const client = makeClient({ mock: MOCK, callTimeoutMs: CALL_TIMEOUT_MS });
 
 // Conservative cost of ONE call, for the pre-dispatch cap check (#1525): about
 // two characters per prompt token and the full maxTokens completion, at the
@@ -167,7 +183,7 @@ async function main() {
   log(`=== Cognitum QE cost-Pareto benchmark · mode=${mode} · policies=${POLICIES.join(',')} · tasks=${tasks.map((t) => t.id).join(',')} ===`);
 
   const proj = projectCost();
-  log(`projected: ${proj.calls} calls · ~$${proj.usd.toFixed(4)} (conservative upper bound, P3 all-escalate, before fixture qualification) · cap ${CAP_LABEL}`);
+  log(`projected: ${proj.calls} calls · ~$${proj.usd.toFixed(4)} (conservative upper bound, P3 all-escalate, before fixture qualification) · cap ${CAP_LABEL} · call timeout ${CALL_TIMEOUT_MS} ms`);
 
   if (mode === 'projection') {
     log(proj.usd <= MAX_COST ? `✓ fits under the cap ${CAP_LABEL}. Re-run with --live --confirm to spend.` : `✗ EXCEEDS the cap ${CAP_LABEL}. Lower --samples or raise ${CAP_SOURCE}.`);
@@ -208,6 +224,7 @@ function printSpend(s, ledgerPath) {
   const total = s.complete ? fmt$(s.totalUsd) : `unknown (known $${s.knownUsd}, ${s.unpricedCalls} unpriced call(s))`;
   log(`\nspend: ${s.calls} call(s) · total ${total} · cap ${s.cap == null ? 'none' : CAP_LABEL}${s.enforced ? '' : ' (not enforced in this mode)'}${CALL_ESTIMATE ? '' : ' · pre-call estimate OFF'}`);
   if (s.stopReason) log(`  dispatch stopped: ${s.stopReason} — ${s.stopDetail} (${s.refused} call(s) refused)`);
+  if (s.timedOutCalls) log(`  timed out: ${s.timedOutCalls} call(s) got no complete response within ${CALL_TIMEOUT_MS} ms (unpriced: the provider may still bill them)`);
   if (s.overrunUsd) log(`  cap overrun: $${s.overrunUsd} (a call's price is only known after it returns)`);
   log(`  ledger ${ledgerPath} · reconciled ${s.reconciled.ok ? 'ok' : `MISMATCH ${JSON.stringify(s.reconciled)}`}`);
 }
