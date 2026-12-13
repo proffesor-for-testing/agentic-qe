@@ -236,6 +236,9 @@ const UPSERT_CONTEXT_SQL = `CASE
   THEN json_set(excluded.context_json, '$.curation', json_extract(qe_patterns.context_json, '$.curation'))
   ELSE excluded.context_json END`;
 
+/** #1585: warn once per process when the re-index queue schema is deferred (several stores may open). */
+let rvfQueueDeferralWarned = false;
+
 /**
  * SQLite-based pattern persistence
  */
@@ -452,13 +455,17 @@ export class SQLitePatternStore {
     ensurePatternEmbeddingSpaceSchema(this.db);
     // #1585: installing the queue and its triggers is a write (the MCP server
     // runs it in its startup step). Here it may meet a lock held past
-    // busy_timeout; that must not fail the pattern store. Retried on the next
-    // start. Until then the queue reads as empty, and a vector rewrite by a
+    // busy_timeout, or a read-only database file; neither may fail the
+    // pattern store. Retried on the next start. Until then the queue reads
+    // as empty, and a vector rewrite by a
     // writer that relies on the triggers is not queued (as before #1585).
     try {
       ensureRvfReindexQueueSchema(this.db);
     } catch (error) {
-      console.warn(`[SQLitePatternStore] RVF re-index queue schema deferred to a later start: ${toErrorMessage(error)}`);
+      if (!rvfQueueDeferralWarned) {
+        rvfQueueDeferralWarned = true;
+        console.warn(`[SQLitePatternStore] RVF re-index queue schema deferred to a later start: ${toErrorMessage(error)}`);
+      }
     }
   }
 

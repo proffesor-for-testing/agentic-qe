@@ -7,7 +7,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSQLitePatternStore, type SQLitePatternStore } from '../../../src/learning/sqlite-persistence.js';
@@ -60,6 +60,7 @@ describe('re-index queue schema under a held write lock (#1585 F4)', () => {
     store = null;
     if (holder) { holder.exec('ROLLBACK'); holder.close(); holder = null; }
     vi.restoreAllMocks();
+    chmodSync(dbPath, 0o644);
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -86,5 +87,25 @@ describe('re-index queue schema under a held write lock (#1585 F4)', () => {
     expect(schemaObjects()).toEqual([
       'qe_rvf_reindex_on_delete', 'qe_rvf_reindex_on_replace_v2', 'qe_rvf_reindex_on_update', RVF_REINDEX_QUEUE_TABLE,
     ]);
+  }, 30_000);
+
+  // chmod does not stop root, so the file would still be writable there.
+  it.skipIf(process.getuid?.() === 0)('a read-only database: stores open, nothing is written, and the deferral is warned once', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    chmodSync(dbPath, 0o444);
+    // A fresh module: the warn-once flag is per process.
+    vi.resetModules();
+    const fresh = await import('../../../src/learning/sqlite-persistence.js');
+
+    const stores = [fresh.createSQLitePatternStore({ dbPath, useUnified: false }), fresh.createSQLitePatternStore({ dbPath, useUnified: false })];
+    try {
+      for (const s of stores) await expect(s.initialize()).resolves.toBeUndefined();
+      expect(stores[0].getPattern('p1')).toBeTruthy();
+      expect(stores[0].getRvfReindexQueue(10)).toEqual([]);
+    } finally {
+      for (const s of stores) s.close();
+    }
+    expect(warn.mock.calls.filter((c) => String(c[0]).includes('re-index queue'))).toHaveLength(1);
+    expect(schemaObjects()).toEqual([]);
   }, 30_000);
 });
