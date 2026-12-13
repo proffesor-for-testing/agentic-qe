@@ -199,7 +199,7 @@ function dispatch(step) {
     case 'assert': {
       // Delegate to assert.js in the same directory.
       const assertScript = path.resolve(__dirname, 'assert.js');
-      const checks = JSON.stringify(step.checks || []);
+      const checks = JSON.stringify(step.checks);
       const res = spawnSync('node', [assertScript, '--checks', checks], {
         encoding: 'utf8',
         maxBuffer: 16 * 1024 * 1024,
