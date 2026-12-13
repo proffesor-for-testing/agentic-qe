@@ -97,12 +97,12 @@ uncapped. Abort and spend messages name the source of the effective cap.
 
 Per-task tables (scored/qualified, pass%, $/task, $/quality, escalation%,
 latency) + the Pareto pick, then a machine-readable payload after
-`===BENCH_JSON===` and a `schemaVersion: cognitum-qe.v4` run-record written to
+`===BENCH_JSON===` and a `schemaVersion: cognitum-qe.v5` run-record written to
 `docs/benchmarks/runs/`, with its spend ledger next to it
 (`<run>.ledger.jsonl`). The schema mirrors ruflo's `docs/benchmarks/` shape so
 runs drop straight into that analysis.
 
-Every v4 record carries its evidence (#1522, #1529, #1525):
+Every v5 record carries its evidence (#1522, #1529, #1525, #1616):
 
 - `benchmarkRevision` (git HEAD), `graders.mutation` (the test-generation grader
   revision, `mutation-identity-lifecycle.v3`) and, per task, `fixture.hash` plus a content
@@ -125,6 +125,14 @@ Every v4 record carries its evidence (#1522, #1529, #1525):
   that is `null` when unknown; rows, policies and `overall` keep a known
   subtotal next to a total that is `null` when any call is unpriced. `spend`
   holds the ledger summary, see below.
+- `replayContract` (per task, `version: "cognitum-qe.replay.v1"`): what an
+  offline regrade must replay to stay comparable with this run — the
+  `qualityBar`, the `policies`, the `assignedIds` and `qualifiedIds`, the
+  content hash of every assigned fixture (`fixtureHashes`) and of the whole
+  corpus (`fixtureSetHash`), a fingerprint of every completion the run graded
+  (`completions[policy][sampleId]`, recorded with or without
+  `--keep-completions`), the `sourceRevision` and the `scorer` identity
+  (`{ id, passBar }`). See the regrade section below.
 
 `lib/report.mjs` `readReport()` still reads archived `cognitum-qe.v1` records,
 flagged `legacy: true`: their fixtures were not qualified and their
@@ -133,7 +141,9 @@ with `graders.mutation: "index-name"` and a note: their test-generation kills
 used the pre-#1529 join, so regrade the completions before comparing.
 Archived `cognitum-qe.v2` and `cognitum-qe.v3` records also get a note that they
 stored a missing price receipt as $0, so their cost totals and cheapest-policy
-picks may be wrong.
+picks may be wrong. `cognitum-qe.v4` records read as they are, with a note that
+they carry no replay contract: a regrade derives it from their fixture hashes,
+counts and quality bar.
 
 ## Cost accounting and the spend ledger (#1525)
 
@@ -353,6 +363,7 @@ index+name join with the identity join on the same child executions:
 ```bash
 node scripts/cognitum-qe-bench/regrade.mjs                    # built-in frozen set
 node scripts/cognitum-qe-bench/regrade.mjs --report run.json  # a run made with --keep-completions
+node scripts/cognitum-qe-bench/regrade.mjs --report run.json --exploratory  # replay a drifted run anyway
 ```
 
 It prints changed dispositions, scored rows, the qualified-mutant denominators
@@ -375,6 +386,45 @@ receipt as $0, so its row costs are read as unpriced lower bounds
 warning on stderr; no cheapest policy is named from them. `paretoPick` itself
 returns `inconclusive` with no policy when a policy has two scored rows for one
 sample.
+
+**A `--report` is replayed under the run's own comparison contract (#1616).**
+The regrade reads the record's `replayContract` (v5), or derives one from a v4
+record's quality bar, per-sample fixture hashes, excluded and control lists and
+qualified count, and checks that they add up. Before any completion executes it
+checks, with the current qualification routine, that every recorded qualified
+fixture still exists (`fixture_missing`), has the recorded content hash
+(`fixture_hash_mismatch`) and still qualifies (`fixture_not_qualified`), and
+that each stored completion matches its recorded fingerprint
+(`completion_fingerprint_mismatch`). Then:
+
+- `comparison.status: "verified"`: the replay runs on the recorded qualified
+  set with the recorded quality bar and pass bar. The recorded set is the
+  denominator. A completion missing from the record reduces support and is
+  listed in `summary.missingCompletions`, but stays in the denominator. A policy
+  with no completions keeps its place with zero support. `summary.pick.recorded`
+  is the run's own pick, next to the replayed `legacy` and `current` ones.
+- `drifted` (fixture evidence changed) or `inconsistent` (metadata that does
+  not add up, a row outside the recorded set, an edited completion): exit 3
+  and a JSON `{ status: "contract_mismatch", comparison }` with the
+  diagnostics. Nothing is executed and no pick is made.
+- `unverified` (a record without the metadata): the rows are replayed on
+  today's corpus for per-row diagnostics. Both picks are
+  `{ status: "withheld", policy: null }`.
+- `--exploratory` replays a drifted, inconsistent or unverified record on the
+  effective contract: the recorded fixtures that still exist and qualify, or
+  today's corpus when nothing was recorded. It shows `comparison.recorded`
+  next to `comparison.effective`. Its picks have `status: "exploratory"` (the
+  computed one is in `computedStatus`) and `comparable: false`. They are never
+  a comparable decision.
+
+`comparison.effective.scorers` names the recorded scorer next to the legacy
+and current joins, and `rescoring` is true when the recorded scorer differs
+from the current one. Both joins grade the same identified rows. A replay
+re-executes the stored completions on today's harness: it compares scoring
+rules over the same evidence (`comparison.kind: "rescore-same-evidence"`). It
+does not reproduce the historical runtime. A `--completions` file or the
+built-in set has no recorded run behind it: `comparison.status: "ad_hoc"`, on
+today's corpus at the 0.8 bar.
 
 ## Tasks (v1)
 

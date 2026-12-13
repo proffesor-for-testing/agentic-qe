@@ -11,7 +11,7 @@
 // v1 seed set: 5 pure functions, each with 4 mutants spanning the standard
 // operators (arithmetic swap, boundary, off-by-one, return alteration). Since
 // #1522 every fixture is QUALIFIED by execution before any model call.
-import { gradeByMutationScore } from '../lib/grade.mjs';
+import { gradeByMutationScore, MUTATION_GRADER_REVISION } from '../lib/grade.mjs';
 import { qualifyMutationFixture, contentHash } from '../lib/qualify.mjs';
 
 // Each fixture carries (#1522 P0):
@@ -79,6 +79,9 @@ export const FIXTURES = [
   },
 ];
 
+// A suite passes at mutation score >= 0.6 (Stryker's low band).
+const PASS_BAR = 0.6;
+
 export function makeTestGenerationTask(fixtures = FIXTURES) {
   return {
     id: 'test-generation',
@@ -88,6 +91,8 @@ export function makeTestGenerationTask(fixtures = FIXTURES) {
     // The model only ever sees `impl`; reference suites and witnesses stay grader-side.
     samples: fixtures.map((f) => ({ id: f.id, impl: f.impl })),
     fixtureHash: contentHash(fixtures),
+    // Scorer identity, persisted in the run's replay contract (#1616).
+    scorer: { id: MUTATION_GRADER_REVISION, passBar: PASS_BAR },
     qualify(samples, opts) {
       const ids = new Set(samples.map((s) => s.id));
       return fixtures.filter((f) => ids.has(f.id)).map((f) => {
@@ -102,7 +107,7 @@ export function makeTestGenerationTask(fixtures = FIXTURES) {
       ];
     },
     async grade(sample, output) {
-      return gradeByMutationScore({ testCode: output, correctImpl: sample.impl, mutants: sample.mutants, bar: 0.6 });
+      return gradeByMutationScore({ testCode: output, correctImpl: sample.impl, mutants: sample.mutants, bar: PASS_BAR });
     },
   };
 }

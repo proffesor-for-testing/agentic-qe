@@ -28,9 +28,18 @@
 // summary, reconciliation and entries) and `overall` gains the stop reason and
 // cap overrun. v3 records stay readable with a note: they stored a missing
 // receipt as $0, so their cost comparisons may be wrong.
-export const SCHEMA_VERSION = 'cognitum-qe.v4';
+//
+// cognitum-qe.v5 (#1616) adds a versioned `replayContract` to every task entry
+// (lib/replay.mjs): the quality bar, the policies, the assigned and qualified
+// fixture IDs with their content hashes, a fingerprint of every completion, the
+// source revision and the scorer identity, so an offline regrade can replay the
+// run on the same population and bar. v4 records stay readable as they are; a
+// regrade derives their contract from the fixture hashes and counts they carry.
+export const SCHEMA_VERSION = 'cognitum-qe.v5';
 export const LEGACY_SCHEMA_VERSIONS = Object.freeze(['cognitum-qe.v1']);
 export const PRIOR_SCHEMA_VERSIONS = Object.freeze(['cognitum-qe.v2', 'cognitum-qe.v3']);
+/** Versions whose costs keep unknown receipts unknown (#1525). */
+export const COST_TRUSTED_SCHEMA_VERSIONS = Object.freeze(['cognitum-qe.v4', SCHEMA_VERSION]);
 const INDEX_NAME_SCHEMA_VERSIONS = Object.freeze(['cognitum-qe.v2']);
 export const INDEX_NAME_JOIN = 'index-name';
 
@@ -157,6 +166,9 @@ export function paretoPick(perPolicy, bar) {
 export function readReport(report) {
   const v = report?.schemaVersion;
   if (v === SCHEMA_VERSION) return { ...report, legacy: false };
+  if (v === 'cognitum-qe.v4') {
+    return { ...report, legacy: false, notes: [...(report.notes || []), `${v} record: no replay contract was persisted (#1616); a regrade derives it from the recorded fixture hashes, counts and quality bar.`] };
+  }
   if (PRIOR_SCHEMA_VERSIONS.includes(v)) {
     const costNote = `${v} record: a call without a price receipt was stored as $0 and the cap was only checked between samples (#1525). Its cost totals and cheapest-policy picks may be wrong; quality verdicts are unaffected.`;
     if (!INDEX_NAME_SCHEMA_VERSIONS.includes(v)) return { ...report, legacy: false, notes: [...(report.notes || []), costNote] };
