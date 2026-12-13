@@ -248,4 +248,139 @@ describe('QualityDaemon', () => {
     expect(daemon.testSuggester).toBeDefined();
     expect(daemon.nightlyConsolidation).toBeDefined();
   });
+
+  // -------------------------------------------------------------------------
+  // CI monitoring (#1609, #1610)
+  // -------------------------------------------------------------------------
+
+  describe('CI monitoring', () => {
+    type Report = Awaited<ReturnType<QualityDaemon['ciMonitor']['check']>>;
+
+    function report(overrides: Partial<Report>): Report {
+      return {
+        timestamp: Date.now(),
+        workflows: [],
+        failingWorkflows: 0,
+        flakyWorkflows: [],
+        healthScore: 100,
+        dataStatus: 'ok',
+        transitions: [],
+        consecutiveFetchFailures: 0,
+        fetchFailureAlert: false,
+        ...overrides,
+      };
+    }
+
+    function sentOfType(sendSpy: ReturnType<typeof vi.spyOn>, type: string): unknown[] {
+      return sendSpy.mock.calls.map((c) => c[0] as { type: string }).filter((n) => n.type === type);
+    }
+
+    it('reports CI health as unknown before the first check, not 100', () => {
+      const status = daemon.getStatus();
+      expect(status.ciHealth).toBeNull();
+      expect(status.ciHealthReason).toBe('not checked yet');
+    });
+
+    it('sends one flaky_detected per pass-to-fail transition, not one per poll', async () => {
+      const sendSpy = vi.spyOn(daemon.notificationService, 'send');
+      const failing = report({ healthScore: 0, flakyWorkflows: ['Tests'], failingWorkflows: 1 });
+      vi.spyOn(daemon.ciMonitor, 'check')
+        .mockResolvedValueOnce(report({ flakyWorkflows: [] }))
+        .mockResolvedValueOnce({ ...failing, transitions: [{ workflowName: 'Tests', kind: 'failing', runId: 7, conclusion: 'failure' }] })
+        .mockResolvedValue(failing);
+
+      await daemon.start(memory);
+      await vi.advanceTimersByTimeAsync(2600); // ~5 CI polls at 500ms
+
+      expect(vi.mocked(daemon.ciMonitor.check).mock.calls.length).toBeGreaterThanOrEqual(4);
+      expect(sentOfType(sendSpy, 'flaky_detected')).toHaveLength(1);
+      expect(sentOfType(sendSpy, 'flaky_detected')[0]).toMatchObject({ metadata: { workflows: ['Tests'] } });
+    });
+
+    it('sends a ci_recovered notice when a workflow recovers', async () => {
+      const sendSpy = vi.spyOn(daemon.notificationService, 'send');
+      vi.spyOn(daemon.ciMonitor, 'check')
+        .mockResolvedValueOnce(report({ transitions: [{ workflowName: 'Tests', kind: 'recovered', runId: 9, conclusion: 'success' }] }))
+        .mockResolvedValue(report({}));
+
+      await daemon.start(memory);
+      await vi.advanceTimersByTimeAsync(1100);
+
+      expect(sentOfType(sendSpy, 'ci_recovered')).toEqual([
+        expect.objectContaining({ severity: 'info', metadata: expect.objectContaining({ workflows: ['Tests'] }) }),
+      ]);
+      expect(sentOfType(sendSpy, 'flaky_detected')).toHaveLength(0);
+    });
+
+    it('keeps CI health unknown with the reason when gh cannot be reached', async () => {
+      const unavailable = report({
+        healthScore: null,
+        dataStatus: 'unavailable',
+        unavailable: { reason: 'gh_missing', detail: 'gh CLI not found on PATH' },
+        consecutiveFetchFailures: 1,
+      });
+      vi.spyOn(daemon.ciMonitor, 'check').mockResolvedValue(unavailable);
+
+      await daemon.start(memory);
+      await vi.advanceTimersByTimeAsync(200);
+
+      const status = daemon.getStatus();
+      expect(status.ciHealth).toBeNull();
+      expect(status.ciHealthReason).toBe('gh_missing: gh CLI not found on PATH');
+      expect(status.lastCICheck).toBeDefined();
+    });
+
+    it('drops a previous score when the next fetch fails, instead of keeping the stale number', async () => {
+      vi.spyOn(daemon.ciMonitor, 'check')
+        .mockResolvedValueOnce(report({ healthScore: 90 }))
+        .mockResolvedValue(report({ healthScore: null, dataStatus: 'unavailable', unavailable: { reason: 'timeout', detail: 'gh timed out after 15000ms' } }));
+
+      await daemon.start(memory);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(daemon.getStatus().ciHealth).toBe(90);
+      await vi.advanceTimersByTimeAsync(600);
+      expect(daemon.getStatus().ciHealth).toBeNull();
+      expect(daemon.getStatus().ciHealthReason).toContain('timeout');
+    });
+
+    it('sends one daemon_health notice when the CI monitor reports repeated fetch failures', async () => {
+      const sendSpy = vi.spyOn(daemon.notificationService, 'send');
+      let calls = 0;
+      vi.spyOn(daemon.ciMonitor, 'check').mockImplementation(async () => {
+        calls++;
+        return report({
+          healthScore: null,
+          dataStatus: 'unavailable',
+          unavailable: { reason: 'gh_missing', detail: 'gh CLI not found on PATH' },
+          consecutiveFetchFailures: calls,
+          fetchFailureAlert: calls === 5,
+        });
+      });
+
+      await daemon.start(memory);
+      await vi.advanceTimersByTimeAsync(4100); // ~8 CI polls
+
+      expect(calls).toBeGreaterThanOrEqual(7);
+      const health = sentOfType(sendSpy, 'daemon_health');
+      expect(health).toHaveLength(1);
+      expect(health[0]).toMatchObject({ metadata: { reason: 'gh_missing', consecutiveFailures: 5 } });
+    });
+
+    it('passes an unknown CI health to the nightly report as null, not 0 or 100', async () => {
+      vi.spyOn(daemon.ciMonitor, 'check').mockResolvedValue(
+        report({ healthScore: null, dataStatus: 'unavailable', unavailable: { reason: 'timeout', detail: 'x' } }),
+      );
+      const executeSpy = vi.spyOn(daemon.nightlyConsolidation, 'execute');
+
+      await daemon.start(memory);
+      await vi.advanceTimersByTimeAsync(200);
+      daemon.queue.enqueue({
+        id: 'nightly-ci', priority: 'later', payload: { type: 'nightly', tasks: [] }, createdAt: Date.now(), source: 'test',
+      });
+      await vi.advanceTimersByTimeAsync(200);
+
+      expect(executeSpy).toHaveBeenCalled();
+      expect(executeSpy.mock.calls[0][1].ciHealth).toBeNull();
+    });
+  });
 });
