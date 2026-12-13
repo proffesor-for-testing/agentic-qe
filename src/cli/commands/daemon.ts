@@ -11,7 +11,7 @@
 
 import { Command } from 'commander';
 import chalk from 'chalk';
-import { QualityDaemon, type QualityDaemonConfig } from '../../workers/quality-daemon';
+import { QualityDaemon, type QualityDaemonConfig, type QualityDaemonStatus } from '../../workers/quality-daemon';
 import { PersistentWorkerMemory } from '../../workers/quality-daemon/persistent-memory';
 import { isPrivateIp } from '../../hooks/security/ssrf-guard';
 import type { WorkerMemory, WorkerMemoryReadOptions } from '../../workers/interfaces';
@@ -177,7 +177,7 @@ Examples:
       console.log(`    Later:     ${s.queueDepth.later}`);
 
       console.log(chalk.bold('\n  Health'));
-      console.log(`    CI:        ${healthColor(s.ciHealth)}${s.ciHealth}%${chalk.reset('')}`);
+      console.log(`    CI:        ${formatCIHealth(s)}`);
       console.log(`    Coverage:  ${healthColor(s.coverageHealth)}${s.coverageHealth}%${chalk.reset('')}`);
 
       console.log(chalk.bold('\n  Activity'));
@@ -253,6 +253,17 @@ function formatUptime(seconds: number): string {
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
   return `${h}h ${m}m`;
+}
+
+/**
+ * CI health for `aqe daemon status`. An unknown score (#1610) is shown as
+ * unknown with its reason, never as a percentage.
+ */
+export function formatCIHealth(s: Pick<QualityDaemonStatus, 'ciHealth' | 'ciHealthReason'>): string {
+  if (s.ciHealth === null) {
+    return chalk.yellow(`unknown (${s.ciHealthReason ?? 'not checked yet'})`);
+  }
+  return `${healthColor(s.ciHealth)}${s.ciHealth}%${chalk.reset('')}`;
 }
 
 function healthColor(score: number): string {

@@ -4,6 +4,16 @@
  * Polls GitHub Actions workflow status via the `gh` CLI.
  * Detects failure patterns (same test failing N times) and
  * enqueues 'now' priority notifications for quality gate failures.
+ *
+ * Alerts fire on state transitions only (#1609): the first poll sets a
+ * baseline per workflow, passing -> failing enqueues one `ci_failure`, and
+ * failing -> passing is reported as a recovery. A workflow that stays red
+ * does not raise a new alert on every poll.
+ *
+ * A failed fetch is not a healthy repository (#1610): when `gh` is missing,
+ * exits non-zero, times out or prints unparseable output, the report carries
+ * an unknown (null) health score and the reason. After
+ * MAX_CONSECUTIVE_FETCH_FAILURES failures in a row the report flags it once.
  */
 
 import { execFile } from 'child_process';
@@ -12,6 +22,11 @@ import type { PriorityQueue, CIFailurePayload, QueueItem, DaemonTaskPayload } fr
 import { createSafeRecord, getOwn, setOwn } from '../../shared/utils/safe-record.js';
 
 const execFileAsync = promisify(execFile);
+
+/** Consecutive failed fetches before the monitor reports it (once per streak). */
+export const MAX_CONSECUTIVE_FETCH_FAILURES = 5;
+
+const GH_TIMEOUT_MS = 15000;
 
 export interface CIMonitorOptions {
   /** How many recent runs to fetch per workflow */
@@ -38,13 +53,62 @@ export interface WorkflowRun {
   readonly createdAt: string;
 }
 
+/** Why the run list could not be read. */
+export type CIFetchFailureReason =
+  | 'gh_missing'
+  | 'gh_not_authenticated'
+  | 'gh_failed'
+  | 'timeout'
+  | 'invalid_output';
+
+export interface CIFetchFailure {
+  readonly reason: CIFetchFailureReason;
+  /** Human-readable detail (error message or gh stderr, trimmed). */
+  readonly detail: string;
+}
+
+/**
+ * - `ok`: runs were fetched and scored.
+ * - `no_runs`: gh answered, but there are no workflow runs to score.
+ * - `unavailable`: the runs could not be fetched; see `unavailable`.
+ */
+export type CIDataStatus = 'ok' | 'no_runs' | 'unavailable';
+
+/** A workflow changed state since the previous successful poll. */
+export interface WorkflowTransition {
+  readonly workflowName: string;
+  readonly kind: 'failing' | 'recovered';
+  readonly runId: number;
+  readonly conclusion: string;
+}
+
 export interface CIHealthReport {
   readonly timestamp: number;
   readonly workflows: WorkflowStatus[];
   readonly failingWorkflows: number;
+  /** Workflows currently at or above the consecutive-failure threshold. */
   readonly flakyWorkflows: string[];
-  readonly healthScore: number;
+  /** 0-100, or null when there is no evidence to score (see `dataStatus`). */
+  readonly healthScore: number | null;
+  readonly dataStatus: CIDataStatus;
+  /** Set when `dataStatus` is `unavailable`. */
+  readonly unavailable?: CIFetchFailure;
+  /** State changes since the previous poll; empty on the baseline poll. */
+  readonly transitions: WorkflowTransition[];
+  /** Failed fetches in a row, including this one (0 after a successful fetch). */
+  readonly consecutiveFetchFailures: number;
+  /** True only on the poll where the failure streak reaches MAX_CONSECUTIVE_FETCH_FAILURES. */
+  readonly fetchFailureAlert: boolean;
 }
+
+type FetchResult =
+  | { readonly ok: true; readonly runs: WorkflowRun[] }
+  | { readonly ok: false; readonly failure: CIFetchFailure };
+
+type WorkflowState = 'passing' | 'failing';
+
+/** Only these conclusions say whether a workflow passes; pending, cancelled and skipped runs do not. */
+const DECISIVE_CONCLUSIONS = new Set(['success', 'failure']);
 
 export interface WorkflowStatus {
   readonly name: string;
@@ -57,6 +121,9 @@ export interface WorkflowStatus {
 
 export class CIMonitor {
   private options: Required<CIMonitorOptions>;
+  /** Last known state per workflow name (#1609). Kept across failed fetches. */
+  private readonly lastState = new Map<string, WorkflowState>();
+  private consecutiveFetchFailures = 0;
 
   constructor(
     private readonly queue: PriorityQueue,
@@ -69,11 +136,30 @@ export class CIMonitor {
    * Poll GitHub Actions and produce a health report.
    */
   async check(): Promise<CIHealthReport> {
-    const runs = await this.fetchRecentRuns();
-    const grouped = this.groupByWorkflow(runs);
+    const fetched = await this.fetchRecentRuns();
+
+    if (!fetched.ok) {
+      this.consecutiveFetchFailures++;
+      return {
+        timestamp: Date.now(),
+        workflows: [],
+        failingWorkflows: 0,
+        flakyWorkflows: [],
+        healthScore: null,
+        dataStatus: 'unavailable',
+        unavailable: fetched.failure,
+        transitions: [],
+        consecutiveFetchFailures: this.consecutiveFetchFailures,
+        fetchFailureAlert: this.consecutiveFetchFailures === MAX_CONSECUTIVE_FETCH_FAILURES,
+      };
+    }
+
+    this.consecutiveFetchFailures = 0;
+    const grouped = this.groupByWorkflow(fetched.runs);
 
     const workflows: WorkflowStatus[] = [];
     const flakyWorkflows: string[] = [];
+    const transitions: WorkflowTransition[] = [];
     let failingCount = 0;
 
     for (const [name, workflowRuns] of Object.entries(grouped)) {
@@ -92,9 +178,15 @@ export class CIMonitor {
 
       if (consecutiveFailures >= this.options.flakyThreshold) {
         flakyWorkflows.push(name);
+      }
 
-        // Enqueue 'now' alert for persistent failures
-        this.enqueueFailureAlert(name, workflowRuns[0]);
+      const transition = this.updateState(name, workflowRuns, consecutiveFailures);
+      if (transition) {
+        transitions.push(transition);
+        // Enqueue a 'now' alert once, when the workflow starts failing.
+        if (transition.kind === 'failing') {
+          this.enqueueFailureAlert(transition);
+        }
       }
 
       workflows.push({
@@ -115,6 +207,10 @@ export class CIMonitor {
       failingWorkflows: failingCount,
       flakyWorkflows,
       healthScore,
+      dataStatus: workflows.length === 0 ? 'no_runs' : 'ok',
+      transitions,
+      consecutiveFetchFailures: 0,
+      fetchFailureAlert: false,
     };
   }
 
@@ -122,7 +218,41 @@ export class CIMonitor {
   // Private
   // ============================================================================
 
-  private async fetchRecentRuns(): Promise<WorkflowRun[]> {
+  /**
+   * Work out the workflow's state from its newest decisive run and compare it
+   * with the last known state. Returns the transition, if any.
+   *
+   * - newest decisive run succeeded -> passing
+   * - failure streak at or above the threshold -> failing
+   * - otherwise (a short failure streak) -> unchanged; passing on the baseline
+   */
+  private updateState(
+    name: string,
+    runs: WorkflowRun[],
+    consecutiveFailures: number
+  ): WorkflowTransition | undefined {
+    const decisive = runs.filter((r) => DECISIVE_CONCLUSIONS.has(r.conclusion));
+    const newest = decisive[0];
+    const previous = this.lastState.get(name);
+
+    let next: WorkflowState | undefined;
+    if (newest?.conclusion === 'success') next = 'passing';
+    else if (consecutiveFailures >= this.options.flakyThreshold) next = 'failing';
+    next ??= previous ?? 'passing';
+
+    this.lastState.set(name, next);
+    if (previous === undefined || previous === next || !newest) return undefined;
+
+    return {
+      workflowName: name,
+      kind: next === 'failing' ? 'failing' : 'recovered',
+      runId: newest.databaseId,
+      conclusion: newest.conclusion,
+    };
+  }
+
+  private async fetchRecentRuns(): Promise<FetchResult> {
+    let stdout: string;
     try {
       const args = [
         'run', 'list',
@@ -134,33 +264,44 @@ export class CIMonitor {
         args.push('--repo', this.options.repo);
       }
 
-      const { stdout } = await execFileAsync('gh', args, {
-        timeout: 15000,
-      });
-
-      const parsed = JSON.parse(stdout) as Array<{
-        name: string;
-        status: string;
-        conclusion: string;
-        headBranch: string;
-        number: number;
-        databaseId: number;
-        createdAt: string;
-      }>;
-
-      return parsed.map((r) => ({
-        name: r.name,
-        status: r.status,
-        conclusion: r.conclusion ?? 'pending',
-        headBranch: r.headBranch,
-        runNumber: r.number,
-        databaseId: r.databaseId,
-        createdAt: r.createdAt,
+      ({ stdout } = await execFileAsync('gh', args, {
+        timeout: GH_TIMEOUT_MS,
       }));
-    } catch {
-      // gh CLI not available or not authenticated
-      return [];
+    } catch (err) {
+      return { ok: false, failure: classifyGhError(err) };
     }
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(stdout);
+    } catch (err) {
+      return {
+        ok: false,
+        failure: { reason: 'invalid_output', detail: `gh output is not JSON: ${errorMessage(err)}` },
+      };
+    }
+    if (!Array.isArray(parsed)) {
+      return { ok: false, failure: { reason: 'invalid_output', detail: 'gh output is not a JSON array' } };
+    }
+
+    const runs = (parsed as Array<{
+      name: string;
+      status: string;
+      conclusion: string | null;
+      headBranch: string;
+      number: number;
+      databaseId: number;
+      createdAt: string;
+    }>).map((r) => ({
+      name: r.name,
+      status: r.status,
+      conclusion: r.conclusion || 'pending',
+      headBranch: r.headBranch,
+      runNumber: r.number,
+      databaseId: r.databaseId,
+      createdAt: r.createdAt,
+    }));
+    return { ok: true, runs };
   }
 
   private groupByWorkflow(runs: WorkflowRun[]): Record<string, WorkflowRun[]> {
@@ -181,9 +322,15 @@ export class CIMonitor {
     return grouped;
   }
 
+  /**
+   * Failures in a row from the newest run back. Pending, cancelled and skipped
+   * runs neither extend nor break the streak, so an in-progress run on top of
+   * a red streak does not read as a recovery.
+   */
   private countConsecutiveFailures(runs: WorkflowRun[]): number {
     let count = 0;
     for (const run of runs) {
+      if (!DECISIVE_CONCLUSIONS.has(run.conclusion)) continue;
       if (run.conclusion === 'failure') {
         count++;
       } else {
@@ -193,23 +340,24 @@ export class CIMonitor {
     return count;
   }
 
-  private calculateHealthScore(workflows: WorkflowStatus[]): number {
-    if (workflows.length === 0) return 100;
+  private calculateHealthScore(workflows: WorkflowStatus[]): number | null {
+    // No runs is no evidence of health (#1610).
+    if (workflows.length === 0) return null;
     const avgSuccess =
       workflows.reduce((sum, w) => sum + w.successRate, 0) / workflows.length;
     return Math.round(avgSuccess);
   }
 
-  private enqueueFailureAlert(name: string, run: WorkflowRun): void {
+  private enqueueFailureAlert(transition: WorkflowTransition): void {
     const payload: CIFailurePayload = {
       type: 'ci_failure',
-      workflowName: name,
-      runId: run.databaseId,
-      conclusion: run.conclusion,
+      workflowName: transition.workflowName,
+      runId: transition.runId,
+      conclusion: transition.conclusion,
     };
 
     const item: QueueItem<DaemonTaskPayload> = {
-      id: `ci-failure-${name}-${Date.now()}`,
+      id: `ci-failure-${transition.workflowName}-${Date.now()}`,
       priority: 'now',
       payload,
       createdAt: Date.now(),
@@ -219,4 +367,33 @@ export class CIMonitor {
 
     this.queue.enqueue(item);
   }
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/** Last non-empty lines of gh's stderr, or the error message, kept short for status output. */
+function shortDetail(text: string): string {
+  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+  const tail = lines.slice(-2).join(' ');
+  return tail.length > 300 ? `${tail.slice(0, 297)}...` : tail;
+}
+
+/** Map an execFile rejection to a reason the daemon can report. */
+export function classifyGhError(err: unknown): CIFetchFailure {
+  const e = (err ?? {}) as { code?: unknown; killed?: boolean; signal?: unknown; stderr?: unknown };
+  const stderr = typeof e.stderr === 'string' ? e.stderr : '';
+
+  if (e.code === 'ENOENT') {
+    return { reason: 'gh_missing', detail: 'gh CLI not found on PATH (ENOENT)' };
+  }
+  if (e.killed || e.code === 'ETIMEDOUT') {
+    return { reason: 'timeout', detail: `gh run list did not finish within ${GH_TIMEOUT_MS}ms` };
+  }
+  if (/gh auth login|not logged in|authentication required|GH_TOKEN/i.test(stderr)) {
+    return { reason: 'gh_not_authenticated', detail: shortDetail(stderr) };
+  }
+  const exit = typeof e.code === 'number' ? `exit ${e.code}: ` : '';
+  return { reason: 'gh_failed', detail: `${exit}${shortDetail(stderr || errorMessage(err))}` };
 }
