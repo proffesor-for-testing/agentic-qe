@@ -38,6 +38,7 @@ export const UNAVAILABLE = Object.freeze({
   notAttemptedBudgetCap: 'not_attempted:budget_cap',
   modelCallFailed: 'model_call_failed',
   budgetStop: 'budget_stop', // #1525: a P3 escalation was refused before dispatch
+  callTimeout: 'call_timeout', // #1608: a model call got no complete response before the client deadline
 });
 
 /** A row's cost: known (a number, billed zero included) or unknown (null). Rows without a cost field are unknown. */

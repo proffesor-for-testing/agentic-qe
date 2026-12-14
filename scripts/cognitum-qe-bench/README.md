@@ -77,7 +77,8 @@ node run-bench.mjs --live --confirm --max-cost 5
 Useful flags: `--tasks a,b` · `--samples N` · `--policies p1,p2,p3` ·
 `--bar 0.8` (quality bar for the Pareto pick) · `--escalate-bar 0.7` (P3
 self-confidence threshold) · `--out path.json` · `--keep-completions` (store each
-row's completion text so the run can be regraded offline). Value flags take
+row's completion text so the run can be regraded offline) · `--call-timeout
+120000` (deadline for one provider call, in milliseconds; see below). Value flags take
 their value as the next argument (`--max-cost 0.6`). The `--max-cost=0.6` form,
 an unknown `--option`, a value flag without a value, and any stray argument make
 the bench refuse to start (exit 1) before anything runs, so a mistyped cap can
@@ -114,7 +115,7 @@ Every v4 record carries its evidence (#1522, #1529, #1525):
 - `counts`: `assigned = qualified + excluded + controls`. Excluded fixtures and
   equivalent controls spend **zero model calls** and are listed with a reason.
 - Per policy: `qualified = scored + unavailable`, with `unavailableReasons`
-  (`model_call_failed`, `runner_error`, `timeout`, `not_attempted:budget_cap`,
+  (`model_call_failed`, `call_timeout`, `runner_error`, `timeout`, `not_attempted:budget_cap`,
   ...). Costs of every attempted call are kept. A policy with zero scored rows
   has `quality: "unavailable"` and `passRate: null` — never 0 or 1.
 - `paretoPick` compares policies on the **shared scored support** only;
@@ -177,8 +178,20 @@ The estimate uses the projection prices (`PROJ_PRICE`) of the tier the bench
 requests. If the server escalates a request to a pricier model, or real prices
 rise above the projection, a call can cost more than estimated, so the run can
 overshoot the cap by up to one call. That overrun is reported, and the key's
-server-side subscription cap is the backstop. Requests have no client-side
-timeout yet: a hung request blocks the run (#1608).
+server-side subscription cap is the backstop.
+
+**Every provider call has a deadline** (#1608): `--call-timeout <ms>`, default
+`120000` (2 minutes). It covers the whole call — request, response headers and
+body — and applies to candidate calls, P3 escalations and model-backed grader
+calls alike. The value must be a whole number of milliseconds from 1 to
+2147483647; anything else (`0`, `-5`, `1.5`, `30s`) refuses to start (exit 1).
+A call that runs past the deadline is cut off and recorded in the spend ledger
+with `receipt: "timeout"` and `priceUsd: null`: the request may have reached
+the provider and been billed, so its cost is unknown, never $0. Its row is
+unavailable with reason `call_timeout` (a grader call that times out does the
+same to the row it was judging), `overall.timedOutCalls` and a note count the
+timeouts, and, like any unpriced call, it makes the remaining allowance unknown,
+so a live run stops further dispatch (`allowance_unknown`).
 
 The first refusal stops all dispatch; `overall.stopReason` and a note say why,
 and `overall.aborted` is true whenever `stopReason` is set.
