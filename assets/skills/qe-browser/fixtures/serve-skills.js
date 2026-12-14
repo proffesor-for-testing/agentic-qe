@@ -99,6 +99,24 @@ const FORM_HTML = `<!doctype html>
 </body>
 </html>`;
 
+const POSTCONDITION_HTML = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>QE Browser Postcondition Fixture</title></head>
+<body>
+  <button id="apply" type="button">Apply</button>
+  <p id="state" data-state="pending">Pending</p>
+  <script>
+    if (new URLSearchParams(location.search).get('click') === 'apply') {
+      document.getElementById('apply').addEventListener('click', () => {
+        const state = document.getElementById('state');
+        state.dataset.state = 'applied';
+        state.textContent = 'Applied';
+      });
+    }
+  </script>
+</body>
+</html>`;
+
 function notFound(res, message) {
   res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
   res.end(`404 Not Found: ${message}\n`);
@@ -129,6 +147,12 @@ function serve(req, res) {
   if (pathname === '/fixtures/form.html') {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(FORM_HTML);
+    return;
+  }
+
+  if (pathname === '/fixtures/postcondition.html') {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(POSTCONDITION_HTML);
     return;
   }
 

@@ -283,6 +283,12 @@ function readInlineOrFile(value) {
   return value;
 }
 
+function validateCheckList(checks, arrayError) {
+  if (!Array.isArray(checks)) return arrayError;
+  if (checks.length === 0) return 'checks must contain at least one assertion';
+  return null;
+}
+
 // Exit code contract (F1):
 //   0 — success: every assertion passed / operation completed cleanly
 //   1 — failed:  genuine assertion failure or operation error
@@ -325,6 +331,7 @@ module.exports = {
   runOrSkip,
   parseArgs,
   readInlineOrFile,
+  validateCheckList,
   emit,
   fail,
 };

@@ -33,6 +33,7 @@ const {
   envelope,
   parseArgs,
   readInlineOrFile,
+  validateCheckList,
   emit,
   fail,
   runOrSkip,
@@ -101,11 +102,11 @@ function validateStep(step, index) {
     case 'storage_restore':
       if (!step.path) return `step ${index} (${a}): missing "path"`;
       break;
-    case 'assert':
-      if (!Array.isArray(step.checks)) {
-        return `step ${index} (assert): "checks" must be an array`;
-      }
+    case 'assert': {
+      const listError = validateCheckList(step.checks, '"checks" must be an array');
+      if (listError) return `step ${index} (assert): ${listError}`;
       break;
+    }
     // wait_load, map, screenshot have no required fields
   }
   return null;
@@ -198,7 +199,7 @@ function dispatch(step) {
     case 'assert': {
       // Delegate to assert.js in the same directory.
       const assertScript = path.resolve(__dirname, 'assert.js');
-      const checks = JSON.stringify(step.checks || []);
+      const checks = JSON.stringify(step.checks);
       const res = spawnSync('node', [assertScript, '--checks', checks], {
         encoding: 'utf8',
         maxBuffer: 16 * 1024 * 1024,

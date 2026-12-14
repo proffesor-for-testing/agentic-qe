@@ -254,6 +254,97 @@ test_cases:
         ".status": "partial"
         ".output.intentScore.candidateCount": 0
 
+  # -------- batch assertion-list pre-validation --------
+  - id: tc012_batch_click_proves_postcondition
+    description: "The working fixture reaches the required state after one click"
+    category: batch
+    priority: critical
+    input:
+      setup:
+        - "vibium --headless go http://127.0.0.1:8088/fixtures/postcondition.html?click=apply"
+      command: &apply_and_check |
+        node .claude/skills/qe-browser/fixtures/record-browser-cli.cjs batch.js --steps \
+          '[{"action":"click","selector":"#apply"},{"action":"assert","checks":[{"kind":"attribute_equals","selector":"#state","attribute":"data-state","value":"applied"}]}]'
+    expected:
+      exit_code: 0
+      json_fields:
+        ".engineCallCount": 2
+        ".engineCalls": ["click", "eval"]
+        ".envelope.status": "success"
+        ".envelope.output.batch.passedSteps": 2
+
+  - id: tc013_batch_click_contradicts_postcondition
+    description: "The identical click leaves the inert fixture in its original state"
+    category: batch
+    priority: critical
+    input:
+      setup:
+        - "vibium --headless go http://127.0.0.1:8088/fixtures/postcondition.html?click=inert"
+      command: *apply_and_check
+    expected:
+      exit_code: 1
+      json_fields:
+        ".engineCallCount": 2
+        ".engineCalls": ["click", "eval"]
+        ".envelope.status": "failed"
+        ".envelope.output.batch.passedSteps": 1
+        ".envelope.output.batch.failedStep.index": 1
+        ".envelope.output.batch.failedStep.action": "assert"
+        ".postcondition.passed": false
+        ".postcondition.actual": "pending"
+        ".postcondition.expected": "applied"
+        ".postcondition.unavailable": false
+
+  - id: tc014_batch_rejects_empty_assertion_list
+    description: "Empty checks invalidate the whole plan even with continue-on-failure"
+    category: batch
+    priority: critical
+    input:
+      command: |
+        node .claude/skills/qe-browser/fixtures/record-browser-cli.cjs batch.js --steps \
+          '[{"action":"click","selector":"#apply"},{"action":"assert","checks":[]}]' --continue-on-failure
+    expected:
+      exit_code: 1
+      json_fields:
+        ".engineCallCount": 0
+        ".engineCalls": []
+        ".envelope.status": "failed"
+        ".envelope.output.error": '1 step(s) failed pre-validation: step 1 (assert): checks must contain at least one assertion'
+
+  - id: tc015_batch_rejects_omitted_checks_field
+    description: "An explicit assertion step requires a checks field"
+    category: batch
+    priority: critical
+    input:
+      command: |
+        node .claude/skills/qe-browser/fixtures/record-browser-cli.cjs batch.js --steps \
+          '[{"action":"click","selector":"#apply"},{"action":"assert"}]'
+    expected:
+      exit_code: 1
+      json_fields:
+        ".engineCallCount": 0
+        ".engineCalls": []
+        ".envelope.status": "failed"
+        ".envelope.output.error": '1 step(s) failed pre-validation: step 1 (assert): "checks" must be an array'
+
+  - id: tc016_batch_supports_action_only_plan
+    description: "Omitting the assertion step permits action-only execution"
+    category: batch
+    priority: critical
+    input:
+      setup:
+        - "vibium --headless go http://127.0.0.1:8088/fixtures/postcondition.html?click=inert"
+      command: |
+        node .claude/skills/qe-browser/fixtures/record-browser-cli.cjs batch.js --steps \
+          '[{"action":"click","selector":"#apply"}]'
+    expected:
+      exit_code: 0
+      json_fields:
+        ".engineCallCount": 1
+        ".engineCalls": ["click"]
+        ".envelope.status": "success"
+        ".envelope.output.batch.passedSteps": 1
+
 validation:
   required_pass_rate: 0.9
   critical_must_pass: true

@@ -7,10 +7,78 @@
 
 import { describe, it, expect } from 'vitest';
 import { createRequire } from 'module';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const require = createRequire(import.meta.url);
 // Load the CJS helper from the skill directory.
 const assertModule = require('../../../.claude/skills/qe-browser/scripts/assert.js');
+const { runRecordedCli } = require('../../../.claude/skills/qe-browser/fixtures/record-browser-cli.cjs');
+
+describe('qe-browser assert CLI', () => {
+  it.each(['inline', 'file-backed'])('rejects %s empty checks before calling Vibium', (source) => {
+    const directory = mkdtempSync(join(tmpdir(), 'qe-browser-checks-'));
+    try {
+      const checksFile = join(directory, 'checks.json');
+      writeFileSync(checksFile, '[]');
+      const checks = source === 'inline' ? '[]' : `@${checksFile}`;
+      const result = runRecordedCli('assert.js', ['--checks', checks], {});
+
+      expect(result.exitCode).toBe(1);
+      expect(result.engineCalls).toEqual([]);
+      expect(result.envelope).toMatchObject({
+        status: 'failed',
+        output: { operation: 'assert', error: 'checks must contain at least one assertion' },
+      });
+      expect(result.envelope.output.assert).toBeUndefined();
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it.each([true, false])('preserves a nonempty observation with ok=%s', (ok) => {
+    const actual = ok ? 'applied' : 'pending';
+    const checks = [{ kind: 'attribute_equals', selector: '#state', attribute: 'data-state', value: 'applied' }];
+    const result = runRecordedCli('assert.js', ['--checks', JSON.stringify(checks)], {
+      eval: { status: 0, stdout: JSON.stringify({ ok: true, result: JSON.stringify({ ok, actual }) }) },
+    });
+
+    expect(result.exitCode).toBe(ok ? 0 : 1);
+    expect(result.engineCalls).toEqual(['eval']);
+    expect(result.envelope.output.assert.results).toEqual([
+      { kind: 'attribute_equals', passed: ok, unavailable: false, actual, expected: 'applied' },
+    ]);
+  });
+
+  it.each([
+    { check: { kind: 'element_count', selector: '.absent', count: 0 }, expected: 0 },
+    { check: { kind: 'value_equals', selector: '#email', value: '' }, expected: '' },
+  ])('preserves falsy expected value $expected in the result', ({ check, expected }) => {
+    const result = runRecordedCli('assert.js', ['--checks', JSON.stringify([check])], {
+      eval: { status: 0, stdout: JSON.stringify({ ok: true, result: JSON.stringify({ ok: true, actual: expected }) }) },
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.engineCalls).toEqual(['eval']);
+    expect(result.envelope.output.assert.results[0]).toMatchObject({ passed: true, expected });
+  });
+
+  it('reports unavailable console telemetry as a failed observation', () => {
+    const result = runRecordedCli('assert.js', ['--checks', '[{"kind":"no_console_errors"}]'], {
+      console: { status: 1, stdout: '', stderr: 'console unavailable' },
+    });
+
+    expect(result.exitCode).toBe(1);
+    expect(result.engineCalls).toEqual(['console']);
+    expect(result.envelope.output.assert.results[0]).toMatchObject({
+      passed: false,
+      unavailable: true,
+      actual: null,
+      message: expect.stringContaining('vibium telemetry unavailable'),
+    });
+  });
+});
 
 describe('qe-browser assert helpers', () => {
   describe('CHECK_KINDS', () => {

@@ -16,6 +16,7 @@ const {
   envelope,
   parseArgs,
   readInlineOrFile,
+  validateCheckList,
   emit,
   fail,
   runOrSkip,
@@ -333,9 +334,8 @@ function main() {
   } catch (err) {
     return fail('assert', `invalid --checks JSON: ${err.message}`);
   }
-  if (!Array.isArray(checks)) {
-    return fail('assert', '--checks must be a JSON array');
-  }
+  const listError = validateCheckList(checks, '--checks must be a JSON array');
+  if (listError) return fail('assert', listError);
 
   const startedAt = Date.now();
   const results = checks.map(runCheck);
