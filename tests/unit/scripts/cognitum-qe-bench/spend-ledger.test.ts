@@ -313,7 +313,7 @@ describe('#1525 spend ledger', () => {
 
 describe('#1525 report schema', () => {
   it('bumps the schema and reads cognitum-qe.v3 records with a cost-accounting note', () => {
-    expect(SCHEMA_VERSION).toBe('cognitum-qe.v4');
+    expect(SCHEMA_VERSION).toBe('cognitum-qe.v5');
     const v3 = readReport({ schemaVersion: 'cognitum-qe.v3', perTask: [], notes: [] });
     expect(v3.legacy).toBe(false);
     expect(v3.notes.at(-1)).toMatch(/#1525/);

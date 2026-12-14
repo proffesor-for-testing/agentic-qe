@@ -9,6 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { v4Record } from './fixtures/replay-meta';
 
 type Step = { price: number | 'missing' | 'fail' | 'die'; confidence?: number };
 type Entry = Record<string, unknown> & { kind: string };
@@ -243,7 +244,7 @@ describe('#1525 regrade CLI: --report costs by schema version', { timeout: 120_0
     const { FIXTURES } = await import('../../../../scripts/cognitum-qe-bench/corpus/test-generation.mjs');
     const strong = frozenCompletions(FIXTURES).find((c: { label: string }) => c.label === 'strong');
     const perPolicy = Object.fromEntries(['a', 'b'].map((p, i) => [p, { rows: [{ sampleId: strong.sampleId, scored: true, completion: strong.text, costUsd: costs[i], ...extra(i) }] }]));
-    return { schemaVersion, perTask: [{ task: 'test-generation', perPolicy }] };
+    return v4Record(perPolicy, { sampleIds: [strong.sampleId], schemaVersion });
   }
   function regradeReport(rec: object) {
     const dir = newDir();
@@ -305,7 +306,7 @@ describe('#1525 regrade CLI: invalid costs are unpriced, never cheapest', { time
   it('a v4 --report: negative costUsd and knownCostUsd are unpriced with warnings', async () => {
     const s = await strong();
     const row = (costUsd: number, extra = {}) => ({ sampleId: s.sampleId, scored: true, completion: s.text, costUsd, ...extra });
-    const rec = { schemaVersion: 'cognitum-qe.v4', perTask: [{ task: 'test-generation', perPolicy: { neg: { rows: [row(-1)] }, pos: { rows: [row(0.001, { knownCostUsd: -5 })] } } }] };
+    const rec = v4Record({ neg: { rows: [row(-1)] }, pos: { rows: [row(0.001, { knownCostUsd: -5 })] } }, { sampleIds: [s.sampleId] });
     const { out, stderr } = run('--report', rec);
     expect(stderr).toMatch(/perPolicy\["neg"\]\.rows\[0\]: costUsd -1 is not a finite number >= 0/);
     expect(stderr).toMatch(/perPolicy\["pos"\]\.rows\[0\]: knownCostUsd -5 is not a finite number >= 0/);

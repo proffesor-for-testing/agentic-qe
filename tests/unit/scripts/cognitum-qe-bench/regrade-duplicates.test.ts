@@ -24,6 +24,7 @@ import { regradeCompletions, frozenCompletions, preflightCompletions, completion
 import { paretoPick } from '../../../../scripts/cognitum-qe-bench/lib/report.mjs';
 // @ts-expect-error — .mjs bench module has no type declarations
 import { makeTestGenerationTask, FIXTURES } from '../../../../scripts/cognitum-qe-bench/corpus/test-generation.mjs';
+import { v4Record } from './fixtures/replay-meta';
 
 type Completion = { sampleId: string; policy?: string; label?: string; text: string; costUsd?: number; source?: string };
 type Dup = { policy: string; sampleId: string; rows: string[]; identical: boolean };
@@ -59,7 +60,8 @@ function toReport(rows: Completion[]) {
   const perPolicy: Record<string, { rows: Array<{ sampleId: string; completion: string; costUsd: number }> }> = {};
   for (const c of rows) (perPolicy[c.policy as string] ??= { rows: [] }).rows.push({ sampleId: c.sampleId, completion: c.text, costUsd: c.costUsd ?? 0 });
   // v4: a pre-v4 record's costs are unpriced lower bounds (#1525), which would withhold every pick here.
-  return { schemaVersion: 'cognitum-qe.v4', perTask: [{ task: 'test-generation', perPolicy }] };
+  // With its fixture metadata (#1616), so the regrade can verify the run's contract.
+  return v4Record(perPolicy);
 }
 
 const weakPasses = (r: Result) => r.rows.filter((x) => x.policy === 'weak' && !x.skipped && x.current.pass).length;

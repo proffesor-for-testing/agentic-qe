@@ -19,8 +19,17 @@
 // column applies it. A row the gate decided carries `lifecycle` (issues + uses), its
 // outcome transition is counted in `summary.outcomeTransitions`, and the summary
 // reports `unsupportedLifecycle` rows overall and per policy.
+//
+// #1616 — a `--report` regrade keeps the run's comparison contract (lib/replay.mjs):
+// replayReport() checks the recorded fixtures and completions against the current
+// corpus before anything executes, replays on the recorded qualified set (the
+// denominator, even for rows whose completion is absent) with the recorded quality
+// bar, and withholds the pick when the contract cannot be verified.
 import { executeMutationSuite, scoreMutationExecution, JOIN, MUTATION_GRADER_REVISION } from './grade.mjs';
-import { paretoPick, SCHEMA_VERSION } from './report.mjs';
+import { paretoPick, COST_TRUSTED_SCHEMA_VERSIONS } from './report.mjs';
+import {
+  COMPARISON, REPLAY_KIND, REPLAY_NOTE, contractFromReport, verifyContract, comparisonStatus, contractView, passBarOf, qualityBarOf,
+} from './replay.mjs';
 
 export class RegradeInputError extends Error {
   /** @param {string} message @param {{ code: string, duplicates?: object[], problems?: string[] }} details */
@@ -63,7 +72,7 @@ export function completionsFromArray(list, source = 'completions') {
  */
 export function reportCostWarning(report) {
   const v = report?.schemaVersion;
-  return v === SCHEMA_VERSION ? null
+  return COST_TRUSTED_SCHEMA_VERSIONS.includes(v) ? null
     : `${v ?? 'unversioned'} record: missing price receipts were stored as $0 (#1525); row costs are read as unpriced lower bounds, so no cheapest policy is named from them.`;
 }
 
@@ -81,12 +90,18 @@ export function completionsFromReport(report) {
   const out = [];
   for (const [policy, a] of Object.entries(tasks[ti].perPolicy || {})) {
     (a?.rows || []).forEach((row, j) => {
-      if (typeof row?.completion === 'string') out.push({ sampleId: row.sampleId, policy, label: policy, text: row.completion, ...costOf(row), source: `perTask[${ti}].perPolicy[${JSON.stringify(policy)}].rows[${j}]` });
+      if (typeof row?.completion === 'string') {
+        out.push({ sampleId: row.sampleId, policy, label: policy, text: row.completion, ...costOf(row), recorded: recordedOutcome(row),
+          source: `perTask[${ti}].perPolicy[${JSON.stringify(policy)}].rows[${j}]` });
+      }
     });
   }
   if (!out.length) throw new RegradeInputError('report rows carry no completion text (run the bench with --keep-completions)', { code: 'invalid_input' });
   return out;
 }
+
+/** The outcome the run itself recorded for a row, kept next to the replayed one. */
+const recordedOutcome = (row) => ({ scored: row.scored ?? null, pass: row.pass ?? null, score: row.score ?? null, outcome: row.outcome ?? null });
 
 /**
  * Shared preflight (#1536). Pure: executes nothing. Validates row shape and
@@ -135,11 +150,13 @@ const brief = (g) => ({
 /**
  * @param {{ samples: Array<{ id: string, impl: string, mutants: object[] }>,
  *   completions: Array<{ sampleId: string, text: string, policy?: string, label?: string, costUsd?: number, source?: string }>,
- *   bar?: number, qualityBar?: number, timeoutMs?: number }} opts
+ *   bar?: number, qualityBar?: number, timeoutMs?: number, policies?: string[] }} opts
+ * `policies` fixes the compared policies (a replay passes the recorded ones, so a
+ * policy whose completions are all absent still counts, with no support).
  * @throws {RegradeInputError} before executing anything when the input repeats a
  *   (policy, qualified sample) comparison key or a row is malformed.
  */
-export function regradeCompletions({ samples, completions, bar = 0.6, qualityBar = 0.8, timeoutMs }) {
+export function regradeCompletions({ samples, completions, bar = 0.6, qualityBar = 0.8, timeoutMs, policies }) {
   // Preflight first: nothing is executed for an input that would be rejected.
   const pre = preflightCompletions({ samples, completions });
   if (!pre.ok) {
@@ -150,7 +167,8 @@ export function regradeCompletions({ samples, completions, bar = 0.6, qualityBar
   const rows = [];
   for (const c of completions) {
     const meta = { sampleId: c.sampleId, policy: c.policy ?? null, label: c.label ?? null, costUsd: validCost(c.costUsd),
-      ...(validCost(c.knownCostUsd) != null ? { knownCostUsd: c.knownCostUsd } : {}), ...(c.source ? { source: c.source } : {}) };
+      ...(validCost(c.knownCostUsd) != null ? { knownCostUsd: c.knownCostUsd } : {}), ...(c.source ? { source: c.source } : {}),
+      ...(c.recorded ? { recorded: c.recorded } : {}) };
     const s = byId.get(c.sampleId);
     if (!s) { rows.push({ ...meta, skipped: 'sample is not a qualified fixture' }); continue; }
     const exec = executeMutationSuite({ testCode: c.text, correctImpl: s.impl, mutants: s.mutants, timeoutMs, keepUngated: true });
@@ -162,10 +180,10 @@ export function regradeCompletions({ samples, completions, bar = 0.6, qualityBar
     const lifecycle = current.lifecycle ? { issues: current.lifecycle.issues, totalUses: current.lifecycle.totalUses, uses: current.lifecycle.uses } : null;
     rows.push({ ...meta, legacy: brief(legacy), current: { ...brief(current), identity: current.identity ?? null }, lifecycle, changes });
   }
-  return { graders: { legacy: JOIN.legacyIndexName, current: MUTATION_GRADER_REVISION }, rows, summary: summarize(rows, samples, qualityBar) };
+  return { graders: { legacy: JOIN.legacyIndexName, current: MUTATION_GRADER_REVISION }, rows, summary: summarize(rows, samples, qualityBar, policies) };
 }
 
-function summarize(rows, samples, qualityBar) {
+function summarize(rows, samples, qualityBar, fixedPolicies) {
   const graded = rows.filter((r) => !r.skipped);
   const side = (k) => {
     const scored = graded.filter((r) => r[k].scored);
@@ -184,15 +202,15 @@ function summarize(rows, samples, qualityBar) {
   const byPolicy = {};
   for (const r of gatedRows) { const p = r.policy ?? '(none)'; byPolicy[p] = (byPolicy[p] || 0) + 1; }
   const unsupportedLifecycle = { rows: gatedRows.length, byPolicy };
-  const policies = [...new Set(graded.map((r) => r.policy).filter(Boolean))];
+  const policies = fixedPolicies ?? [...new Set(graded.map((r) => r.policy).filter(Boolean))];
   const pick = (k) => {
     if (!policies.length) return null;
     const per = Object.fromEntries(policies.map((p) => [p, {
       qualified: samples.length,
       rows: graded.filter((r) => r.policy === p).map((r) => ({ sampleId: r.sampleId, scored: r[k].scored, pass: r[k].pass, costUsd: r.costUsd, knownCostUsd: r.knownCostUsd })),
     }]));
-    const { status, policy, support, qualified, clearedBar, reason, costIncomplete } = paretoPick(per, qualityBar);
-    return { status, policy, support, qualified, clearedBar, ...(reason ? { reason } : {}), ...(costIncomplete ? { costIncomplete } : {}) };
+    const { status, policy, support, qualified, clearedBar, bar: pickBar, reason, costIncomplete } = paretoPick(per, qualityBar);
+    return { status, policy, support, qualified, clearedBar, bar: pickBar, ...(reason ? { reason } : {}), ...(costIncomplete ? { costIncomplete } : {}) };
   };
   return {
     completions: rows.length, regraded: graded.length, skipped: rows.length - graded.length,
@@ -201,6 +219,97 @@ function summarize(rows, samples, qualityBar) {
     pick: policies.length ? { legacy: pick('legacy'), current: pick('current') } : null,
   };
 }
+
+/**
+ * #1616 — replay a run-record under its comparison contract.
+ *
+ * Order: normalize the completions and the contract (pure), then verify the
+ * recorded fixture identities, hashes and completion fingerprints against the
+ * current corpus (fixture code only), and only then execute completions.
+ *   verified      replayed on the recorded qualified set with the recorded bars;
+ *                 the picks are comparable with the run's own.
+ *   drifted / inconsistent
+ *                 nothing executes: `refused: true` with the diagnostics, unless
+ *                 `exploratory`, which replays on the effective contract (the
+ *                 recorded fixtures that still exist and qualify).
+ *   unverified    (no metadata) replayed on today's corpus for per-row
+ *                 diagnostics; picks withheld unless `exploratory`.
+ * Exploratory picks keep their numbers but have status `exploratory`, never a
+ * comparable `conclusive`. Absent completions stay in the denominator and only
+ * reduce support (`missingCompletions`).
+ * @param {{ report: object, task: object, exploratory?: boolean, timeoutMs?: number, currentRevision?: string|null }} opts
+ * @throws {RegradeInputError} for unusable input (no rows, duplicates, malformed rows), before anything executes.
+ */
+export function replayReport({ report, task, exploratory = false, timeoutMs, currentRevision = null }) {
+  const completions = completionsFromReport(report);
+  const norm = contractFromReport(report, task.id);
+  const contract = norm.contract;
+  // #1536 first: a repeated or malformed row rejects the input (exit 2) whatever the contract says.
+  if (contract) {
+    const pre = preflightCompletions({ samples: contract.qualifiedIds.map((id) => ({ id })), completions });
+    if (!pre.ok) {
+      throw new RegradeInputError(`regrade input rejected before execution (one row per policy and qualified sample, #1536):\n${describePreflight(pre)}`,
+        { code: pre.duplicates.length ? 'duplicate_comparison_rows' : 'invalid_input', duplicates: pre.duplicates, problems: pre.problems });
+    }
+  }
+  const verification = contract ? verifyContract(contract, task, completions) : null;
+  const diagnostics = [...norm.diagnostics, ...(verification?.diagnostics ?? [])];
+  const status = comparisonStatus(contract, diagnostics);
+  const comparable = status === COMPARISON.verified;
+  const recorded = contractView(contract);
+  const scorers = { recorded: contract?.scorer ?? null, legacy: JOIN.legacyIndexName, current: MUTATION_GRADER_REVISION };
+  const base = { status, comparable, kind: REPLAY_KIND, note: REPLAY_NOTE, contractSource: norm.source, diagnostics, recorded };
+
+  if ((status === COMPARISON.drifted || status === COMPARISON.inconsistent) && !exploratory) {
+    return { refused: true, comparison: { ...base, effective: null, decision: 'withheld: the recorded comparison contract does not hold; nothing was executed (pass --exploratory to replay on the effective contract)' } };
+  }
+  // The population: the verified recorded set, the recorded fixtures still usable, or (no contract) today's corpus.
+  const samples = contract && verification ? verification.samples
+    : task.qualify(task.samples, { timeoutMs }).filter((q) => q.qualified).map((q) => q.sample);
+  const qualityBar = contract ? contract.qualityBar : qualityBarOf(report);
+  const passBar = passBarOf(contract);
+  const policies = contract ? contract.policies : undefined;
+  const result = regradeCompletions({ samples, completions, bar: passBar, qualityBar, timeoutMs, policies });
+
+  const ids = samples.map((s) => s.id);
+  const have = new Set(completions.map((c) => JSON.stringify([c.policy, c.sampleId])));
+  const entry = report.perTask.find((t) => t?.task === task.id);
+  const missingCompletions = [];
+  for (const p of policies ?? Object.keys(entry?.perPolicy || {})) {
+    for (const id of ids) {
+      if (have.has(JSON.stringify([p, id]))) continue;
+      const row = (entry?.perPolicy?.[p]?.rows || []).find((r) => r?.sampleId === id);
+      missingCompletions.push({ policy: p, sampleId: id, recordedRow: row ? { scored: row.scored ?? null, reason: row.reason ?? null } : null });
+    }
+  }
+  const finalStatus = comparable ? status : (exploratory ? COMPARISON.exploratory : status);
+  const effective = {
+    qualityBar, passBar, policies: policies ?? null, qualified: ids.length, qualifiedIds: ids,
+    fixtureHashes: verification ? Object.fromEntries(ids.map((id) => [id, verification.currentHashes[id] ?? null])) : null,
+    sourceRevision: currentRevision, scorers, rescoring: scorers.recorded?.id != null && scorers.recorded.id !== scorers.current,
+  };
+  const pick = result.summary.pick && {
+    legacy: decide(result.summary.pick.legacy, finalStatus, comparable),
+    current: decide(result.summary.pick.current, finalStatus, comparable),
+    recorded: entry?.paretoPick ? briefPick(entry.paretoPick) : null,
+  };
+  return {
+    ...result,
+    summary: { ...result.summary, pick, missingCompletions },
+    comparison: { ...base, status: finalStatus, ...(finalStatus === COMPARISON.exploratory ? { exploratoryFrom: status } : {}), effective,
+      decision: comparable ? 'comparable: replayed on the recorded contract'
+        : finalStatus === COMPARISON.exploratory ? 'exploratory: not comparable with the recorded run (see recorded vs effective)'
+          : 'withheld: the comparison contract could not be verified (per-row diagnostics only; pass --exploratory to see picks)' },
+  };
+}
+
+function decide(pick, status, comparable) {
+  if (!pick || comparable) return pick;
+  if (status === COMPARISON.exploratory) return { ...pick, status: COMPARISON.exploratory, computedStatus: pick.status };
+  return { status: 'withheld', policy: null, reason: `comparison ${status}: no comparable policy decision` };
+}
+
+const briefPick = (p) => ({ status: p.status ?? null, policy: p.policy ?? null, clearedBar: p.clearedBar ?? null, bar: p.bar ?? null, support: p.support ?? null, qualified: p.qualified ?? null });
 
 // A deterministic frozen set built from the fixtures themselves (no model):
 //   strong          reference suite + one test per witness (genuine kills)

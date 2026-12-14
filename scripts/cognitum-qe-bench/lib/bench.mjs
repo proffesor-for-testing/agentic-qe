@@ -18,6 +18,7 @@
 import { mockQuality } from './cognitum.mjs';
 import { SCHEMA_VERSION, UNAVAILABLE, aggregate, paretoPick } from './report.mjs';
 import { createLedger, reconcile } from './ledger.mjs';
+import { buildReplayContract, fingerprint } from './replay.mjs';
 
 /**
  * @param {{ tasks: object[], policies?: string[], client: { complete: Function }, mode: string,
@@ -53,6 +54,7 @@ export async function runBench(opts) {
     const assignedSamples = task.samples.slice(0, n);
     const fx = qualifyTask(task, assignedSamples);
     const perPolicy = {};
+    const fingerprints = {};
     for (const p of policies) {
       const rows = [];
       let notAttempted = 0;
@@ -66,6 +68,7 @@ export async function runBench(opts) {
       if (notAttempted) report.notes.push(`budget stop (${ledger.stopReason}) — ${notAttempted} ${task.id}/${p} sample(s) NOT ATTEMPTED (counted as unavailable)`);
       // Record a grader revision only when that grader actually decided a row.
       for (const r of rows) if (r.graderRevision) report.graders.mutation = r.graderRevision;
+      fingerprints[p] = Object.fromEntries(rows.filter((r) => r.completion != null).map((r) => [r.sampleId, fingerprint(r.completion)]));
       // #1542: suites with unsupported lifecycle hooks stay scored (zero credit) and are counted next to the assigned rows.
       const unsupportedLifecycle = rows.filter((r) => r.outcome === 'unsupported_lifecycle').length;
       perPolicy[p] = { ...aggregate(rows, { qualified: fx.qualifiedSamples.length, notAttempted }), assigned: n, unsupportedLifecycle, rows: rows.map((r) => publicRow(r, keepCompletions)) };
@@ -79,6 +82,9 @@ export async function runBench(opts) {
       counts: { assigned: n, qualified: fx.qualifiedSamples.length, excluded: fx.excluded.length, controls: fx.controls.length },
       excluded: fx.excluded, controls: fx.controls, excludedMutants: fx.excludedMutants, controlMutants: fx.controlMutants,
       perPolicy: roundPolicies(perPolicy), paretoPick: pick,
+      // #1616: what an offline regrade must replay — the population, the bar and the evidence identities.
+      replayContract: buildReplayContract({ task, qualityBar, policies, assignedIds: assignedSamples.map((s) => s.id),
+        qualifiedIds: fx.qualifiedSamples.map((s) => s.id), fixtureHashes: fx.hashes, completions: fingerprints, revision }),
     };
     report.perTask.push(entry);
     if (onTask) onTask(task, perPolicy, pick, entry);
