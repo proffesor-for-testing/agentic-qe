@@ -27,8 +27,10 @@
 // on a live run; a missing receipt stays unknown, never $0). Projections use
 // conservative token estimates and assume P3 always escalates (upper bound).
 // Every call is appended to a spend ledger next to the run-record
-// (`<run>.ledger.jsonl`), see lib/ledger.mjs.
-import { writeFileSync, mkdirSync, readFileSync, existsSync, appendFileSync } from 'node:fs';
+// (`<run>.ledger.jsonl`), see lib/ledger.mjs. The run-record itself is published
+// atomically (lib/publish.mjs, #1632); if it cannot be published the CLI says so
+// on stderr and exits 1.
+import { mkdirSync, readFileSync, existsSync, appendFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { selectTasks } from './corpus/index.mjs';
@@ -36,6 +38,7 @@ import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { makeClient, DEFAULT_CALL_TIMEOUT_MS, MAX_CALL_TIMEOUT_MS, isValidCallTimeout } from './lib/cognitum.mjs';
 import { runBench } from './lib/bench.mjs';
+import { publishFile, assertPublishable } from './lib/publish.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -200,6 +203,9 @@ async function main() {
   const runId = `cognitum-qe-${mode}-${stamp()}-${randomBytes(6).toString('hex')}`;
   const outPath = OUT || join(__dirname, '..', '..', 'docs', 'benchmarks', 'runs', `${runId}.json`);
   const ledgerPath = outPath.replace(/\.json$/i, '') + '.ledger.jsonl';
+  // #1632: a destination that can never hold the record refuses before anything is spent.
+  try { assertPublishable(outPath); }
+  catch (e) { console.error(`✗ ABORT: cannot publish the run-record to ${outPath}: ${e.message}. Refusing to start.`); process.exit(1); }
   // The ledger must be writable before anything is spent.
   try { mkdirSync(dirname(ledgerPath), { recursive: true }); appendFileSync(ledgerPath, ''); }
   catch (e) { log(`✗ ABORT: cannot write the spend ledger ${ledgerPath}: ${e.message}`); process.exit(1); }
@@ -257,8 +263,16 @@ function printTaskTable(task, entry, pick) {
 function emit(report, outPath) {
   log('\n===BENCH_JSON===');
   log(JSON.stringify(report));
-  try { mkdirSync(dirname(outPath), { recursive: true }); writeFileSync(outPath, JSON.stringify(report, null, 2)); log(`\nwrote ${outPath}`); }
-  catch (e) { log(`(could not write run-record: ${e.message})`); }
+  // #1632: publish atomically; success is only reported after the rename. On
+  // failure the stdout JSON above is the full record and the file at outPath
+  // (if any) is the previous complete record, untouched.
+  try { publishFile(outPath, JSON.stringify(report, null, 2)); }
+  catch (e) {
+    console.error(`✗ run-record NOT published to ${outPath}: ${e.message}. Any previous file there is unchanged; the full record is the JSON after ===BENCH_JSON=== on stdout.`);
+    process.exitCode = 1; // not exit(): a piped stdout must drain
+    return;
+  }
+  log(`\nwrote ${outPath}`);
 }
 
 const fmt$ = (x) => x == null ? 'n/a' : `$${x < 0.001 ? x.toExponential(2) : x.toFixed(4)}`;
