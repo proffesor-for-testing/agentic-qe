@@ -103,6 +103,25 @@ latency) + the Pareto pick, then a machine-readable payload after
 (`<run>.ledger.jsonl`). The schema mirrors ruflo's `docs/benchmarks/` shape so
 runs drop straight into that analysis.
 
+**Publishing the run-record (#1632).** The record is written to a temporary
+file created exclusively in the destination's directory
+(`.<name>.<pid>.<random>.tmp`), flushed, and renamed over the destination;
+`wrote <path>` is printed only after the rename. So if the bench is killed or
+crashes at any point, a reader of the destination (for example
+`regrade.mjs --report`) sees the complete previous record, the complete new
+one, or, on a fresh destination, no file at all, never a partly written
+record. A kill before the rename can leave the `.tmp` file behind; it is
+never the record and can be deleted. If the record can't be published (a
+write or rename error), the bench prints `run-record NOT published to <path>`
+with the reason on stderr and exits 1; the previous file at that path is
+unchanged and the full record is still on stdout after `===BENCH_JSON===`. An
+existing directory as the destination is refused before the run spends
+anything. This covers process interruption only: the directory is not synced
+after the rename, so durability across a power loss is not promised. Two runs
+started with the same `--out` each publish a complete record and the last
+rename wins; the record's `spend.runId` picks out its own entries in the
+shared ledger.
+
 Every v5 record carries its evidence (#1522, #1529, #1525, #1616):
 
 - `benchmarkRevision` (git HEAD), `graders.mutation` (the test-generation grader
