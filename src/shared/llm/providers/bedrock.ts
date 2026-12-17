@@ -2,14 +2,21 @@
  * Agentic QE v3 - AWS Bedrock Provider
  * ADR-043: Vendor-Independent LLM Support (Milestone 6)
  *
- * AWS Bedrock LLM provider supporting Claude models via AWS infrastructure.
- * Provides enterprise-grade access to Claude with AWS credential chain support.
+ * AWS Bedrock LLM provider for Claude models, calling the Bedrock Runtime
+ * InvokeModel API directly with a built-in AWS Signature V4 signer.
  *
- * Features:
- * - ARN-style model IDs: anthropic.claude-3-5-sonnet-20241022-v2:0
- * - AWS credential chain: environment vars, IAM role, STS, profile
- * - Streaming support via Bedrock's streaming API
+ * Supported:
+ * - Bedrock model IDs (e.g. anthropic.claude-sonnet-4-5-20250929-v1:0), inference
+ *   profile IDs and ARNs, passed as-is or mapped from canonical Claude names
+ * - Static credentials only: accessKeyId / secretAccessKey / sessionToken from
+ *   config, else AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_SESSION_TOKEN
+ * - Non-streaming requests (InvokeModel), with retry on 429 and 5xx
  * - Cost calculation for Bedrock pricing
+ *
+ * Not supported: streaming (InvokeModelWithResponseStream), and the AWS default
+ * credential chain (shared config/credentials profiles, SSO, IAM roles via
+ * IMDS/ECS, web identity, STS AssumeRole). To use temporary credentials, obtain
+ * them outside this provider and pass sessionToken.
  */
 
 import {
@@ -44,13 +51,16 @@ import { applyAnthropicParams } from '../anthropic-params';
 export interface BedrockConfig extends LLMConfig {
   /** AWS region (e.g., 'us-east-1') */
   region?: string;
-  /** AWS access key ID (optional if using IAM role) */
+  /** AWS access key ID (falls back to AWS_ACCESS_KEY_ID) */
   accessKeyId?: string;
-  /** AWS secret access key (optional if using IAM role) */
+  /** AWS secret access key (falls back to AWS_SECRET_ACCESS_KEY) */
   secretAccessKey?: string;
   /** AWS session token (optional, for temporary credentials) */
   sessionToken?: string;
-  /** AWS profile name (optional, for profile-based credentials) */
+  /**
+   * AWS profile name. Not read: this provider does not load shared config or
+   * credentials files. Kept for configuration compatibility.
+   */
   profile?: string;
   /** Bedrock model ID in ARN format */
   model: string;
@@ -102,6 +112,17 @@ interface AWSSigningContext {
   accessKeyId: string;
   secretAccessKey: string;
   sessionToken?: string;
+}
+
+/**
+ * RFC 3986 percent-encoding as SigV4 defines it: everything except the
+ * unreserved characters A-Z a-z 0-9 - _ . ~ is encoded.
+ */
+function uriEscape(value: string): string {
+  return encodeURIComponent(value).replace(
+    /[!'()*]/g,
+    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`
+  );
 }
 
 // ============================================================================
@@ -176,7 +197,7 @@ export class BedrockProvider implements LLMProvider {
     if (!credentials) {
       return {
         healthy: false,
-        error: 'AWS credentials not configured. Set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY environment variables, or use IAM role.',
+        error: 'AWS credentials not configured. Set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY (and AWS_SESSION_TOKEN for temporary credentials), or pass them in the provider config. IAM roles and profiles are not resolved by this provider.',
       };
     }
 
@@ -463,7 +484,10 @@ export class BedrockProvider implements LLMProvider {
   private getEndpointUrl(modelId: string): string {
     const region = this.getRegion();
     const baseUrl = this.config.baseUrl ?? `https://bedrock-runtime.${region}.amazonaws.com`;
-    return `${baseUrl}/model/${modelId}/invoke`;
+    // The model ID is one path label: its ':' and, in inference-profile ARNs,
+    // '/' must be percent-encoded, as the AWS SDKs do. Unencoded, the '/'
+    // changes the route and the signature no longer matches.
+    return `${baseUrl}/model/${uriEscape(modelId)}/invoke`;
   }
 
   /**
@@ -537,8 +561,10 @@ export class BedrockProvider implements LLMProvider {
   }
 
   /**
-   * Sign request with AWS Signature V4
-   * Note: This is a simplified implementation. In production, use @aws-sdk/signature-v4
+   * Sign request with AWS Signature V4 (headers: content-type, host,
+   * x-amz-date, and x-amz-security-token when a session token is set).
+   * Verified against botocore and @smithy/signature-v4 in
+   * tests/unit/shared/llm/providers/bedrock-sigv4.test.ts.
    */
   private async signRequest(
     url: string,
@@ -562,7 +588,12 @@ export class BedrockProvider implements LLMProvider {
 
     // Create canonical request
     const method = 'POST';
-    const canonicalUri = parsedUrl.pathname;
+    // For every service except S3, SigV4 URI-encodes each path segment of the
+    // already-encoded request path a second time ('%3A' becomes '%253A').
+    const canonicalUri = parsedUrl.pathname
+      .split('/')
+      .map((segment) => uriEscape(segment))
+      .join('/');
     const canonicalQueryString = '';
     const signedHeaders = Object.keys(headers)
       .map((k) => k.toLowerCase())
