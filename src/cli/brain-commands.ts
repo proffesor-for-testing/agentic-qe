@@ -10,6 +10,8 @@
  *   - 'jsonl' — JSONL directory format (fallback, no native dependency)
  */
 
+import { existsSync, mkdirSync } from 'fs';
+import { dirname } from 'path';
 import { openDatabase } from '../shared/safe-db.js';
 import {
   exportBrain as coreExportBrain,
@@ -110,7 +112,7 @@ export async function importBrain(
   const format = detectImportFormat(containerPath, options.format);
 
   if (format === 'rvf') {
-    const db = openDatabase(dbPath);
+    const db = openImportTarget(dbPath, options.dryRun);
     try {
       return importBrainFromRvf(db, containerPath, {
         mergeStrategy: options.mergeStrategy,
@@ -122,12 +124,24 @@ export async function importBrain(
   }
 
   // JSONL fallback
-  const db = openDatabase(dbPath);
+  const db = openImportTarget(dbPath, options.dryRun);
   try {
     return coreImportBrain(db, containerPath, options);
   } finally {
     db.close();
   }
+}
+
+/**
+ * Open the import target (#1627). A project without .agentic-qe/ yet gets the
+ * directory, so a brain can be restored into a new project. A dry run never
+ * creates anything: with no database file it previews against an empty
+ * in-memory one.
+ */
+function openImportTarget(dbPath: string, dryRun?: boolean): ReturnType<typeof openDatabase> {
+  if (dryRun && !existsSync(dbPath)) return openDatabase(':memory:');
+  mkdirSync(dirname(dbPath), { recursive: true });
+  return openDatabase(dbPath);
 }
 
 /**
