@@ -130,6 +130,28 @@ describe('Init Command', () => {
       );
     });
 
+    it('should parse --with-antigravity and route to modular init without --auto', async () => {
+      const program = new Command();
+      const handler = new InitHandler(async () => undefined as never);
+      const context = {} as CLIContext;
+      const execute = vi.spyOn(handler, 'execute').mockResolvedValue(undefined);
+      handler.register(program, context);
+
+      await program.parseAsync(['node', 'aqe', 'init', '--with-antigravity']);
+
+      expect(execute).toHaveBeenCalledWith(
+        expect.objectContaining({ withAntigravity: true }),
+        context,
+      );
+
+      execute.mockRestore();
+      const modular = vi.spyOn(handler as any, 'runModularInit').mockResolvedValue(undefined);
+      const standard = vi.spyOn(handler as any, 'runStandardInit').mockResolvedValue(undefined);
+      await handler.execute({ withAntigravity: true } as any, context);
+      expect(modular).toHaveBeenCalledOnce();
+      expect(standard).not.toHaveBeenCalled();
+    });
+
     it('should parse --no-statusline as an explicit opt-out', async () => {
       const program = new Command();
       const handler = new InitHandler(async () => undefined as never);

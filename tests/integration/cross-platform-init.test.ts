@@ -22,6 +22,7 @@ import { createRooCodeInstaller } from '../../src/init/roocode-installer.js';
 import { createCodexInstaller } from '../../src/init/codex-installer.js';
 import { createWindsurfInstaller } from '../../src/init/windsurf-installer.js';
 import { createContinueDevInstaller } from '../../src/init/continuedev-installer.js';
+import { createAntigravityInstaller } from '../../src/init/antigravity-installer.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -43,7 +44,7 @@ function readFileAt(relativePath: string): string {
 
 const ALL_PLATFORMS: PlatformId[] = [
   'copilot', 'cursor', 'cline', 'kilocode', 'roocode',
-  'codex', 'windsurf', 'continuedev',
+  'codex', 'windsurf', 'continuedev', 'antigravity',
 ];
 
 /**
@@ -60,6 +61,7 @@ async function installPlatform(platformId: PlatformId, overwrite = false) {
     case 'codex':       return createCodexInstaller(opts).install();
     case 'windsurf':    return createWindsurfInstaller(opts).install();
     case 'continuedev': return createContinueDevInstaller(opts).install();
+    case 'antigravity': return createAntigravityInstaller(opts).install();
   }
 }
 
@@ -97,7 +99,7 @@ describe('Cross-Platform Init - E2E', () => {
   // -------------------------------------------------------------------------
 
   describe('Init with all platforms', () => {
-    it('creates config and rules files for all 8 platforms', async () => {
+    it('creates config and rules files for all 9 platforms', async () => {
       const results = await installAllPlatforms();
 
       for (const platformId of ALL_PLATFORMS) {
@@ -135,14 +137,14 @@ describe('Cross-Platform Init - E2E', () => {
     it('total file count matches expectations', async () => {
       await installAllPlatforms();
 
-      // Each platform creates 2 files: config + rules = 16 files
+      // Each platform creates 2 core files: config + rules = 18 files
       let fileCount = 0;
       for (const platformId of ALL_PLATFORMS) {
         const def = PLATFORM_REGISTRY[platformId];
         if (fileExists(def.configPath)) fileCount++;
         if (fileExists(def.rulesPath)) fileCount++;
       }
-      expect(fileCount).toBe(16);
+      expect(fileCount).toBe(18);
     });
   });
 
@@ -191,6 +193,7 @@ describe('Cross-Platform Init - E2E', () => {
       { dir: '.codex', platformId: 'codex' },
       { dir: '.windsurf', platformId: 'windsurf' },
       { dir: '.continue', platformId: 'continuedev' },
+      { dir: '.agent', platformId: 'antigravity' },
     ];
 
     it.each(autoDetectMappings)(

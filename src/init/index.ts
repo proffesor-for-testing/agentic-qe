@@ -180,3 +180,16 @@ export { WindsurfInstaller, createWindsurfInstaller } from './windsurf-installer
 export type { ContinueDevInstallerOptions, ContinueDevInstallResult } from './continuedev-installer.js';
 export { ContinueDevInstaller, createContinueDevInstaller } from './continuedev-installer.js';
 
+export type {
+  AntigravityInstallerOptions,
+  AntigravityInstallResult,
+  AntigravityComponentOutcome,
+} from './antigravity-installer.js';
+export {
+  AntigravityInstaller,
+  createAntigravityInstaller,
+  detectAntigravityWorkspace,
+  ANTIGRAVITY_DETECTION_MARKERS,
+  ANTIGRAVITY_PLUGIN_DIR,
+} from './antigravity-installer.js';
+

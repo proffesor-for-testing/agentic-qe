@@ -23,6 +23,7 @@ import { createRooCodeInstaller } from '../../src/init/roocode-installer.js';
 import { createCodexInstaller } from '../../src/init/codex-installer.js';
 import { createWindsurfInstaller } from '../../src/init/windsurf-installer.js';
 import { createContinueDevInstaller } from '../../src/init/continuedev-installer.js';
+import { createAntigravityInstaller } from '../../src/init/antigravity-installer.js';
 import { PLATFORM_REGISTRY, type PlatformId } from '../../src/init/platform-config-generator.js';
 
 // ---------------------------------------------------------------------------
@@ -57,6 +58,7 @@ function createInstallerFor(platformId: PlatformId, opts?: { overwrite?: boolean
     case 'codex':      return createCodexInstaller(options);
     case 'windsurf':   return createWindsurfInstaller(options);
     case 'continuedev': return createContinueDevInstaller(options);
+    case 'antigravity': return createAntigravityInstaller(options);
   }
 }
 
@@ -78,7 +80,7 @@ afterEach(() => {
 
 const ALL_PLATFORMS: PlatformId[] = [
   'copilot', 'cursor', 'cline', 'kilocode', 'roocode',
-  'codex', 'windsurf', 'continuedev',
+  'codex', 'windsurf', 'continuedev', 'antigravity',
 ];
 
 describe('Platform Installers - Integration', () => {
@@ -139,7 +141,7 @@ describe('Platform Installers - Integration', () => {
   describe('Config format validation', () => {
 
     describe('JSON platforms', () => {
-      const jsonPlatforms: PlatformId[] = ['copilot', 'cursor', 'cline', 'kilocode', 'roocode', 'windsurf'];
+      const jsonPlatforms: PlatformId[] = ['copilot', 'cursor', 'cline', 'kilocode', 'roocode', 'windsurf', 'antigravity'];
 
       it.each(jsonPlatforms)('%s produces valid JSON config', async (platformId) => {
         const def = PLATFORM_REGISTRY[platformId];
@@ -200,7 +202,7 @@ describe('Platform Installers - Integration', () => {
         expect(parsed[0]).toHaveProperty('slug', 'qe-engineer');
       });
 
-      const markdownRulesPlatforms: PlatformId[] = ['copilot', 'cursor', 'codex', 'windsurf'];
+      const markdownRulesPlatforms: PlatformId[] = ['copilot', 'cursor', 'codex', 'windsurf', 'antigravity'];
 
       it.each(markdownRulesPlatforms)('%s produces markdown rules', async (platformId) => {
         const def = PLATFORM_REGISTRY[platformId];
@@ -228,7 +230,7 @@ describe('Platform Installers - Integration', () => {
   // -------------------------------------------------------------------------
 
   describe('All platforms simultaneously', () => {
-    it('installs all 8 platforms in the same directory without conflicts', async () => {
+    it('installs all 9 platforms in the same directory without conflicts', async () => {
       const results = await Promise.all(
         ALL_PLATFORMS.map(async (platformId) => {
           const installer = createInstallerFor(platformId);
@@ -273,7 +275,7 @@ describe('Platform Installers - Integration', () => {
   describe('Overwrite and merge behavior', () => {
 
     describe('JSON platforms merge correctly', () => {
-      const jsonPlatforms: PlatformId[] = ['copilot', 'cursor', 'cline', 'kilocode', 'roocode', 'windsurf'];
+      const jsonPlatforms: PlatformId[] = ['copilot', 'cursor', 'cline', 'kilocode', 'roocode', 'windsurf', 'antigravity'];
 
       it.each(jsonPlatforms)('%s merges with existing JSON config', async (platformId) => {
         const def = PLATFORM_REGISTRY[platformId];

@@ -1,6 +1,6 @@
 # Multi-Platform Setup Guide
 
-> Agentic QE supports 11 coding agent platforms via MCP (Model Context Protocol).
+> Agentic QE supports 12 coding agent platforms via MCP (Model Context Protocol).
 > This guide covers setup for all platforms.
 
 ## Quick Setup
@@ -39,6 +39,7 @@ npx agentic-qe platform verify copilot
 | OpenAI Codex CLI | `.codex/config.toml` | TOML | `AGENTS.md` | `.codex/` |
 | Windsurf | `.windsurf/mcp_config.json` | JSON | `.windsurfrules` | `.windsurf/` |
 | Continue.dev | `.continue/config.yaml` | YAML | `.continue/rules/aqe-qe-standards.yaml` | `.continue/` |
+| Google Antigravity | `.agents/plugins/agentic-qe/mcp_config.json` | JSON | `.agents/plugins/agentic-qe/rules/AGENTS.md` | `GEMINI.md`, `.agent/`, `.agents/{rules,plugins,agents,hooks.json,...}` |
 
 ---
 
@@ -399,6 +400,53 @@ The installer also creates `.continue/rules/aqe-qe-standards.yaml` with QE rules
 
 ---
 
+## Google Antigravity
+
+Google Antigravity (CLI `agy`, Antigravity 2.0 desktop app, and Antigravity IDE) loads project-scoped MCP servers, behavioral rules, lifecycle hooks, and skills from workspace plugins under `.agents/plugins/<name>/`.
+
+### Automated Setup
+
+```bash
+npx agentic-qe init --auto --with-antigravity
+# or
+npx agentic-qe platform setup antigravity
+```
+
+This creates a self-contained, auto-discovered Antigravity workspace plugin under `.agents/plugins/agentic-qe/`:
+
+- `.agents/plugins/agentic-qe/plugin.json` — native Antigravity plugin manifest (togglable via `agy plugin enable/disable agentic-qe`)
+- `.agents/plugins/agentic-qe/mcp_config.json` — stdio MCP server configuration (supports `--no-database` and `--no-mcp`)
+- `.agents/plugins/agentic-qe/rules/AGENTS.md` — consolidated QE behavioral rules (no collision with Codex root `AGENTS.md`)
+- `.agents/plugins/agentic-qe/hooks.json` + `hooks/` — native Antigravity camelCase lifecycle hooks (`SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`, `Stop`)
+- `.agents/plugins/agentic-qe/skills/` — curated AQE skills (`aqe-plan-quality`, `aqe-plan-work`, `aqe-research`, `aqe-review-quality`, `aqe-test-change`)
+
+### Standalone Fleet Plugin
+
+To install the full 11-agent, 9-skill AQE fleet bundle directly in Antigravity:
+
+```bash
+agy plugin install ./plugins/agentic-qe-antigravity
+agy plugin validate ./plugins/agentic-qe-antigravity --strict
+```
+
+### Global MCP Registration (Optional)
+
+To register the AQE MCP server globally across all Antigravity workspaces (`~/.gemini/config/mcp_config.json`):
+
+```bash
+agy mcp add --env AQE_V3_MODE=true --env AQE_MEMORY_PATH=.agentic-qe/memory.db agentic-qe -- npx -y --allow-scripts=better-sqlite3,hnswlib-node agentic-qe@latest mcp
+```
+
+### Verification
+
+```bash
+npx agentic-qe platform verify antigravity
+# Optional: validate directly with Antigravity CLI
+agy plugin validate .agents/plugins/agentic-qe --strict
+```
+
+---
+
 ## Multi-Platform Setup
 
 To configure all platforms at once:
@@ -407,7 +455,7 @@ To configure all platforms at once:
 npx agentic-qe init --auto --with-all-platforms
 ```
 
-This creates config files for all 8 platforms. Files are merge-safe — existing configs are preserved and AQE entries are appended.
+This creates config files for all 9 registered platforms. Files are merge-safe — existing configs are preserved and AQE entries are appended.
 
 ## Auto-Detection
 
@@ -422,6 +470,7 @@ When running `npx agentic-qe init --auto`, platforms are auto-detected based on 
 | `.codex/` | OpenAI Codex CLI |
 | `.windsurf/` | Windsurf |
 | `.continue/` | Continue.dev |
+| `GEMINI.md`, `.agent/`, `_agents/`, `.agents/{rules,plugins,agents,hooks.json,...}` | Google Antigravity |
 
 > **Note**: Cline is not auto-detected (shares `.vscode/` with Copilot). Use `--with-cline` explicitly.
 
