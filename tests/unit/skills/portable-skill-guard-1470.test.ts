@@ -9,7 +9,13 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { ROOT } from './helpers/bsd-grep-env';
 
-const TREES = ['assets/skills', '.claude/skills', '.kiro/skills', 'plugins/agentic-qe-fleet/skills'];
+const TREES = [
+  'assets/skills',
+  '.claude/skills',
+  '.kiro/skills',
+  'plugins/agentic-qe-fleet/skills',
+  'plugins/agentic-qe-antigravity/skills',
+];
 const GREP_P = /\bgrep\b[^\n|;&]*?\s(?:-[A-Za-z]*P[A-Za-z]*\b|--perl-regexp\b)/;
 const GREP_GNU_ESCAPE = /\bgrep\b[^\n|;&]*\\[sw+|]/;
 

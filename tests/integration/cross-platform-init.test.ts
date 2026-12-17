@@ -193,7 +193,7 @@ describe('Cross-Platform Init - E2E', () => {
       { dir: '.codex', platformId: 'codex' },
       { dir: '.windsurf', platformId: 'windsurf' },
       { dir: '.continue', platformId: 'continuedev' },
-      { dir: '.agent', platformId: 'antigravity' },
+      { dir: '.antigravity-plugin', platformId: 'antigravity' },
     ];
 
     it.each(autoDetectMappings)(

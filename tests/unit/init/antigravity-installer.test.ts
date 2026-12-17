@@ -185,17 +185,39 @@ describe('detectAntigravityWorkspace()', () => {
     expect(detectAntigravityWorkspace(tempDir)).toBe(false);
   });
 
+  // PR #1635 review: Gemini CLI / generic agent folders / Codex marketplaces
+  // must not trigger `aqe init --auto` (or `--upgrade`) Antigravity installs.
+  it('does NOT detect a plain Gemini CLI repo (GEMINI.md + .gemini/)', () => {
+    writeFileSync(join(tempDir, 'GEMINI.md'), '# Gemini instructions\n');
+    mkdirSync(join(tempDir, '.gemini'), { recursive: true });
+    writeFileSync(join(tempDir, '.gemini', 'settings.json'), '{}\n');
+    expect(detectAntigravityWorkspace(tempDir)).toBe(false);
+  });
+
+  it('does NOT detect a repo with only .agent/workflows/', () => {
+    mkdirSync(join(tempDir, '.agent', 'workflows'), { recursive: true });
+    writeFileSync(join(tempDir, '.agent', 'workflows', 'deploy.md'), '# deploy\n');
+    expect(detectAntigravityWorkspace(tempDir)).toBe(false);
+  });
+
+  it.each(['_agents', '_agent', '.gemini-plugin'])('does NOT detect a repo with only %s/', (dir) => {
+    mkdirSync(join(tempDir, dir), { recursive: true });
+    expect(detectAntigravityWorkspace(tempDir)).toBe(false);
+  });
+
+  it('does NOT detect a Codex repo with a plugin marketplace at .agents/plugins/marketplace.json', () => {
+    mkdirSync(join(tempDir, '.codex'), { recursive: true });
+    mkdirSync(join(tempDir, '.agents', 'plugins'), { recursive: true });
+    writeFileSync(join(tempDir, '.agents', 'plugins', 'marketplace.json'), '{"plugins":[]}\n');
+    mkdirSync(join(tempDir, '.agents', 'skills', 'aqe-test-change'), { recursive: true });
+    expect(detectAntigravityWorkspace(tempDir)).toBe(false);
+  });
+
   it.each([
-    ['GEMINI.md', 'file'],
-    ['.agent', 'dir'],
-    ['_agents', 'dir'],
-    ['.agents/rules', 'dir'],
-    ['.agents/plugins', 'dir'],
-    ['.agents/agents', 'dir'],
-    ['.agents/hooks.json', 'file'],
-    ['.agents/plugins.json', 'file'],
-    ['.agents/skills.json', 'file'],
     ['.antigravity-plugin', 'dir'],
+    ['.agents/plugins/agentic-qe', 'dir'],
+    ['.agents/hooks.json', 'file'],
+    ['.agents/rules', 'dir'],
   ] as const)('detects Antigravity workspace when %s exists', (marker, kind) => {
     const target = join(tempDir, marker);
     if (kind === 'dir') {

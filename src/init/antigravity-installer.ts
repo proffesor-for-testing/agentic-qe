@@ -39,30 +39,29 @@ import {
 export const ANTIGRAVITY_PLUGIN_DIR = join('.agents', 'plugins', 'agentic-qe');
 
 /**
- * Standard workspace markers used by Google Antigravity (CLI, App, IDE).
+ * Antigravity-specific workspace markers used for `aqe init --auto` detection.
  *
- * Intentionally excludes a bare `.agents/` or `.agents/skills/` directory
- * because OpenAI Codex CLI also installs skills into `.agents/skills/`.
+ * Deliberately narrow: auto-detection must only fire for workspaces that are
+ * unambiguously Antigravity. It intentionally excludes:
+ *   - `GEMINI.md` / `.gemini/` / `.gemini-plugin` (plain Gemini CLI repos)
+ *   - `.agent/`, `_agents/`, `_agent/` (generic agent folders used by many tools)
+ *   - a bare `.agents/`, `.agents/skills/` or `.agents/plugins/` (OpenAI Codex
+ *     installs skills into `.agents/skills/` and plugin marketplaces at
+ *     `.agents/plugins/marketplace.json`)
+ *
+ * Use `--with-antigravity` to install into any other workspace explicitly.
  */
 export const ANTIGRAVITY_DETECTION_MARKERS = [
-  'GEMINI.md',
-  '.agent',
-  '_agents',
-  '_agent',
   '.antigravity-plugin',
-  '.gemini-plugin',
-  '.agents/rules',
-  '.agents/plugins',
-  '.agents/agents',
+  ANTIGRAVITY_PLUGIN_DIR,
   '.agents/hooks.json',
-  '.agents/rules.json',
-  '.agents/skills.json',
-  '.agents/plugins.json',
+  '.agents/rules',
 ] as const;
 
 /**
- * Detect whether `projectRoot` already contains standard Antigravity workspace
- * markers (e.g. `GEMINI.md`, `.agent/`, `.agents/rules/`, `.agents/plugins/`).
+ * Detect whether `projectRoot` already contains Antigravity-specific workspace
+ * markers (`.antigravity-plugin`, `.agents/plugins/agentic-qe/`,
+ * `.agents/hooks.json`, `.agents/rules/`).
  */
 export function detectAntigravityWorkspace(projectRoot: string): boolean {
   return ANTIGRAVITY_DETECTION_MARKERS.some((marker) => existsSync(join(projectRoot, marker)));

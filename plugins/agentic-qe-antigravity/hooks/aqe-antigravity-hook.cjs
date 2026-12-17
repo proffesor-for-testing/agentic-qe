@@ -21,7 +21,10 @@ const path = require('node:path');
 
 function readStdin() {
   try {
-    return JSON.parse(fs.readFileSync(0, 'utf8') || '{}');
+    const parsed = JSON.parse(fs.readFileSync(0, 'utf8') || '{}');
+    // Only plain objects are valid hook payloads; null, arrays, numbers and
+    // strings are treated as an empty payload so the adapter stays fail-open.
+    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
   } catch {
     return {};
   }
@@ -353,4 +356,13 @@ module.exports = {
   defaultFailOpen,
 };
 
-if (require.main === module) main();
+if (require.main === module) {
+  try {
+    main();
+  } catch {
+    // Never let an unexpected throw block Antigravity: emit the fail-open
+    // response for this subcommand and exit cleanly.
+    writeJson(defaultFailOpen(process.argv[2]));
+    process.exit(0);
+  }
+}

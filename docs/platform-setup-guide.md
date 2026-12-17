@@ -39,7 +39,7 @@ npx agentic-qe platform verify copilot
 | OpenAI Codex CLI | `.codex/config.toml` | TOML | `AGENTS.md` | `.codex/` |
 | Windsurf | `.windsurf/mcp_config.json` | JSON | `.windsurfrules` | `.windsurf/` |
 | Continue.dev | `.continue/config.yaml` | YAML | `.continue/rules/aqe-qe-standards.yaml` | `.continue/` |
-| Google Antigravity | `.agents/plugins/agentic-qe/mcp_config.json` | JSON | `.agents/plugins/agentic-qe/rules/AGENTS.md` | `GEMINI.md`, `.agent/`, `.agents/{rules,plugins,agents,hooks.json,...}` |
+| Google Antigravity | `.agents/plugins/agentic-qe/mcp_config.json` | JSON | `.agents/plugins/agentic-qe/rules/AGENTS.md` | `.antigravity-plugin/`, `.agents/plugins/agentic-qe/`, `.agents/hooks.json`, `.agents/rules/` |
 
 ---
 
@@ -470,9 +470,11 @@ When running `npx agentic-qe init --auto`, platforms are auto-detected based on 
 | `.codex/` | OpenAI Codex CLI |
 | `.windsurf/` | Windsurf |
 | `.continue/` | Continue.dev |
-| `GEMINI.md`, `.agent/`, `_agents/`, `.agents/{rules,plugins,agents,hooks.json,...}` | Google Antigravity |
+| `.antigravity-plugin/`, `.agents/plugins/agentic-qe/`, `.agents/hooks.json`, `.agents/rules/` | Google Antigravity |
 
 > **Note**: Cline is not auto-detected (shares `.vscode/` with Copilot). Use `--with-cline` explicitly.
+>
+> **Note**: Google Antigravity is only auto-detected from Antigravity-specific markers. Plain Gemini CLI repos (`GEMINI.md`, `.gemini/`), generic `.agent/` / `_agents/` folders, and Codex skill or plugin-marketplace trees under `.agents/` do not trigger it. Use `--with-antigravity` to install explicitly.
 
 ## Verifying Configuration
 

@@ -5,7 +5,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -175,6 +175,47 @@ process.stdout.write(${JSON.stringify(JSON.stringify(response) + '\n')});
       { AQE_ANTIGRAVITY_RUNTIME: stubRuntime },
     );
     expect(stop).toEqual({ decision: 'allow' });
+  });
+
+  it('maps a runtime decision of "block" to a strict deny', () => {
+    writeStubRuntime({ decision: 'block', reason: 'Blocked by AQE runtime' });
+    const out = runAdapter(
+      'pre-edit',
+      {
+        conversationId: 'conv-5',
+        cwd: tempDir,
+        toolCall: { id: 'toolu_5', name: 'edit_file', args: { Path: '/repo/.agentic-qe/memory.db' } },
+      },
+      { AQE_ANTIGRAVITY_RUNTIME: stubRuntime },
+    );
+    expect(out).toEqual({ decision: 'deny', reason: 'Blocked by AQE runtime' });
+  });
+
+  // PR #1635 review: a non-object JSON payload used to throw a TypeError
+  // (exit 1) instead of failing open.
+  describe.each([
+    ['null', 'null'],
+    ['array', '[1,2,3]'],
+    ['number', '42'],
+    ['string', '"hello"'],
+  ])('fails open on a non-object %s payload', (_label, raw) => {
+    it.each([
+      ['route', {}],
+      ['pre-command', { decision: 'allow' }],
+      ['pre-edit', { decision: 'allow' }],
+      ['post-command', {}],
+      ['session-start', {}],
+      ['stop', { decision: 'allow' }],
+    ])('%s exits 0 with the fail-open response', (subcommand, expected) => {
+      const res = spawnSync(process.execPath, [ADAPTER_PATH, subcommand], {
+        input: raw,
+        encoding: 'utf8',
+        env: { ...process.env, AQE_ANTIGRAVITY_RUNTIME: '/nonexistent-runtime.cjs' },
+      });
+      expect(res.status).toBe(0);
+      expect(res.stderr).not.toMatch(/TypeError/);
+      expect(JSON.parse(res.stdout.trim())).toEqual(expected);
+    });
   });
 
   it('fails open when workspace or runtime is unavailable', () => {
