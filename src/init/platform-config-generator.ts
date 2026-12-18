@@ -2,7 +2,7 @@
  * Universal Platform Config Generator
  * Generates MCP configs and behavioral rules for all supported coding agent platforms.
  *
- * Supports: GitHub Copilot, Cursor, Cline, Kilo Code, Roo Code, OpenAI Codex, Windsurf, Continue.dev
+ * Supports: GitHub Copilot, Cursor, Cline, Kilo Code, Roo Code, OpenAI Codex, Windsurf, Continue.dev, Google Antigravity
  */
 
 import { createRequire } from 'module';
@@ -20,7 +20,8 @@ export type PlatformId =
   | 'roocode'
   | 'codex'
   | 'windsurf'
-  | 'continuedev';
+  | 'continuedev'
+  | 'antigravity';
 
 export interface PlatformDefinition {
   id: PlatformId;
@@ -138,6 +139,18 @@ export const PLATFORM_REGISTRY: Record<PlatformId, PlatformDefinition> = {
     configKey: 'mcpServers',
     rulesPath: '.continue/rules/aqe-qe-standards.yaml',
     rulesFormat: 'yaml',
+    supportsAutoApprove: false,
+    supportsCustomModes: false,
+    globalConfig: false,
+  },
+  antigravity: {
+    id: 'antigravity',
+    name: 'Google Antigravity',
+    configPath: '.agents/plugins/agentic-qe/mcp_config.json',
+    configFormat: 'json',
+    configKey: 'mcpServers',
+    rulesPath: '.agents/plugins/agentic-qe/rules/AGENTS.md',
+    rulesFormat: 'markdown',
     supportsAutoApprove: false,
     supportsCustomModes: false,
     globalConfig: false,

@@ -68,6 +68,7 @@ export class ModularInitOrchestrator {
         codexGuidance: options.codexGuidance,
         withWindsurf: options.withWindsurf || allPlatforms,
         withContinueDev: options.withContinueDev || allPlatforms,
+        withAntigravity: options.withAntigravity || allPlatforms,
         withAllPlatforms: options.withAllPlatforms,
         n8nApiConfig: options.n8nApiConfig,
         wizardAnswers: options.wizardAnswers,

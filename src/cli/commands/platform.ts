@@ -18,6 +18,7 @@ import {
   type PlatformDefinition,
 } from '../../init/platform-config-generator.js';
 import { selectCodexSkills } from '../../init/codex-skill-manifest.js';
+import { ANTIGRAVITY_PLUGIN_DIR } from '../../init/antigravity-installer.js';
 import { toErrorMessage } from '../../shared/error-utils.js';
 
 // ============================================================================
@@ -36,6 +37,7 @@ const PLATFORM_INSTALLERS = {
   codex: () => import('../../init/codex-installer.js'),
   windsurf: () => import('../../init/windsurf-installer.js'),
   continuedev: () => import('../../init/continuedev-installer.js'),
+  antigravity: () => import('../../init/antigravity-installer.js'),
 } satisfies Record<PlatformId, () => Promise<unknown>>;
 
 function isValidPlatformId(name: string): name is PlatformId {
@@ -195,6 +197,65 @@ export function verifyPlatformConfiguration(
       : `missing: ${missingSkills.join(', ')}`);
   }
 
+  if (platformId === 'antigravity') {
+    const pluginDir = path.join(projectRoot, ANTIGRAVITY_PLUGIN_DIR);
+    const manifestPath = path.join(pluginDir, 'plugin.json');
+    let manifestValid = false;
+    if (existsSync(manifestPath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(manifestPath, 'utf-8')) as { name?: unknown };
+        manifestValid = typeof parsed.name === 'string' && parsed.name.trim().length > 0;
+      } catch {
+        manifestValid = false;
+      }
+    }
+    add('Plugin manifest', manifestValid, manifestValid
+      ? `${ANTIGRAVITY_PLUGIN_DIR}/plugin.json is valid`
+      : `missing or invalid ${ANTIGRAVITY_PLUGIN_DIR}/plugin.json`);
+
+    const hooksPath = path.join(pluginDir, 'hooks.json');
+    let hooksValid = false;
+    if (existsSync(hooksPath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(hooksPath, 'utf-8')) as Record<string, unknown>;
+        const aqeHook = parsed['agentic-qe'] as Record<string, unknown> | undefined;
+        hooksValid = Boolean(
+          aqeHook &&
+          typeof aqeHook === 'object' &&
+          Array.isArray(aqeHook.SessionStart) &&
+          Array.isArray(aqeHook.PreInvocation) &&
+          Array.isArray(aqeHook.PreToolUse) &&
+          Array.isArray(aqeHook.PostToolUse) &&
+          Array.isArray(aqeHook.Stop),
+        );
+      } catch {
+        hooksValid = false;
+      }
+    }
+    add('Lifecycle hooks', hooksValid, hooksValid
+      ? `${ANTIGRAVITY_PLUGIN_DIR}/hooks.json is valid`
+      : `missing or invalid ${ANTIGRAVITY_PLUGIN_DIR}/hooks.json`);
+
+    const adapterPresent = existsSync(path.join(pluginDir, 'hooks', 'aqe-antigravity-hook.cjs'));
+    add('Hook adapter', adapterPresent, adapterPresent
+      ? 'aqe-antigravity-hook.cjs present'
+      : 'missing hooks/aqe-antigravity-hook.cjs');
+
+    const runtimePresent = existsSync(path.join(pluginDir, 'hooks', 'aqe-runtime.cjs'));
+    add('Hook runtime', runtimePresent, runtimePresent
+      ? 'aqe-runtime.cjs present'
+      : 'missing hooks/aqe-runtime.cjs');
+
+    const skillsPath = path.join(pluginDir, 'skills');
+    const requiredSkills = selectCodexSkills({ includeRuflo: false });
+    const missingSkills = requiredSkills
+      .filter((skill) => !existsSync(path.join(skillsPath, skill.name, 'SKILL.md')))
+      .map((skill) => skill.name);
+    add('QE skills', missingSkills.length === 0, missingSkills.length === 0
+      ? `${requiredSkills.length} required AQE skill(s) present`
+      : `missing: ${missingSkills.join(', ')}`);
+  }
+
   return { platform: platformId, passed: checks.every((check) => check.passed), checks };
 }
 
@@ -218,8 +279,8 @@ export function createPlatformCommand(): Command {
       console.log(chalk.gray('  ─────────────────────────'));
       console.log('');
 
-      const nameWidth = 18;
-      const configWidth = 36;
+      const nameWidth = 22;
+      const configWidth = 46;
       const statusWidth = 14;
 
       console.log(
@@ -325,6 +386,7 @@ export function createPlatformCommand(): Command {
 
         const result = await installer.install() as {
           success: boolean;
+          manifestInstalled?: boolean;
           mcpConfigured?: boolean;
           rulesInstalled?: boolean;
           agentsMdInstalled?: boolean;
@@ -335,6 +397,9 @@ export function createPlatformCommand(): Command {
 
         if (result.success) {
           console.log(chalk.green(`  ${platform.name} configured successfully`));
+          if (result.manifestInstalled) {
+            console.log(chalk.gray(`    Plugin manifest: ${ANTIGRAVITY_PLUGIN_DIR}/plugin.json`));
+          }
           if (result.mcpConfigured) {
             console.log(chalk.gray(`    MCP config: ${platform.configPath}`));
           }
@@ -347,6 +412,10 @@ export function createPlatformCommand(): Command {
             console.log(options.withRuflo
               ? chalk.green('    Ruflo integration: enabled')
               : chalk.gray('    Ruflo integration: not installed (opt in with --with-ruflo)'));
+          }
+          if (name === 'antigravity') {
+            if (result.hooksConfigured) console.log(chalk.gray(`    Hooks: ${ANTIGRAVITY_PLUGIN_DIR}/hooks.json`));
+            console.log(chalk.gray(`    QE skills: ${result.skillsInstalled ?? 0} installed`));
           }
         } else {
           console.log(chalk.red(`  ${platform.name} setup failed`));

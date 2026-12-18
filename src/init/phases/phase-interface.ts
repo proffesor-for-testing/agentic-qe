@@ -144,6 +144,8 @@ export interface InitOptions {
   withWindsurf?: boolean;
   /** Install Continue.dev MCP config and rules */
   withContinueDev?: boolean;
+  /** Install Google Antigravity workspace plugin (MCP, rules, hooks, QE skills) */
+  withAntigravity?: boolean;
   /** Install all coding agent platform configurations */
   withAllPlatforms?: boolean;
   /** Skip MCP server config (MCP is enabled by default) */

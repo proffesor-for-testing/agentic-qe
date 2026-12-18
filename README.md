@@ -76,6 +76,7 @@ The paths are examples; use a real file in your project. Success means tests you
 | Roo Code | `aqe init --auto --with-roocode` |
 | Windsurf | `aqe init --auto --with-windsurf` |
 | Continue.dev | `aqe init --auto --with-continuedev` |
+| Google Antigravity | `aqe init --auto --with-antigravity` |
 
 These are implemented setup paths, not a claim of identical behavior across clients. The default Claude Code files are also created unless you add `--no-claude` when targeting another client.
 
@@ -112,6 +113,8 @@ claude --plugin-dir ./agentic-qe/plugins/agentic-qe-fleet
 ```
 
 Start with `/aqe-fleet-status`, `/aqe-generate src/services/Auth.ts` or `/aqe-analyze src/`. The plugin registers its own MCP server, pinned to the matching package version (`npx -y --allow-scripts=better-sqlite3,hnswlib-node agentic-qe@<plugin version> mcp`; the flag lets npm 12 build the native SQLite module). See the [plugin README](plugins/agentic-qe-fleet/README.md) for the bundled agents, commands and skills.
+
+For **Google Antigravity** (CLI `agy`, Antigravity 2.0, and Antigravity IDE), install the native workspace plugin via `aqe init --auto --with-antigravity` (or `aqe platform setup antigravity`), or install the standalone 11-agent fleet bundle with `agy plugin install ./plugins/agentic-qe-antigravity` (see [agentic-qe-antigravity README](plugins/agentic-qe-antigravity/README.md)).
 
 <details>
 <summary>Windows and native dependency setup</summary>

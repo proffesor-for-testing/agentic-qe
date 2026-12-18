@@ -26,6 +26,8 @@ const SHIPPED_TREES = [
   '.agents/skills',
   '.opencode',
   '.codex',
+  '.antigravity',
+  'plugins/agentic-qe-antigravity',
 ];
 
 /** File names collected by the default config of a common test runner. */
