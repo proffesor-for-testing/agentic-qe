@@ -20,6 +20,7 @@ import type {
 } from './types.js';
 import type { ActivationResult } from './spreading-activation.js';
 import { getOwn, setOwn } from '../../shared/utils/safe-record.js';
+import { stripUnsafeText } from '../../shared/security/untrusted-text.js';
 
 // ============================================================================
 // Types
@@ -64,6 +65,20 @@ export interface DreamInsight {
 
   /** When this insight was created */
   createdAt: Date;
+}
+
+/**
+ * #1621: the insight with its text ready to show or return to a model.
+ * Insight text quotes the content of the concepts it links, which is stored
+ * pattern text, so control, bidirectional and invisible characters are
+ * removed and line breaks collapse to one space. The text is not shortened.
+ */
+export function withSafeInsightText<T extends Pick<DreamInsight, 'description' | 'suggestedAction'>>(insight: T): T {
+  return {
+    ...insight,
+    description: stripUnsafeText(insight.description),
+    suggestedAction: insight.suggestedAction === undefined ? undefined : stripUnsafeText(insight.suggestedAction),
+  };
 }
 
 /**

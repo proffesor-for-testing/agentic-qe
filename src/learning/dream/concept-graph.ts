@@ -36,6 +36,7 @@ import type {
 import { DEFAULT_CONCEPT_GRAPH_CONFIG } from './types.js';
 import { safeJsonParse } from '../../shared/safe-json.js';
 import { toErrorMessage } from '../../shared/error-utils.js';
+import { stripUnsafeText } from '../../shared/security/untrusted-text.js';
 
 // ============================================================================
 // ConceptGraph Class
@@ -536,7 +537,10 @@ export class ConceptGraph {
 
         const patternNodeId = await this.addNode({
           conceptType,
-          content: `${pattern.name}: ${pattern.description}`,
+          // #1621: concept content is quoted into insight text that MCP and
+          // CLI results return to the model; store it without control,
+          // bidirectional or invisible characters.
+          content: `${stripUnsafeText(pattern.name)}: ${stripUnsafeText(pattern.description)}`,
           patternId: pattern.id,
           metadata: {
             domain: pattern.domain,
