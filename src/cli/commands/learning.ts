@@ -37,6 +37,7 @@ import { backupLearningDatabase, restoreLearningDatabase } from './learning-snap
 import { registerPruneCommand } from './learning-prune.js';
 import { curationCountsAt, formatCurationCounts, registerUnmarkCommand } from './learning-curation.js';
 import { describeDreamRetention } from '../../learning/learning-retention.js';
+import { stripUnsafeText } from '../../shared/security/untrusted-text.js';
 import { createSQLitePatternStore } from '../../learning/sqlite-persistence.js';
 import { getActiveEmbeddingSpaceIdentity } from '../../learning/real-embeddings.js';
 import { inspectEmbeddingSpaceRows } from '../../learning/embedding-space.js';
@@ -379,7 +380,8 @@ function registerConsolidateCommand(learning: Command): void {
             pattern.confidence >= confidenceMin
           ) {
             eligiblePatterns.push({
-              id: pattern.id, name: pattern.name, domain: pattern.qeDomain,
+              // #1621: stored pattern text is printed; strip unsafe characters.
+              id: pattern.id, name: stripUnsafeText(pattern.name), domain: pattern.qeDomain,
               successfulUses: pattern.successfulUses, successRate: pattern.successRate, currentTier: pattern.tier,
             });
           }
@@ -1202,7 +1204,7 @@ function registerDreamCommand(learning: Command): void {
         // #1498: --status/--history/--insights only read past cycles.
         if ((options.status || options.history || options.insights)
           && !requireInitializedProject({ json: options.json })) return;
-        const { createDreamEngine } = await import('../../learning/dream/index.js');
+        const { createDreamEngine, withSafeInsightText } = await import('../../learning/dream/index.js');
         const { assertDreamExecutionAllowed } = await import('../../learning/dream/dream-policy.js');
 
         if (options.status) {
@@ -1258,7 +1260,8 @@ function registerDreamCommand(learning: Command): void {
           const limit = parseInt(options.limit, 10);
           const engine = createDreamEngine();
           await engine.initialize();
-          const pending = await engine.getPendingInsights(limit);
+          // #1621: insight text quotes stored pattern text; print it without unsafe characters.
+          const pending = (await engine.getPendingInsights(limit)).map(withSafeInsightText);
 
           if (options.json) {
             printJson(pending.map(i => ({ id: i.id, type: i.type, description: i.description, noveltyScore: i.noveltyScore, confidenceScore: i.confidenceScore, actionable: i.actionable, applied: i.applied || false, suggestedAction: i.suggestedAction, createdAt: i.createdAt?.toISOString() })));
@@ -1343,6 +1346,8 @@ function registerDreamCommand(learning: Command): void {
         }
 
         const result = await engine.dream(durationMs);
+        // #1621: insight text quotes stored pattern text; print it without unsafe characters.
+        const insights = result.insights.map(withSafeInsightText);
 
         if (options.json) {
           printJson({
@@ -1353,7 +1358,7 @@ function registerDreamCommand(learning: Command): void {
             retention: result.retention
               ? { enabled: result.retention.enabled, steps: describeDreamRetention(result.retention) }
               : undefined,
-            insights: result.insights.map(i => ({ id: i.id, type: i.type, description: i.description, noveltyScore: i.noveltyScore, confidenceScore: i.confidenceScore, actionable: i.actionable })),
+            insights: insights.map(i => ({ id: i.id, type: i.type, description: i.description, noveltyScore: i.noveltyScore, confidenceScore: i.confidenceScore, actionable: i.actionable })),
           });
         } else {
           console.log(chalk.bold('\n🌙 Dream Cycle Complete\n'));
@@ -1374,9 +1379,9 @@ function registerDreamCommand(learning: Command): void {
             console.log(`    Nodes active: ${result.activationStats.nodesActivated}`);
           }
 
-          if (result.insights.length > 0) {
+          if (insights.length > 0) {
             console.log(chalk.bold('\n  Generated Insights:'));
-            for (const i of result.insights) {
+            for (const i of insights) {
               const novelty = i.noveltyScore >= 0.7 ? chalk.green(`${(i.noveltyScore * 100).toFixed(0)}%`) : chalk.yellow(`${(i.noveltyScore * 100).toFixed(0)}%`);
               console.log(`    ${chalk.cyan(i.id.slice(0, 8))} [${i.type}] ${i.actionable ? '⚡ actionable' : ''}`);
               console.log(`      ${i.description}`);

@@ -21,7 +21,7 @@ import {
 import { assertDreamExecutionAllowed, DreamExecutionDisabledError } from '../../../learning/dream/dream-policy.js';
 import { DreamAlreadyRunningError, type DreamCycleResult } from '../../../learning/dream/dream-engine.js';
 import { describeDreamRetention } from '../../../learning/learning-retention.js';
-import type { DreamInsight } from '../../../learning/dream/insight-generator.js';
+import { withSafeInsightText, type DreamInsight } from '../../../learning/dream/insight-generator.js';
 import type { DreamCycle } from '../../../learning/dream/types.js';
 import { createQEReasoningBank } from '../../../learning/qe-reasoning-bank.js';
 import { toErrorMessage } from '../../../shared/error-utils.js';
@@ -166,6 +166,26 @@ const DREAM_CYCLE_SCHEMA: MCPToolSchema = {
   },
   required: ['action'],
 };
+
+/**
+ * An insight as this tool returns it. #1621: its text quotes stored pattern
+ * text and reaches the model, so it goes through withSafeInsightText (also for
+ * insights stored before the fix).
+ */
+function toInsightSummary(insight: DreamInsight): InsightSummary {
+  const i = withSafeInsightText(insight);
+  return {
+    id: i.id,
+    type: i.type,
+    description: i.description,
+    noveltyScore: i.noveltyScore,
+    confidenceScore: i.confidenceScore,
+    actionable: i.actionable,
+    applied: i.applied || false,
+    suggestedAction: i.suggestedAction,
+    createdAt: i.createdAt?.toISOString() || new Date().toISOString(),
+  };
+}
 
 // ============================================================================
 // Tool Implementation
@@ -360,17 +380,7 @@ export class DreamCycleTool extends MCPToolBase<DreamCycleParams, DreamCycleTool
         : undefined,
     };
 
-    const insights: InsightSummary[] = result.insights.map((i: DreamInsight) => ({
-      id: i.id,
-      type: i.type,
-      description: i.description,
-      noveltyScore: i.noveltyScore,
-      confidenceScore: i.confidenceScore,
-      actionable: i.actionable,
-      applied: i.applied || false,
-      suggestedAction: i.suggestedAction,
-      createdAt: i.createdAt?.toISOString() || new Date().toISOString(),
-    }));
+    const insights: InsightSummary[] = result.insights.map(toInsightSummary);
 
     this.logger.info(
       `Dream cycle complete: ${result.cycle.insightsGenerated} insights, ` +
@@ -400,17 +410,7 @@ export class DreamCycleTool extends MCPToolBase<DreamCycleParams, DreamCycleTool
     const engine = await this.getEngine();
     const pending = await engine.getPendingInsights(limit);
 
-    const insights: InsightSummary[] = pending.map((i: DreamInsight) => ({
-      id: i.id,
-      type: i.type,
-      description: i.description,
-      noveltyScore: i.noveltyScore,
-      confidenceScore: i.confidenceScore,
-      actionable: i.actionable,
-      applied: i.applied || false,
-      suggestedAction: i.suggestedAction,
-      createdAt: i.createdAt?.toISOString() || new Date().toISOString(),
-    }));
+    const insights: InsightSummary[] = pending.map(toInsightSummary);
 
     return {
       success: true,
