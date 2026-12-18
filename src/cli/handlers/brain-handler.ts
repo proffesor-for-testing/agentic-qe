@@ -217,6 +217,20 @@ export class BrainHandler implements ICommandHandler {
       if ('embeddingsRestored' in result) {
         console.log(`  Embeddings: ${chalk.cyan((result as { embeddingsRestored: number }).embeddingsRestored)}`);
       }
+      // #1620: pattern text is cleaned and bounded on import.
+      if (result.cleanedPatterns) {
+        console.log(chalk.yellow(`  Cleaned text: ${result.cleanedPatterns} pattern(s) had control, bidirectional or `
+          + 'zero-width characters removed, line breaks collapsed, or name/description shortened (80/300 characters)'));
+      }
+      // #1643: keys that are not columns here are not written (e.g. an export from a newer version).
+      const ignoredTables = Object.entries(result.ignoredColumns ?? {});
+      if (ignoredTables.length > 0) {
+        console.log(chalk.yellow(`  Ignored columns: ${result.rowsWithIgnoredColumns ?? 0} row(s) had fields that are `
+          + 'not columns of this version\'s tables; those fields were not imported:'));
+        for (const [table, columns] of ignoredTables) {
+          console.log(chalk.yellow(`    ${table}: ${columns.join(', ')}`));
+        }
+      }
       console.log('');
 
       await this.cleanupAndExit(0);

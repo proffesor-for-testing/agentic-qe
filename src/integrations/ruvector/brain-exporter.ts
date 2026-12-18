@@ -51,6 +51,7 @@ import {
   type WitnessRow,
 } from './brain-shared.js';
 import { appendBrainImportWitness } from './brain-import-audit.js';
+import { ImportGuardReport } from './brain-import-guard.js';
 
 // Re-export shared types for external consumers
 export type { MergeStrategy, MergeResult, PatternRow, QValueRow, DreamInsightRow, WitnessRow };
@@ -94,6 +95,12 @@ export interface BrainImportResult {
   readonly imported: number;
   readonly skipped: number;
   readonly conflicts: number;
+  /** #1643: keys that are not columns of their table, per table; left out of the SQL. */
+  readonly ignoredColumns?: Record<string, string[]>;
+  /** #1643: rows that had at least one such key. */
+  readonly rowsWithIgnoredColumns?: number;
+  /** #1620: qe_patterns rows whose name or description was cleaned or shortened. */
+  readonly cleanedPatterns?: number;
 }
 
 // ============================================================================
@@ -342,8 +349,12 @@ export function importBrain(
   let skipped = 0;
   let conflicts = 0;
 
+  // #1643/#1620: ignored keys and cleaned pattern text, for the result.
+  let guard = new ImportGuardReport();
+
   // Wrap entire import in a transaction for atomicity (Risk #3 from plan)
   const importAll = () => {
+    guard = new ImportGuardReport();
     const patternIds = new Map<string, string>();
     const patternWinners = new Map<string, string | null>();
     let sourceWitnessRows = 0;
@@ -382,6 +393,7 @@ export function importBrain(
         imported += result.imported;
         skipped += result.skipped;
         conflicts += result.conflicts;
+        guard.record(config.tableName, result.ignoredColumns, result.cleanedText);
       }
     }
     appendBrainImportWitness(db, {
@@ -396,7 +408,7 @@ export function importBrain(
 
   runImportTransaction(db, options.dryRun ?? false, importAll);
 
-  return { imported, skipped, conflicts };
+  return { imported, skipped, conflicts, ...guard.summary() };
 }
 
 // ============================================================================

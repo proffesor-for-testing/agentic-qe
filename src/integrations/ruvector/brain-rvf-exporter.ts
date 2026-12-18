@@ -35,6 +35,7 @@ import {
   type MergeResult,
 } from './brain-shared.js';
 import { appendBrainImportWitness } from './brain-import-audit.js';
+import { ImportGuardReport } from './brain-import-guard.js';
 import { getActiveEmbeddingSpaceIdentity } from '../../learning/real-embeddings.js';
 import {
   assertNotPoorerThanMirror,
@@ -131,6 +132,12 @@ export interface RvfBrainImportResult {
   readonly skipped: number;
   readonly conflicts: number;
   readonly embeddingsRestored: number;
+  /** #1643: keys that are not columns of their table, per table; left out of the SQL. */
+  readonly ignoredColumns?: Record<string, string[]>;
+  /** #1643: rows that had at least one such key. */
+  readonly rowsWithIgnoredColumns?: number;
+  /** #1620: qe_patterns rows whose name or description was cleaned or shortened. */
+  readonly cleanedPatterns?: number;
 }
 
 // --- Export ---
@@ -692,8 +699,12 @@ export function importBrainFromRvf(
       }
     }
 
+    // #1643/#1620: ignored keys and cleaned pattern text, for the result.
+    let guard = new ImportGuardReport();
+
     // Wrap entire import in a transaction for atomicity (Risk #3 from plan)
     const importAll = () => {
+      guard = new ImportGuardReport();
       const patternIds = new Map<string, string>();
       const patternWinners = new Map<string, string | null>();
       let sourceWitnessRows = 0;
@@ -735,6 +746,7 @@ export function importBrainFromRvf(
           imported += result.imported;
           skipped += result.skipped;
           conflicts += result.conflicts;
+          guard.record(config.tableName, result.ignoredColumns, result.cleanedText);
         }
       }
       appendBrainImportWitness(db, {
@@ -752,7 +764,7 @@ export function importBrainFromRvf(
     // Compact after conflict resolution (best-effort)
     if (!options.dryRun && conflicts > 0) { try { rvf.compact(); } catch { /* best-effort */ } }
 
-    return { imported, skipped, conflicts, embeddingsRestored };
+    return { imported, skipped, conflicts, embeddingsRestored, ...guard.summary() };
   } finally {
     rvf.close();
   }

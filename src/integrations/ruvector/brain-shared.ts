@@ -22,6 +22,9 @@ import type { SqliteDatabase } from '../../shared/sqlite-types.js';
 import { ensureAllBrainTables } from './brain-table-ddl.js';
 import { validateTableName } from '../../shared/sql-safety.js';
 import { enqueueRvfReindex } from '../../learning/rvf-reindex-queue.js';
+import {
+  quoteIdentifier, keepKnownColumns, cleanPatternRowText, findPatternByCleanedName,
+} from './brain-import-guard.js';
 
 // --- Types ---
 
@@ -31,6 +34,10 @@ export interface MergeResult {
   imported: number;
   skipped: number;
   conflicts: number;
+  /** #1643: row keys that are not columns of the target table, left out of the SQL. */
+  ignoredColumns?: readonly string[];
+  /** #1620: a qe_patterns row whose name or description was cleaned. */
+  cleanedText?: boolean;
 }
 
 export interface PatternRow {
@@ -339,11 +346,15 @@ export function remapPatternReferences(
 
 // --- Generic merge for TEXT PK tables ---
 
-/** Dynamically insert a row into any table using its column keys. */
+/**
+ * Insert a row using its keys as columns. #1643: callers pass a row already
+ * reduced to the table's real columns (keepKnownColumns); names are quoted.
+ */
 function dynamicInsert(db: SqliteDatabase, tableName: string, row: Record<string, unknown>): void {
   const validated = validateTableName(tableName);
   const keys = Object.keys(row);
-  const cols = keys.join(', ');
+  if (keys.length === 0) return;
+  const cols = keys.map(quoteIdentifier).join(', ');
   const placeholders = keys.map(() => '?').join(', ');
   db.prepare(`INSERT INTO ${validated} (${cols}) VALUES (${placeholders})`).run(
     ...keys.map(k => row[k] ?? null)
@@ -363,22 +374,41 @@ function replacesVector(existing: Record<string, unknown>, row: Record<string, u
   return before !== after;
 }
 
-/** Dynamically update a row in any table using its column keys minus the PK. */
+/** Update a row by its PK using its other keys (real columns only, #1643), quoted. */
 function dynamicUpdate(
   db: SqliteDatabase, tableName: string, row: Record<string, unknown>, idColumn: string
 ): void {
   const validated = validateTableName(tableName);
   const keys = Object.keys(row).filter(k => k !== idColumn);
   if (keys.length === 0) return;
-  const sets = keys.map(k => `${k} = ?`).join(', ');
-  db.prepare(`UPDATE ${validated} SET ${sets} WHERE ${idColumn} = ?`).run(
+  const sets = keys.map(k => `${quoteIdentifier(k)} = ?`).join(', ');
+  db.prepare(`UPDATE ${validated} SET ${sets} WHERE ${quoteIdentifier(idColumn)} = ?`).run(
     ...keys.map(k => row[k] ?? null), row[idColumn]
   );
 }
 
 /**
+ * #1643/#1620: reduce an imported row to the table's real columns and, for
+ * qe_patterns, clean its text. Returns the row to merge and the result fields
+ * that report what was changed.
+ */
+function guardImportedRow(
+  db: SqliteDatabase, tableName: string, row: Record<string, unknown>
+): { row: Record<string, unknown>; report: Pick<MergeResult, 'ignoredColumns' | 'cleanedText'> } {
+  const known = keepKnownColumns(db, tableName, row);
+  const report: Pick<MergeResult, 'ignoredColumns' | 'cleanedText'> = {};
+  if (known.ignored.length > 0) report.ignoredColumns = known.ignored;
+  if (tableName !== 'qe_patterns') return { row: known.row, report };
+  const cleaned = cleanPatternRowText(known.row);
+  if (cleaned.changed) report.cleanedText = true;
+  return { row: cleaned.row, report };
+}
+
+/**
  * Generic merge for tables with a TEXT PRIMARY KEY.
  * Uses strategy-based conflict resolution identical to the pattern-specific merges.
+ * Only keys that are columns of the table are written (#1643); qe_patterns
+ * text is cleaned and bounded first (#1620).
  */
 export function mergeGenericRow(
   db: SqliteDatabase, tableName: string, row: Record<string, unknown>,
@@ -388,18 +418,44 @@ export function mergeGenericRow(
   patternWinners?: Map<string, string | null>,
   originalPatternId?: unknown
 ): MergeResult {
+  const guarded = guardImportedRow(db, tableName, row);
+  if (Object.keys(guarded.row).length === 0) {
+    return { imported: 0, skipped: 1, conflicts: 0, ...guarded.report };
+  }
+  return {
+    ...mergeKnownRow(db, tableName, guarded.row, idColumn, strategy, timestampColumn,
+      confidenceColumn, patternIds, patternWinners, originalPatternId),
+    ...guarded.report,
+  };
+}
+
+/** A different qe_patterns row already holds this (name, qe_domain, pattern_type). */
+function patternKeyTakenByOther(db: SqliteDatabase, row: Record<string, unknown>, existing: Record<string, unknown>): boolean {
+  const key = (column: string) => (Object.hasOwn(row, column) ? row[column] : existing[column]) ?? null;
+  return db.prepare(
+    'SELECT 1 FROM qe_patterns WHERE name IS ? AND qe_domain IS ? AND pattern_type IS ? AND id IS NOT ? LIMIT 1'
+  ).get(key('name'), key('qe_domain'), key('pattern_type'), existing.id ?? null) !== undefined;
+}
+
+function mergeKnownRow(
+  db: SqliteDatabase, tableName: string, row: Record<string, unknown>,
+  idColumn: string, strategy: MergeStrategy,
+  timestampColumn?: string, confidenceColumn?: string,
+  patternIds?: Map<string, string>,
+  patternWinners?: Map<string, string | null>,
+  originalPatternId?: unknown
+): MergeResult {
   const validated = validateTableName(tableName);
   const incomingId = String(row.id);
-  if (!tableExists(db, validated)) {
-    dynamicInsert(db, validated, row);
-    return { imported: 1, skipped: 0, conflicts: 0 };
-  }
-  let existing = db.prepare(`SELECT * FROM ${validated} WHERE ${idColumn} = ?`)
-    .get(row[idColumn]) as Record<string, unknown> | undefined;
+  let existing = db.prepare(`SELECT * FROM ${validated} WHERE ${quoteIdentifier(idColumn)} = ?`)
+    .get(row[idColumn] ?? null) as Record<string, unknown> | undefined;
   if (!existing && tableName === 'qe_patterns') {
     existing = db.prepare(
       'SELECT * FROM qe_patterns WHERE name = ? AND qe_domain = ? AND pattern_type = ?'
-    ).get(row.name, row.qe_domain, row.pattern_type) as Record<string, unknown> | undefined;
+    ).get(row.name ?? null, row.qe_domain ?? null, row.pattern_type ?? null) as Record<string, unknown> | undefined;
+    // #1620: a row stored before import cleaning keeps its raw name; match it
+    // by the cleaned form so a re-import updates it instead of adding a row.
+    existing ??= findPatternByCleanedName(db, row.name, row.qe_domain, row.pattern_type);
   }
   if (existing && tableName === 'qe_patterns') {
     // Keep the destination identity: existing children must remain attached,
@@ -426,6 +482,13 @@ export function mergeGenericRow(
     return { imported: 1, skipped: 0, conflicts: 0 };
   }
   const replaceExisting = (): void => {
+    // #1620: cleaning can turn a name into one another row already holds
+    // (unique name/domain/type); keep this row's stored name then, so the
+    // update cannot fail the whole import.
+    if (tableName === 'qe_patterns' && Object.hasOwn(row, 'name') && row.name !== existing!.name &&
+        patternKeyTakenByOther(db, row, existing!)) {
+      row = { ...row, name: existing!.name };
+    }
     if (tableName === 'qe_patterns' && patternWinners) {
       patternWinners.set(String(row.id), incomingId);
       // An embedding describes pattern content, not its confidence or usage.
@@ -479,11 +542,20 @@ export function mergeAppendOnlyRow(
   row: Record<string, unknown>, dedupColumns: readonly string[], preserveId = false
 ): MergeResult {
   const validated = validateTableName(tableName);
-  if (!tableExists(db, validated)) {
-    dynamicInsert(db, validated, row);
-    return { imported: 1, skipped: 0, conflicts: 0 };
+  // #1643: only the table's real columns reach the SQL.
+  const guarded = guardImportedRow(db, validated, row);
+  row = guarded.row;
+  if (Object.keys(row).length === 0) {
+    return { imported: 0, skipped: 1, conflicts: 0, ...guarded.report };
   }
-  const whereParts = dedupColumns.map(c => `${c} = ?`);
+  return { ...mergeAppendOnlyKnownRow(db, validated, row, dedupColumns, preserveId), ...guarded.report };
+}
+
+function mergeAppendOnlyKnownRow(
+  db: SqliteDatabase, validated: string,
+  row: Record<string, unknown>, dedupColumns: readonly string[], preserveId: boolean
+): MergeResult {
+  const whereParts = dedupColumns.map(c => `${quoteIdentifier(c)} = ?`);
   const params = dedupColumns.map(c => row[c] ?? null);
   const existing = db.prepare(
     `SELECT 1 FROM ${validated} WHERE ${whereParts.join(' AND ')} LIMIT 1`

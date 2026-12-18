@@ -158,7 +158,9 @@ describe('brain import into a store without the newer tables (#1627)', () => {
     }
   });
 
-  it('a row with a column this version does not know still fails the import, and writes nothing', async () => {
+  // #1643: a key that is not a column of the target table is left out of the
+  // SQL and reported, so an export from a newer version still imports.
+  it('a row with a column this version does not know imports its known fields and reports the column', async () => {
     const source = await createStore('source', true);
     seedSource(source);
     const exportPath = path.join(dir, 'brain-export');
@@ -170,12 +172,19 @@ describe('brain import into a store without the newer tables (#1627)', () => {
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
     fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, checksum: computeChecksum(exportPath) }));
     const target = await createStore('hooked', false);
-    const before = snapshot(target);
 
-    await expect(importBrain(target, exportPath, { mergeStrategy: 'skip-conflicts' }))
-      .rejects.toThrow(/no column named column_from_a_newer_version/);
+    const result = await importBrain(target, exportPath, { mergeStrategy: 'skip-conflicts' });
 
-    expect(snapshot(target)).toEqual(before);
+    expect(result.ignoredColumns).toEqual({ captured_experiences: ['column_from_a_newer_version'] });
+    expect(result.rowsWithIgnoredColumns).toBe(1);
+    expect(count(target, 'captured_experiences')).toBe(1);
+    const db = new Database(target, { readonly: true });
+    try {
+      expect(columns(db, 'captured_experiences')).not.toContain('column_from_a_newer_version');
+      expect(db.pragma('integrity_check')).toEqual([{ integrity_check: 'ok' }]);
+    } finally {
+      db.close();
+    }
   });
 
   for (const format of ['jsonl', 'rvf'] as const) {

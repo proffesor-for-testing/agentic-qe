@@ -1,7 +1,8 @@
 /**
  * #1611: `aqe learning import` and `import-merge` clean and bound pattern
  * names and descriptions before storing them, report what they cleaned, and
- * do not reject the whole file for one record.
+ * do not reject the whole file for one record. #1620: a row stored before
+ * that cleaning is still matched (by its cleaned name) and updated.
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -20,6 +21,8 @@ vi.mock('../../../../src/cli/commands/learning-helpers.js', async (importOrigina
 
 import { createLearningCommand } from '../../../../src/cli/commands/learning.js';
 import { cleanImportedPatterns, formatCleaningSummary } from '../../../../src/cli/commands/learning-import-clean.js';
+import { readImportTargets } from '../../../../src/cli/commands/learning-export-read.js';
+import Database from 'better-sqlite3';
 
 const dir = mkdtempSync(join(tmpdir(), 'aqe-1611-import-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -108,5 +111,94 @@ describe('cleanImportedPatterns', () => {
   it('prints a summary line only when something was cleaned', () => {
     expect(formatCleaningSummary({ count: 0, patterns: [] })).toBeNull();
     expect(formatCleaningSummary({ count: 2, patterns: [] })).toMatch(/^Cleaned text: 2 pattern\(s\)/u);
+  });
+});
+
+describe('#1620: a row stored before import cleaning is updated, not duplicated', () => {
+  const LEGACY_NAME = 'Legacy\u200B name\u202E ' + 'L'.repeat(120);
+
+  function legacyDb(): string {
+    const file = join(dir, `legacy-${Math.random().toString(36).slice(2)}.db`);
+    const db = new Database(file);
+    db.exec(`CREATE TABLE qe_patterns (id TEXT PRIMARY KEY, pattern_type TEXT NOT NULL, qe_domain TEXT NOT NULL,
+      domain TEXT NOT NULL, name TEXT NOT NULL, tier TEXT, confidence REAL)`);
+    db.prepare(`INSERT INTO qe_patterns VALUES ('p-old', 'test-template', 'test-generation', 'test-generation', ?, 'long-term', 0.9)`)
+      .run(LEGACY_NAME);
+    db.close();
+    return file;
+  }
+
+  function legacyFile(name: string): string {
+    const file = join(dir, `${name}.json`);
+    writeFileSync(file, JSON.stringify({ version: '3', patterns: [
+      { patternType: 'test-template', qeDomain: 'test-generation', name: LEGACY_NAME, description: 'd', template },
+    ] }));
+    return file;
+  }
+
+  it('matches the stored row by the cleaned form of its name', () => {
+    const cleaned = cleanImportedPatterns([{ name: LEGACY_NAME }]).patterns[0].name;
+    expect(cleaned).not.toBe(LEGACY_NAME);
+    expect(readImportTargets(legacyDb()).resolve(cleaned, 'test-template', 'test-generation')).toEqual({
+      qeDomain: 'test-generation', exists: true, tier: 'long-term', confidence: 0.9, storedName: LEGACY_NAME,
+    });
+    // Without a domain (older exports) the single row with that cleaned name and type matches too.
+    expect(readImportTargets(legacyDb()).resolve(cleaned, 'test-template', undefined))
+      .toMatchObject({ exists: true, storedName: LEGACY_NAME });
+  });
+
+  it('an exact match on the cleaned name wins over a pre-fix row', () => {
+    const file = legacyDb();
+    const db = new Database(file);
+    const cleaned = cleanImportedPatterns([{ name: LEGACY_NAME }]).patterns[0].name;
+    db.prepare(`INSERT INTO qe_patterns VALUES ('p-new', 'test-template', 'test-generation', 'test-generation', ?, 'short-term', 0.5)`).run(cleaned);
+    db.close();
+    expect(readImportTargets(file).resolve(cleaned, 'test-template', 'test-generation'))
+      .toEqual({ qeDomain: 'test-generation', exists: true, tier: 'short-term', confidence: 0.5 });
+  });
+
+  it.each(['import', 'import-merge'])('%s stores under the stored name, so the upsert updates that row', async (command) => {
+    mocks.getDbPath.mockReturnValue(legacyDb());
+
+    await run([command, '-i', legacyFile(`legacy-${command}`), '--json']);
+
+    expect(mocks.storePattern).toHaveBeenCalledTimes(1);
+    expect(mocks.storePattern.mock.calls[0][0]).toMatchObject({
+      name: LEGACY_NAME, qeDomain: 'test-generation', tier: 'long-term', confidence: 0.9,
+    });
+    if (command === 'import-merge') {
+      expect(mocks.printJson).toHaveBeenCalledWith(expect.objectContaining({ imported: 0, updated: 1 }));
+    }
+  });
+
+  it('the store upsert keyed by that stored name updates the pre-fix row (no second row)', async () => {
+    const { createSQLitePatternStore } = await import('../../../../src/learning/sqlite-persistence.js');
+    const dbPath = join(dir, `upsert-${Math.random().toString(36).slice(2)}.db`);
+    const store = createSQLitePatternStore({ useUnified: false, dbPath });
+    await store.initialize();
+    try {
+      const db = store.getDatabase()!;
+      db.prepare(`INSERT INTO qe_patterns (id, pattern_type, qe_domain, domain, name, description, confidence, tier)
+        VALUES ('p-old', 'test-template', 'test-generation', 'test-generation', ?, 'raw', 0.9, 'long-term')`).run(LEGACY_NAME);
+      const target = readImportTargets(dbPath).resolve(
+        cleanImportedPatterns([{ name: LEGACY_NAME }]).patterns[0].name, 'test-template', 'test-generation');
+
+      const id = store.storePattern({
+        id: 'p-incoming', patternType: 'test-template', qeDomain: 'test-generation', domain: 'test-generation',
+        name: target.storedName!, description: 'd', confidence: 0.95, tier: 'long-term',
+        template: { type: 'prompt', content: 'x', variables: [] }, context: { tags: [] },
+      } as never);
+
+      expect(id).toBe('p-old');
+      expect(db.prepare('SELECT id, confidence FROM qe_patterns').all()).toEqual([{ id: 'p-old', confidence: 0.95 }]);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('import-merge --dry-run counts the pre-fix row as an update', async () => {
+    mocks.getDbPath.mockReturnValue(legacyDb());
+    await run(['import-merge', '-i', legacyFile('legacy-dry'), '--dry-run', '--json']);
+    expect(mocks.printJson).toHaveBeenCalledWith(expect.objectContaining({ imported: 0, updated: 1 }));
   });
 });
