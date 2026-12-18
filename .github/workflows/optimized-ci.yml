@@ -95,6 +95,32 @@ jobs:
           fi
           echo "Publish assets match their sources."
 
+  # ─── Plugin versions and package contents (#1641) ───
+  # `npm version` bumps the plugin manifests and MCP pins, and package.json
+  # `files` decides which hook and skill assets reach npm. Nothing checked
+  # either before a release, so a plugin version left behind or a hook file
+  # dropped from the tarball would ship unnoticed. The pack checks use
+  # `npm pack --dry-run` and need no build.
+  plugin-packaging:
+    name: Plugin Versions & Package Contents
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: '24.22.1' }
+      - run: npm ci --ignore-scripts
+      - name: Plugin versions and MCP pins match package.json
+        run: node scripts/sync-plugin-versions.cjs --check
+      - name: Claude Code fleet plugin contract
+        run: npm run plugin:smoke
+      - name: Codex package contents
+        run: npm run verify:codex-package
+      - name: Antigravity package contents
+        run: npm run verify:antigravity-package
+
   # ─── Public declarations (#1443) ───
   # Our .d.ts files ship to every consumer. A type imported from a package
   # whose types the consumer does not get (a devDependency, or better-sqlite3

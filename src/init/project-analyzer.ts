@@ -226,7 +226,7 @@ export const ANALYZER_EXCLUDED_DIRS: readonly string[] = [
   // AQE-generated state and assets
   '.agentic-qe', '.claude',
   // agent-platform trees written by `aqe init --with-<platform>`
-  '.agents', '.codex', '.opencode', '.kiro', '.cursor', '.roo', '.kilocode',
+  '.agents', '.agent', '_agents', '_agent', '.antigravity', '.codex', '.opencode', '.kiro', '.cursor', '.roo', '.kilocode',
   '.windsurf', '.continue', '.clinerules',
   // companion tooling state (claude-flow / ruflo)
   '.swarm', '.claude-flow', '.hive-mind',

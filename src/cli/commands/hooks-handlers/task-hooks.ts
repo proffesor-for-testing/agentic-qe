@@ -205,7 +205,8 @@ export function registerTaskHooks(hooks: Command): void {
               SELECT key, value
               FROM kv_store
               WHERE namespace = 'verdicts'
-                AND created_at > datetime('now', '-7 days')
+                -- #1606: created_at is epoch ms (INTEGER); compare as ms.
+                AND created_at > CAST(strftime('%s', 'now', '-7 days') AS INTEGER) * 1000
               ORDER BY created_at DESC
               LIMIT 3
             `).all() as Array<{ key: string; value: string }>;

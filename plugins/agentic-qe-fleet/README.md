@@ -19,6 +19,17 @@ Or add the marketplace first:
 
 The install registers the MCP server `plugin:agentic-qe-fleet:agentic-qe`, which runs `npx -y --allow-scripts=better-sqlite3,hnswlib-node agentic-qe@<plugin version> mcp`. The flag lets npm 12 run the install scripts that build `better-sqlite3` and `hnswlib-node`; without it `fleet_init` fails. You don't need to run `claude mcp add`. Check it with `claude mcp list`.
 
+### Google Antigravity
+
+For Google Antigravity, use the dedicated native plugin at [`plugins/agentic-qe-antigravity`](../agentic-qe-antigravity/README.md) (which maps agent model tiers to `pro`/`flash` and ships native `mcp_config.json`, `rules/AGENTS.md`, and camelCase `hooks.json`):
+
+```bash
+agy plugin install ./plugins/agentic-qe-antigravity
+agy plugin validate ./plugins/agentic-qe-antigravity --strict
+```
+
+Or provision a project-scoped Antigravity workspace plugin directly via `aqe init --auto --with-antigravity` or `aqe platform setup antigravity`.
+
 ### Options (`userConfig`)
 
 Set these with `/plugin configure agentic-qe-fleet@agentic-qe`, or pass `--config KEY=VALUE` to `claude plugin install`. Every option has a default, so the server starts even if you leave them unset.

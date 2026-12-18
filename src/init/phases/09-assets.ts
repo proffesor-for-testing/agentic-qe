@@ -21,6 +21,7 @@ import {
   type BrowserEngineInstallResult,
 } from '../browser-engine-installer.js';
 import { initializeOverlays } from '../../routing/qe-agent-registry.js';
+import { detectAntigravityWorkspace } from '../antigravity-installer.js';
 import type { AQEInitConfig } from '../types.js';
 
 export interface AssetsResult {
@@ -41,6 +42,11 @@ export interface AssetsResult {
   /** #1017: retired files left in place (edited, symlinked, or outside the project). */
   retiredAssetsKept?: string[];
   codexComponents?: {
+    hooks: { status: string; error?: string };
+    skills: { status: string; error?: string };
+  };
+  antigravityComponents?: {
+    manifest: { status: string; error?: string };
     hooks: { status: string; error?: string };
     skills: { status: string; error?: string };
   };
@@ -78,6 +84,7 @@ export class AssetsPhase extends BasePhase<AssetsResult> {
     let kiroHooks = 0;
     let codexGuidance: AssetsResult['codexGuidance'];
     let codexComponents: AssetsResult['codexComponents'];
+    let antigravityComponents: AssetsResult['antigravityComponents'];
     let retiredAssetsRemoved: string[] = [];
     let retiredAssetsKept: string[] = [];
 
@@ -416,6 +423,29 @@ export class AssetsPhase extends BasePhase<AssetsResult> {
       if (res.rulesInstalled) context.services.log(`  Continue.dev rules: ${res.rulesPath}`);
     }
 
+    if (options.withAntigravity || (options.autoMode && detectAntigravityWorkspace(projectRoot))) {
+      const { createAntigravityInstaller } = await import('../antigravity-installer.js');
+      const installer = createAntigravityInstaller({
+        projectRoot,
+        overwrite: shouldOverwrite,
+        installMcp: !options.noMcp,
+        memoryBackend: options.memoryBackend === 'memory' ? 'memory' : undefined,
+      });
+      const res = await installer.install();
+      antigravityComponents = {
+        manifest: res.components.manifest,
+        hooks: res.components.hooks,
+        skills: res.components.skills,
+      };
+      if (res.mcpConfigured) platformsConfigured.push('antigravity');
+      if (res.errors.length > 0) context.services.warn(`Antigravity warnings: ${res.errors.join(', ')}`);
+      if (res.manifestInstalled) context.services.log(`  Antigravity plugin: ${res.manifestPath}`);
+      if (res.mcpConfigured) context.services.log(`  Antigravity MCP: ${res.configPath}`);
+      if (res.rulesInstalled) context.services.log(`  Antigravity rules: ${res.rulesPath}`);
+      if (res.hooksConfigured) context.services.log(`  Antigravity hooks: ${res.hooksPath}`);
+      if (res.skillsInstalled > 0) context.services.log(`  Antigravity skills: ${res.skillsInstalled} installed`);
+    }
+
     if (platformsConfigured.length > 0) {
       context.services.log(`  Platforms configured: ${platformsConfigured.join(', ')}`);
     }
@@ -434,6 +464,7 @@ export class AssetsPhase extends BasePhase<AssetsResult> {
       browserEngine,
       codexGuidance,
       codexComponents,
+      antigravityComponents,
       retiredAssetsRemoved,
       retiredAssetsKept,
     };

@@ -74,6 +74,7 @@ export class InitHandler implements ICommandHandler {
       .option('--with-ruflo', 'Add optional Ruflo guidance and lifecycle hooks to the Codex setup')
       .option('--with-windsurf', 'Include Windsurf MCP config and rules')
       .option('--with-continuedev', 'Include Continue.dev MCP config and rules')
+      .option('--with-antigravity', 'Include Google Antigravity workspace plugin (MCP, rules, hooks, QE skills)')
       .option('--no-mcp', 'Skip MCP server config (MCP is enabled by default). Cannot be combined with --with-mcp')
       .addOption(new Option('--with-mcp', 'Write the project .mcp.json agentic-qe entry even when the agentic-qe-fleet Claude Code plugin already provides the AQE MCP server (#922). Cannot be combined with --no-mcp')
         .conflicts('mcp'))
@@ -125,6 +126,7 @@ export class InitHandler implements ICommandHandler {
         options.withCodex = true;
         options.withWindsurf = true;
         options.withContinuedev = true;
+        options.withAntigravity = true;
       }
 
       // --upgrade implies --auto (must use modular orchestrator to overwrite files)
@@ -157,7 +159,7 @@ export class InitHandler implements ICommandHandler {
         options.withOpencode || options.withN8n || options.withKiro ||
         options.withCopilot || options.withCursor || options.withCline ||
         options.withKilocode || options.withRoocode || options.withCodex ||
-        options.withWindsurf || options.withContinuedev || options.withAllPlatforms
+        options.withWindsurf || options.withContinuedev || options.withAntigravity || options.withAllPlatforms
       );
       const flags = resolveInitFlags(options);
       const databaseFree = flags.noDatabase || options.memory === 'memory';
@@ -208,7 +210,7 @@ export class InitHandler implements ICommandHandler {
         options.withOpencode || options.withN8n || options.withKiro ||
         options.withCopilot || options.withCursor || options.withCline ||
         options.withKilocode || options.withRoocode || options.withCodex ||
-        options.withWindsurf || options.withContinuedev || options.withAllPlatforms,
+        options.withWindsurf || options.withContinuedev || options.withAntigravity || options.withAllPlatforms,
       );
       if (!anyPlatform && !isJsonMode) {
         console.log(chalk.yellow('  --no-claude set without any --with-<platform>: this install will write almost nothing.\n'));
@@ -237,6 +239,7 @@ export class InitHandler implements ICommandHandler {
       codexGuidance: options.codexGuidance,
       withWindsurf: options.withWindsurf,
       withContinueDev: options.withContinuedev,
+      withAntigravity: options.withAntigravity,
       noMcp: flags.noMcp,
       withMcp: flags.withMcp,
       noGovernance: flags.noGovernance,
@@ -685,6 +688,7 @@ interface InitOptions {
   codexGuidance?: 'full' | 'compact' | 'none';
   withWindsurf?: boolean;
   withContinuedev?: boolean;
+  withAntigravity?: boolean;
   withAllPlatforms?: boolean;
   /** commander negatable flag: `--no-mcp` sets this to false (#931). */
   mcp?: boolean;

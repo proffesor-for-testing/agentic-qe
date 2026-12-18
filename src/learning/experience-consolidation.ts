@@ -578,7 +578,8 @@ export class ExperienceConsolidator {
         AND application_count = 0
         AND success = 0
         AND consolidation_count = 1
-        AND started_at < ?
+        -- #1606: started_at is ISO text or datetime('now') text by writer
+        AND julianday(started_at) < julianday(?)
     `).run(domain, this.config.archiveQualityThreshold, cutoffStr);
 
     if (result.changes > 0) {

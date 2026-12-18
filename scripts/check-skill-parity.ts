@@ -17,10 +17,15 @@ import { buildParityReport, reconcileBody, type ParityReport } from '../src/vali
 
 const CANONICAL = '.claude/skills';
 // Strict body-mirrors: every skill they ship must match canonical's body (their own
-// frontmatter may differ). assets = npm mirror; plugins = curated subset (ships ~9 skills).
+// frontmatter may differ). assets = npm mirror; plugins = curated subset (ships ~9 skills;
+// the Antigravity bundle ships the same subset as the fleet plugin).
 // .kiro is an intentionally divergent variant — gated by presence, not body, via the
 // conservation guard's `kiro-skills` surface (see scripts/conservation-guard.ts).
-const DEFAULT_MIRRORS = ['assets/skills', 'plugins/agentic-qe-fleet/skills'];
+const DEFAULT_MIRRORS = [
+  'assets/skills',
+  'plugins/agentic-qe-fleet/skills',
+  'plugins/agentic-qe-antigravity/skills',
+];
 
 function listSkills(dir: string): string[] {
   if (!existsSync(dir)) return [];

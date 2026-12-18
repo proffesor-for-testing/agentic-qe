@@ -286,16 +286,19 @@ export class MinCutPersistence {
     this.ensureInitialized();
 
     const db = this.memory.getDatabase();
+    // #1606: mincut_history.timestamp and mincut_healing_actions.created_at
+    // are SQLite datetime('now') text; ISO bounds go through datetime() so
+    // both sides compare in one format.
     let sql = 'SELECT * FROM mincut_history WHERE 1=1';
     const params: unknown[] = [];
 
     if (options.since) {
-      sql += ' AND timestamp >= ?';
+      sql += ' AND timestamp >= datetime(?)';
       params.push(options.since.toISOString());
     }
 
     if (options.until) {
-      sql += ' AND timestamp <= ?';
+      sql += ' AND timestamp <= datetime(?)';
       params.push(options.until.toISOString());
     }
 
@@ -338,7 +341,7 @@ export class MinCutPersistence {
         AVG(mincut_value) as avg_value,
         COUNT(*) as count
       FROM mincut_history
-      WHERE timestamp >= ?
+      WHERE timestamp >= datetime(?)
     `).get(since.toISOString()) as {
       min_value: number | null;
       max_value: number | null;
@@ -350,14 +353,14 @@ export class MinCutPersistence {
     const firstLast = db.prepare(`
       SELECT mincut_value, timestamp FROM (
         SELECT mincut_value, timestamp FROM mincut_history
-        WHERE timestamp >= ?
+        WHERE timestamp >= datetime(?)
         ORDER BY timestamp ASC
         LIMIT 1
       )
       UNION ALL
       SELECT mincut_value, timestamp FROM (
         SELECT mincut_value, timestamp FROM mincut_history
-        WHERE timestamp >= ?
+        WHERE timestamp >= datetime(?)
         ORDER BY timestamp DESC
         LIMIT 1
       )
@@ -668,7 +671,7 @@ await this.memory.writeWhenUnlocked(() => db.prepare(`
         SUM(CASE WHEN success = 1 THEN 1 ELSE 0 END) as successful,
         AVG(CASE WHEN success = 1 THEN improvement ELSE 0 END) as avg_improvement
       FROM mincut_healing_actions
-      WHERE created_at >= ?
+      WHERE created_at >= datetime(?)
     `).get(since.toISOString()) as {
       total: number;
       successful: number;
@@ -816,7 +819,7 @@ await this.memory.writeWhenUnlocked(() => db.prepare(`
 
     const historyResult = await this.memory.writeWhenUnlocked(() => db.prepare(`
       DELETE FROM mincut_history
-      WHERE timestamp < ?
+      WHERE timestamp < datetime(?)
     `).run(new Date(now - historyMaxAge).toISOString()));
 
     const snapshotResult = await this.memory.writeWhenUnlocked(() => db.prepare(`

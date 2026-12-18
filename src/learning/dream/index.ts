@@ -124,6 +124,7 @@ export {
   type DreamInsight as GeneratedInsight,
   type PatternTemplate,
   DEFAULT_INSIGHT_CONFIG,
+  withSafeInsightText,
 } from './insight-generator.js';
 
 // ============================================================================

@@ -1,0 +1,69 @@
+{
+  "agentic-qe": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node ./hooks/aqe-antigravity-hook.cjs session-start",
+        "timeout": 30
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./hooks/aqe-antigravity-hook.cjs route",
+        "timeout": 30
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/aqe-antigravity-hook.cjs pre-command",
+            "timeout": 30
+          }
+        ]
+      },
+      {
+        "matcher": "edit_file|write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/aqe-antigravity-hook.cjs pre-edit",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/aqe-antigravity-hook.cjs post-command",
+            "timeout": 30
+          }
+        ]
+      },
+      {
+        "matcher": "edit_file|write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/aqe-antigravity-hook.cjs post-edit",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./hooks/aqe-antigravity-hook.cjs stop",
+        "timeout": 60
+      }
+    ]
+  }
+}
