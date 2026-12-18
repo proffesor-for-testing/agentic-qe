@@ -156,7 +156,12 @@ describe('execute-tests handler with absolute host paths (#1607, real confinemen
     expect(String(result.error?.message ?? '')).not.toMatch(INVALID);
     expect(runTestRunnerProcess).toHaveBeenCalled();
     const [, args] = runTestRunnerProcess.mock.calls[0];
-    expect(args).toContain(file);
+    // Windows may spell the same file with an 8.3 short name (RUNNER~1) on one
+    // side and the long name on the other; compare canonical paths.
+    const canonical = (p: string): string => {
+      try { return realpathSync.native(p); } catch { return p; }
+    };
+    expect((args as string[]).map(canonical)).toContain(canonical(file));
   });
 
   it('should_refuse_anAbsolutePathOutsideTheProject_withoutStartingTheRunner', async () => {
