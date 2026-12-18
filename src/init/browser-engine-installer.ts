@@ -16,8 +16,9 @@
 import { spawnSync as realSpawnSync, type SpawnSyncReturns } from 'node:child_process';
 import * as os from 'node:os';
 import * as fs from 'node:fs';
+import { win32 } from 'node:path';
 import { toErrorMessage } from '../shared/error-utils.js';
-import { shellFreeCommand } from '../shared/npm-cli-invocation.js';
+import { findOnWindowsPath, shellFreeCommand } from '../shared/npm-cli-invocation.js';
 
 /**
  * Default Vibium npm spec. Major-line pin via caret (`^26.8.21`) — npm
@@ -59,6 +60,8 @@ export interface BrowserEngineInstallerOptions {
   spawner?: Spawner;
   /** Test seam — inject a platform probe for cross-OS diagnostic tests. */
   platformProbe?: PlatformProbe;
+  /** Test seam — where `vibium` is looked up (#1602). */
+  vibiumHost?: VibiumHost;
 }
 
 export type BrowserEngineInstallStatus =
@@ -171,6 +174,62 @@ export function diagnosePlatform(probe: PlatformProbe = defaultPlatformProbe): P
   };
 }
 
+/**
+ * Where `vibium` is looked up. Tests override it to simulate a Windows host.
+ */
+export interface VibiumHost {
+  platform: NodeJS.Platform;
+  /** node binary that runs Vibium's JS CLI on Windows. */
+  execPath: string;
+  /** PATH to search for the `vibium.cmd` shim. */
+  pathEnv: string | undefined;
+  existsSync: (path: string) => boolean;
+}
+
+function defaultVibiumHost(): VibiumHost {
+  return { platform: process.platform, execPath: process.execPath, pathEnv: process.env.PATH, existsSync: fs.existsSync };
+}
+
+/**
+ * `[executable, argv]` that runs `vibium args` without a shell (#1602).
+ *
+ * On Windows `npm install -g vibium` creates a `vibium.cmd` shim, which
+ * child_process refuses to start without `shell: true` since CVE-2024-27980
+ * (EINVAL). As for npm/npx (#1530), run the JS entry the shim points at,
+ * `<shim dir>\node_modules\vibium\bin\cli.js`, with node itself. Only
+ * absolute PATH entries are searched, so a file in the project cannot be
+ * picked up. Returns a string error when the shim exists but its JS entry
+ * does not. Without a shim (POSIX, or a native vibium.exe) it is `vibium`.
+ */
+export function vibiumCommand(args: string[], host: VibiumHost = defaultVibiumHost()): [string, string[]] | string {
+  if (host.platform !== 'win32') return ['vibium', args];
+  const shim = findOnWindowsPath('vibium.cmd', host.pathEnv, host.existsSync);
+  if (!shim) return ['vibium', args];
+  const cli = win32.join(win32.dirname(shim), 'node_modules', 'vibium', 'bin', 'cli.js');
+  if (!host.existsSync(cli)) {
+    return `Cannot run vibium without a shell: ${cli} (the JS entry of ${shim}) was not found. ` +
+      `Reinstall with \`npm install -g ${DEFAULT_VIBIUM_SPEC}\`.`;
+  }
+  return [host.execPath, [cli, ...args]];
+}
+
+/** Run `vibium args` without a shell; an unresolvable Windows shim is a failed result. */
+function runVibium(
+  spawner: Spawner,
+  args: string[],
+  timeoutMs: number,
+  host: VibiumHost,
+): SpawnSyncReturns<string> {
+  const command = vibiumCommand(args, host);
+  if (typeof command === 'string') {
+    return {
+      pid: 0, output: [], stdout: '', stderr: '', status: null, signal: null,
+      error: Object.assign(new Error(command), { code: 'ENOENT' }),
+    };
+  }
+  return tryRun(spawner, command[0], command[1], timeoutMs);
+}
+
 function tryRun(
   spawner: Spawner,
   bin: string,
@@ -196,8 +255,12 @@ const defaultSpawner: Spawner = (bin, args, opts) =>
  * versions) write `--version` output to stderr instead of stdout. Prefer
  * stdout when both are non-empty. Devil's-advocate review finding H1.
  */
-export function detectVibium(spawner: Spawner = defaultSpawner, timeoutMs = 5_000): string | null {
-  const result = tryRun(spawner, 'vibium', ['--version'], timeoutMs);
+export function detectVibium(
+  spawner: Spawner = defaultSpawner,
+  timeoutMs = 5_000,
+  host: VibiumHost = defaultVibiumHost(),
+): string | null {
+  const result = runVibium(spawner, ['--version'], timeoutMs, host);
   if (result.status !== 0) return null;
   const stdout = (result.stdout || '').trim();
   const stderr = (result.stderr || '').trim();
@@ -216,9 +279,13 @@ export function detectVibium(spawner: Spawner = defaultSpawner, timeoutMs = 5_00
  */
 export function detectBrowserEngine(
   spawner: Spawner = defaultSpawner,
-  timeoutMs = 5_000
+  timeoutMs = 5_000,
+  host: VibiumHost = defaultVibiumHost(),
 ): BrowserEngineDetectionResult {
-  const version = detectVibium(spawner, timeoutMs);
+  // #1602: a vibium.cmd shim whose JS entry is gone is reported, not run.
+  const unresolved = vibiumCommand([], host);
+  if (typeof unresolved === 'string') return { status: 'cli-missing', message: unresolved };
+  const version = detectVibium(spawner, timeoutMs, host);
   if (!version) return { status: 'cli-missing' };
 
   // The modern JS adapter is supported only by stable 26.x releases >= 26.8.21.
@@ -231,7 +298,7 @@ export function detectBrowserEngine(
     };
   }
 
-  const payload = tryRun(spawner, 'vibium', ['is-installed'], timeoutMs);
+  const payload = runVibium(spawner, ['is-installed'], timeoutMs, host);
   if (payload.status === 0) return { status: 'ready', version };
 
   return {
@@ -260,8 +327,9 @@ export function installBrowserEngine(
   const spawner = options.spawner || defaultSpawner;
   const platformProbe = options.platformProbe || defaultPlatformProbe;
   const platformHint = diagnosePlatform(platformProbe);
+  const vibiumHost = options.vibiumHost || defaultVibiumHost();
 
-  const existing = detectBrowserEngine(spawner);
+  const existing = detectBrowserEngine(spawner, 5_000, vibiumHost);
   if (existing.status === 'ready') {
     return {
       status: 'already-installed',
@@ -302,19 +370,20 @@ export function installBrowserEngine(
     };
   }
 
-  let verified = detectBrowserEngine(spawner);
+  let verified = detectBrowserEngine(spawner, 5_000, vibiumHost);
   if (verified.status === 'payload-missing') {
     // Reinstalling an already-current npm package may not rerun postinstall.
     // This installer is explicitly requested, so provision the payload directly.
-    const payloadInstall = tryRun(spawner, 'vibium', ['install'], timeoutMs);
+    const payloadInstall = runVibium(spawner, ['install'], timeoutMs, vibiumHost);
     if (payloadInstall.status !== 0) {
       return {
         status: 'install-failed', packageSpec, platformHint,
         message: `Browser payload installation failed: ${payloadInstall.stderr?.trim() ||
-          payloadInstall.stdout?.trim() || 'vibium install failed'}. Run \`vibium install\` and verify with \`vibium is-installed\`.`,
+          payloadInstall.stdout?.trim() ||
+          payloadInstall.error?.message || 'vibium install failed'}. Run \`vibium install\` and verify with \`vibium is-installed\`.`,
       };
     }
-    verified = detectBrowserEngine(spawner);
+    verified = detectBrowserEngine(spawner, 5_000, vibiumHost);
   }
   if (verified.status !== 'ready') {
     const reason = verified.message ? `: ${verified.message}` : '';

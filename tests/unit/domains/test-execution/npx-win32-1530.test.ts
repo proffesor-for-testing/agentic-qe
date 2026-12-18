@@ -241,9 +241,8 @@ describe('RetryHandlerService npx (#1530)', () => {
 });
 
 describe('execute-tests handler npx (#1530)', () => {
-  // The handler accepts only `[A-Za-z0-9_./@-]` paths, so an absolute Windows
-  // path (`C:\\...`) is refused before any runner starts: run from the project
-  // and pass the file relative to the cwd.
+  // Run from the project and pass the file relative to the cwd. Absolute
+  // Windows paths (`C:\\...`) are covered by execute-tests-win32-1607.test.ts.
   const originalCwd = process.cwd();
   beforeEach(() => { process.chdir(root); });
   afterEach(() => { process.chdir(originalCwd); });

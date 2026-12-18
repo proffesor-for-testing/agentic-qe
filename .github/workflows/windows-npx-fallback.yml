@@ -43,6 +43,11 @@ on:
       - 'src/init/browser-engine-installer.ts'
       - 'src/domains/chaos-resilience/services/chaos-engineer.ts'
       - 'tests/unit/**/*-win32-1530.test.ts'
+      # #1607: absolute Windows test paths; #1602: the vibium .cmd shim.
+      - 'src/shared/test-runner-args.ts'
+      - 'assets/skills/qe-browser/scripts/lib/vibium.js'
+      - 'tests/unit/coordination/execute-tests-win32-1607.test.ts'
+      - 'tests/unit/init/browser-engine-installer-win32-1602.test.ts'
       - '.github/workflows/windows-npx-fallback.yml'
 
 concurrency:
@@ -64,6 +69,8 @@ jobs:
         run: npx vitest run tests/unit/mcp/own-cli-invocation-win32-1528.test.ts tests/unit/mcp/advisor-consult-win32-1528.test.ts tests/unit/mcp/own-cli-run-1534.test.ts tests/unit/shared/npx-neutral-dir.test.ts --reporter=verbose
       - name: Other npx/npm runtime sites on a real win32 host (#1530)
         run: npx vitest run tests/unit/adapters/claude-flow/npx-win32-1530.test.ts tests/unit/integrations/npx-win32-1530.test.ts tests/unit/domains/test-execution/npx-win32-1530.test.ts tests/unit/shared/npm-sites-win32-1530.test.ts --reporter=verbose
+      - name: Absolute Windows test paths and the vibium shim on a real win32 host (#1607, #1602)
+        run: npx vitest run tests/unit/coordination/execute-tests-win32-1607.test.ts tests/unit/init/browser-engine-installer-win32-1602.test.ts --reporter=verbose
       - name: Real npx fallback run
         shell: pwsh
         run: |

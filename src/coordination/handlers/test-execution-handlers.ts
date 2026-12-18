@@ -13,7 +13,7 @@ import { toError } from '../../shared/error-utils.js';
 import type { TaskHandlerContext } from './handler-types';
 import { capDiagnostics, getTestRunnerExecutionError, TestRunnerExecutionError } from '../../shared/test-runner-verdict.js';
 import { createVitestJsonReport } from '../../shared/vitest-json-report.js';
-import { jestExactPathPattern, runnerFilePath } from '../../shared/test-runner-args.js';
+import { isAllowedTestPathSpelling, jestExactPathPattern, runnerFilePath } from '../../shared/test-runner-args.js';
 import { testCaseFailureMessage, testCasesFromRunnerReport } from '../../domains/test-execution/services/runner-test-cases.js';
 import { createPytestJunitReport, isPythonTestFile, pytestCommand, pytestRunFromReport, PYTEST_ENV } from '../../shared/pytest-junit-report.js';
 import { runTestRunnerProcess, type TestRunnerProcessResult } from '../../shared/test-runner-process.js';
@@ -392,9 +392,10 @@ export function registerTestExecutionHandlers(ctx: TaskHandlerContext): void {
         return err(new TestRunnerExecutionError('No test files specified. Provide testFiles array with paths to test files.'));
       }
 
-      // Validate test file paths before invoking a runner.
-      const safePathPattern = /^[a-zA-Z0-9_./@-]+$/;
-      if (requestedFiles.some(file => !safePathPattern.test(file))) {
+      // Validate test file paths before invoking a runner. #1607: absolute
+      // Windows paths (C:\..., C:/..., UNC) are allowed on Windows; the
+      // confinement below still refuses any path outside the project root.
+      if (requestedFiles.some(file => !isAllowedTestPathSpelling(file))) {
         return err(new TestRunnerExecutionError('Some test file paths contain invalid characters and were rejected. Provide concrete paths; expand glob patterns before calling.'));
       }
       // #1126: a runner executes what it is given, so only files and
