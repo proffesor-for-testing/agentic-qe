@@ -297,7 +297,8 @@ export class PatternLifecycleManager {
         GROUP_CONCAT(DISTINCT agent) as actions,
         MAX(started_at) as latest_at
       FROM captured_experiences
-      WHERE started_at >= ?
+      -- #1606: started_at is ISO text or datetime('now') text by writer
+      WHERE julianday(started_at) >= julianday(?)
         AND quality >= ?
         AND agent != 'cli-hook'
         AND ${OBSERVED_EXPERIENCE_SQL}

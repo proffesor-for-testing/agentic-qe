@@ -239,6 +239,9 @@ export class MetricsTracker implements IMetricsTracker {
     const cutoffTime = timeWindow === 'all'
       ? '1970-01-01'
       : new Date(Date.now() - windowMs).toISOString();
+    // #1606: created_at is SQLite datetime('now') text, so the queries wrap
+    // this ISO cutoff in datetime(); compared as raw text, every row from
+    // the cutoff's UTC day fell outside the window.
 
     // Get counts
     const countRow = this.db!.prepare(`
@@ -249,7 +252,7 @@ export class MetricsTracker implements IMetricsTracker {
         SUM(CASE WHEN status = 'partial' THEN 1 ELSE 0 END) as partials,
         AVG(duration_ms) as avg_duration
       FROM metrics_outcomes
-      WHERE component = ? AND created_at >= ?
+      WHERE component = ? AND created_at >= datetime(?)
     `).get(component, cutoffTime) as {
       total: number;
       successes: number;
@@ -262,7 +265,7 @@ export class MetricsTracker implements IMetricsTracker {
     const durations = this.db!.prepare(`
       SELECT duration_ms
       FROM metrics_outcomes
-      WHERE component = ? AND created_at >= ?
+      WHERE component = ? AND created_at >= datetime(?)
       ORDER BY duration_ms
     `).all(component, cutoffTime) as Array<{ duration_ms: number }>;
 
@@ -282,7 +285,7 @@ export class MetricsTracker implements IMetricsTracker {
         MIN(created_at) as window_start,
         MAX(created_at) as window_end
       FROM metrics_outcomes
-      WHERE component = ? AND created_at >= ?
+      WHERE component = ? AND created_at >= datetime(?)
     `).get(component, cutoffTime) as {
       window_start: string | null;
       window_end: string | null;
@@ -365,7 +368,7 @@ export class MetricsTracker implements IMetricsTracker {
     const durations = this.db!.prepare(`
       SELECT duration_ms
       FROM metrics_outcomes
-      WHERE component = ? AND created_at >= ?
+      WHERE component = ? AND created_at >= datetime(?)
       ORDER BY duration_ms
     `).all(component, cutoffTime) as Array<{ duration_ms: number }>;
 
@@ -381,7 +384,7 @@ export class MetricsTracker implements IMetricsTracker {
         SUM(CASE WHEN success = 1 THEN 1 ELSE 0 END) as successes,
         AVG(duration_ms) as avg_duration
       FROM metrics_outcomes
-      WHERE component = ? AND created_at >= ? AND sub_type IS NOT NULL
+      WHERE component = ? AND created_at >= datetime(?) AND sub_type IS NOT NULL
       GROUP BY sub_type
       ORDER BY total DESC
     `).all(component, cutoffTime) as Array<{
@@ -405,7 +408,7 @@ export class MetricsTracker implements IMetricsTracker {
         COUNT(*) as total,
         SUM(CASE WHEN used_fallback = 1 THEN 1 ELSE 0 END) as fallbacks
       FROM metrics_outcomes
-      WHERE component = ? AND created_at >= ?
+      WHERE component = ? AND created_at >= datetime(?)
     `).get(component, cutoffTime) as { total: number; fallbacks: number };
 
     const fallbackRate = fallbackRow.total > 0
@@ -462,7 +465,7 @@ export class MetricsTracker implements IMetricsTracker {
         SUM(CASE WHEN success = 1 THEN 1 ELSE 0 END) as successes,
         MAX(created_at) as last_updated
       FROM metrics_outcomes
-      WHERE component = ? AND created_at >= ? AND sub_type IS NOT NULL
+      WHERE component = ? AND created_at >= datetime(?) AND sub_type IS NOT NULL
       GROUP BY sub_type
     `).all(component, cutoffTime) as Array<{
       sub_type: string;
@@ -506,7 +509,7 @@ export class MetricsTracker implements IMetricsTracker {
       // Delete old records
       const result = db.prepare(`
         DELETE FROM metrics_outcomes
-        WHERE created_at < ?
+        WHERE created_at < datetime(?)
       `).run(cutoffDate);
 
       const deletedByAge = result.changes;

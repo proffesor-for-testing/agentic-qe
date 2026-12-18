@@ -1287,12 +1287,14 @@ export class SQLitePatternStore {
         };
       }
 
+      // #1606: created_at is SQLite datetime('now') text; the SQL wraps this
+      // ISO cutoff in datetime() so both sides compare in one format.
       const cutoffDate = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
 
       // Base query with optional pattern filter
       const whereClause = patternId
-        ? `WHERE pattern_id = ? AND created_at >= ?`
-        : `WHERE created_at >= ?`;
+        ? `WHERE pattern_id = ? AND created_at >= datetime(?)`
+        : `WHERE created_at >= datetime(?)`;
       const params = patternId ? [patternId, cutoffDate] : [cutoffDate];
 
       // Get aggregate stats
@@ -1318,7 +1320,7 @@ export class SQLitePatternStore {
           COUNT(*) as reuse_count,
           AVG(similarity_score) as avg_similarity
         FROM qe_pattern_reuse
-        WHERE created_at >= ?
+        WHERE created_at >= datetime(?)
         GROUP BY pattern_id
         ORDER BY reuse_count DESC
         LIMIT 10

@@ -691,7 +691,9 @@ export async function persistTaskOutcome(opts: {
         FROM captured_experiences
         WHERE consolidated_into IS NULL
           AND task LIKE ?
-          AND started_at > datetime('now', '-1 hour')
+          -- #1606: started_at is ISO text from the capture middleware and
+          -- datetime('now') text from the hooks; julianday() reads both.
+          AND julianday(started_at) > julianday('now', '-1 hour')
           AND ${OBSERVED_EXPERIENCE_SQL}
         ORDER BY started_at ASC
       `).all(`%:${opts.taskId}`) as Array<{
