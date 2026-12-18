@@ -530,6 +530,16 @@ function storeTarget(target: ImportTarget): { qeDomain?: QEDomain; tier?: 'short
     : { qeDomain: target.qeDomain };
 }
 
+/**
+ * #1620: the name to store under. An update uses the matched row's stored
+ * name, which differs from the cleaned imported name only for a row stored
+ * before import cleaning (#1611); the upsert then updates that row instead of
+ * adding a second one. A new row gets the cleaned name.
+ */
+function storeName(target: ImportTarget, cleanedName: string): string {
+  return target.storedName ?? cleanedName;
+}
+
 function registerImportCommand(learning: Command): void {
   learning
     .command('import')
@@ -563,11 +573,12 @@ function registerImportCommand(learning: Command): void {
           const targets = readImportTargets(getDbPath());
           for (const pattern of cleaning.patterns) {
             try {
+              const target = targets.resolve(pattern.name, pattern.patternType, pattern.qeDomain);
               const result = await reasoningBank.storePattern({
-                patternType: pattern.patternType, name: pattern.name,
+                patternType: pattern.patternType, name: storeName(target, pattern.name),
                 description: pattern.description, template: pattern.template,
                 // #1421: the exported domain, and an existing row's tier and confidence.
-                ...storeTarget(targets.resolve(pattern.name, pattern.patternType, pattern.qeDomain)),
+                ...storeTarget(target),
                 // #1388: keep the export's curation marker; --curate vouches for every row.
                 context: importContext(pattern.context, options.curate === true),
               });
@@ -1132,7 +1143,7 @@ function registerImportMergeCommand(learning: Command): void {
             if (isDuplicate && options.skipDuplicates) { skipped++; continue; }
             try {
               // #1421: the exported domain, and an existing row's tier and confidence.
-              const result = await reasoningBank.storePattern({ patternType: pattern.patternType as QEPatternType, name: pattern.name, description: pattern.description, template: pattern.template as Omit<QEPatternTemplate, 'example'>, ...storeTarget(target), context: importContext(pattern.context as Partial<QEPatternContext> | undefined, options.curate === true) });
+              const result = await reasoningBank.storePattern({ patternType: pattern.patternType as QEPatternType, name: storeName(target, pattern.name), description: pattern.description, template: pattern.template as Omit<QEPatternTemplate, 'example'>, ...storeTarget(target), context: importContext(pattern.context as Partial<QEPatternContext> | undefined, options.curate === true) });
               // #981: a committed row with a pending vector index is imported.
               if (result.success || committedPendingIndexPatternId(result.error)) { if (isDuplicate) updated++; else imported++; }
               else { skipped++; errors.push(`${pattern.name}: ${result.error.message}`); }

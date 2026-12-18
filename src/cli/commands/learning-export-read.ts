@@ -12,6 +12,7 @@ import { existsSync } from 'node:fs';
 import { openDatabase } from '../../shared/safe-db.js';
 import { patternFromRow, type PatternRow } from '../../learning/sqlite-persistence.js';
 import type { QEDomain, QEPattern } from '../../learning/qe-patterns.js';
+import { sanitizePatternName } from '../../shared/security/untrusted-text.js';
 
 type QEPatternTier = 'short-term' | 'long-term';
 
@@ -96,22 +97,41 @@ export interface ImportTarget {
   /** The existing row's tier and confidence, kept on update (the upsert would reset them). */
   tier?: QEPatternTier;
   confidence?: number;
+  /**
+   * #1620: set when the matched row's stored name differs from the (cleaned)
+   * imported name: a row stored before import cleaning (#1611). Storing under
+   * this name updates that row instead of adding a second one.
+   */
+  storedName?: string;
 }
 
 /**
  * #1421: the rows an import updates. Keyed like the qe_patterns upsert
  * (name, qe_domain, pattern_type). A file without a domain (older exports)
  * matches the one existing row with that name and type, if there is exactly one.
+ *
+ * #1620: imported names are cleaned (#1611), so a row stored before that with
+ * a name cleaning changes is also found by its cleaned name, when no row has
+ * the cleaned name itself.
  */
 export class ImportTargets {
   private readonly byKey = new Map<string, StoredPatternKey>();
   private readonly byNameType = new Map<string, StoredPatternKey[]>();
+  private readonly byCleanKey = new Map<string, StoredPatternKey>();
+  private readonly byCleanNameType = new Map<string, StoredPatternKey[]>();
 
   constructor(existing: StoredPatternKey[]) {
     for (const p of existing) {
       this.byKey.set(key(p.name, p.qeDomain, p.patternType), p);
       const nameType = key(p.name, '', p.patternType);
       this.byNameType.set(nameType, [...(this.byNameType.get(nameType) ?? []), p]);
+      const clean = typeof p.name === 'string' ? sanitizePatternName(p.name) : p.name;
+      if (clean === p.name) continue;
+      // The oldest row (first read) wins when several clean to the same key.
+      const cleanKey = key(clean, p.qeDomain, p.patternType);
+      if (!this.byCleanKey.has(cleanKey)) this.byCleanKey.set(cleanKey, p);
+      const cleanNameType = key(clean, '', p.patternType);
+      this.byCleanNameType.set(cleanNameType, [...(this.byCleanNameType.get(cleanNameType) ?? []), p]);
     }
   }
 
@@ -123,12 +143,15 @@ export class ImportTargets {
   resolve(name: unknown, patternType: unknown, exportedDomain: unknown): ImportTarget {
     const domain = importedDomain(exportedDomain);
     const match = domain
-      ? this.byKey.get(key(name, domain, patternType))
-      : singleOrNone(this.byNameType.get(key(name, '', patternType)));
+      ? this.byKey.get(key(name, domain, patternType)) ?? this.byCleanKey.get(key(name, domain, patternType))
+      : singleOrNone(this.byNameType.get(key(name, '', patternType)))
+        ?? singleOrNone(this.byCleanNameType.get(key(name, '', patternType)));
     if (!match) return { qeDomain: domain, exists: false };
     const confidence = typeof match.confidence === 'number' && Number.isFinite(match.confidence)
       ? Math.max(match.confidence, MIN_STORE_CONFIDENCE) : undefined;
-    return { qeDomain: match.qeDomain as QEDomain, exists: true, tier: tierOf(match.tier), confidence };
+    const found: ImportTarget = { qeDomain: match.qeDomain as QEDomain, exists: true, tier: tierOf(match.tier), confidence };
+    if (match.name !== name) found.storedName = match.name;
+    return found;
   }
 }
 
