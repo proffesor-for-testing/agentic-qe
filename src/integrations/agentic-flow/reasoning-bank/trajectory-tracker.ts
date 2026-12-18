@@ -301,7 +301,9 @@ export class TrajectoryTracker {
             ended_at = datetime('now'),
             feedback = 'auto-closed: orphaned trajectory from previous session'
         WHERE success IS NULL
-          AND started_at < datetime('now', '-1 hour')
+          -- #1606: started_at is ISO text from this tracker and the bridge,
+          -- datetime('now') text from the hooks; julianday() reads both.
+          AND julianday(started_at) < julianday('now', '-1 hour')
       `).run());
 
       if (result.changes > 0) {
@@ -732,7 +734,7 @@ export class TrajectoryTracker {
     cutoff.setDate(cutoff.getDate() - olderThanDays);
 
     const result = this.db.prepare(`
-      DELETE FROM qe_trajectories WHERE ended_at < ?
+      DELETE FROM qe_trajectories WHERE julianday(ended_at) < julianday(?)
     `).run(cutoff.toISOString());
 
     return result.changes;
