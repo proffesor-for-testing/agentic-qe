@@ -18,7 +18,7 @@ import {
 import { type HypergraphNode } from '../../integrations/ruvector/hypergraph-schema.js';
 import type { EventBus, MemoryBackend } from '../../kernel/interfaces';
 import { createEvent } from '../../shared/events/domain-events';
-import type { ImpactRequest, ImpactAnalysis } from './interfaces';
+import type { ImpactRequest, ImpactAnalysis, TestCandidate } from './interfaces';
 
 /**
  * Initialize V3 Hypergraph Engine for code intelligence
@@ -254,10 +254,8 @@ export async function enhanceImpactWithHypergraph(
   try {
     const hypergraphTests = await hypergraph.findImpactedTests(request.changedFiles);
 
-    const allTests = new Set([
-      ...baseAnalysis.impactedTests,
-      ...hypergraphTests.map((t) => t.filePath || t.name),
-    ]);
+    const hypergraphPaths = hypergraphTests.map((t) => t.filePath || t.name);
+    const allTests = new Set([...baseAnalysis.impactedTests, ...hypergraphPaths]);
 
     let newRiskLevel = baseAnalysis.riskLevel;
     if (hypergraphTests.length > baseAnalysis.impactedTests.length) {
@@ -277,14 +275,42 @@ export async function enhanceImpactWithHypergraph(
       );
     }
 
+    const testCandidates = baseAnalysis.testCandidates
+      ? mergeHypergraphCandidates(baseAnalysis.testCandidates, hypergraphPaths)
+      : undefined;
+
     return {
       ...baseAnalysis,
       impactedTests: Array.from(allTests),
       riskLevel: newRiskLevel,
       recommendations: newRecommendations,
+      ...(testCandidates ? { testCandidates } : {}),
+      ...(baseAnalysis.testDiscovery
+        ? { testDiscovery: { ...baseAnalysis.testDiscovery, candidateCount: allTests.size } }
+        : {}),
     };
   } catch (error) {
     logger.error('Failed to enhance impact with hypergraph:', error instanceof Error ? error : undefined);
     return baseAnalysis;
   }
+}
+
+/**
+ * Add hypergraph-linked tests to the candidate list, keeping one entry per path
+ * with every reason that proposed it (#1630).
+ */
+function mergeHypergraphCandidates(
+  candidates: TestCandidate[],
+  hypergraphPaths: string[]
+): TestCandidate[] {
+  const merged = new Map(candidates.map((c) => [c.path, { path: c.path, reasons: [...c.reasons] }]));
+  for (const path of hypergraphPaths) {
+    const existing = merged.get(path);
+    if (!existing) {
+      merged.set(path, { path, reasons: ['hypergraph_candidate'] });
+    } else if (!existing.reasons.includes('hypergraph_candidate')) {
+      existing.reasons.push('hypergraph_candidate');
+    }
+  }
+  return Array.from(merged.values());
 }
