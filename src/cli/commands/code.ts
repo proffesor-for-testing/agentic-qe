@@ -218,6 +218,9 @@ Examples:
               impactedTests: string[];
               riskLevel: string;
               recommendations: string[];
+              testCandidates?: Array<{ path: string; reasons: string[] }>;
+              testDiscovery?: { status: string; candidateCount: number; errors: string[] };
+              coverage?: { status: string; reason: string };
             };
 
             if (format === 'json') {
@@ -241,11 +244,26 @@ Examples:
                 }
               }
 
+              // #1630: candidates are run suggestions; show why each was picked and
+              // keep coverage and discovery status separate from the list.
               if (impact.impactedTests.length > 0) {
-                console.log(chalk.cyan(`\n  Impacted Tests (${impact.impactedTests.length}):`));
+                console.log(chalk.cyan(`\n  Candidate Tests (${impact.impactedTests.length}):`));
+                const reasonsByPath = new Map((impact.testCandidates ?? []).map((c) => [c.path, c.reasons]));
                 for (const test of impact.impactedTests.slice(0, 5)) {
-                  console.log(`    ${chalk.gray(test)}`);
+                  const reasons = reasonsByPath.get(test);
+                  console.log(`    ${chalk.gray(test)}${reasons?.length ? chalk.gray(` [${reasons.join(', ')}]`) : ''}`);
                 }
+              }
+
+              if (impact.testDiscovery) {
+                console.log(chalk.cyan(`\n  Test Discovery: ${impact.testDiscovery.status}`));
+                for (const error of impact.testDiscovery.errors.slice(0, 3)) {
+                  console.log(chalk.gray(`    ${error}`));
+                }
+              }
+
+              if (impact.coverage) {
+                console.log(chalk.cyan(`  Coverage: ${impact.coverage.status}`));
               }
 
               if (impact.recommendations.length > 0) {

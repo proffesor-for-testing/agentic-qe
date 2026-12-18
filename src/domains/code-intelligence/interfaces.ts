@@ -140,9 +140,56 @@ export interface ImpactRequest {
 export interface ImpactAnalysis {
   directImpact: ImpactedFile[];
   transitiveImpact: ImpactedFile[];
+  /** Candidate tests to run (unique paths). Not evidence that the change is covered (#1630). */
   impactedTests: string[];
   riskLevel: Severity;
   recommendations: string[];
+  /** #1630: why each candidate in `impactedTests` was proposed. */
+  testCandidates?: TestCandidate[];
+  /** #1630: whether test discovery ran to completion, so a failed lookup is not read as "no tests". */
+  testDiscovery?: TestDiscoveryStatus;
+  /** #1630: coverage of the change, separate from the candidate list. */
+  coverage?: ImpactCoverageStatus;
+}
+
+/**
+ * How static test discovery proposed a candidate (#1630).
+ * - changed_test: the changed file is itself a test
+ * - dependency_candidate: the test reaches the changed file through the import graph
+ * - name_candidate: the test file name matches the changed file's basename
+ * - hypergraph_candidate: the code hypergraph linked the test to the changed file
+ */
+export type TestDiscoveryReason =
+  | 'changed_test'
+  | 'dependency_candidate'
+  | 'name_candidate'
+  | 'hypergraph_candidate';
+
+export interface TestCandidate {
+  path: string;
+  /** Every reason that proposed this path; one path can have several. */
+  reasons: TestDiscoveryReason[];
+}
+
+export interface TestDiscoveryStatus {
+  /**
+   * complete: every lookup ran (zero candidates means none were found);
+   * partial: some lookups failed, so candidates may be missing;
+   * failed: no lookup succeeded, so "no candidates" says nothing;
+   * skipped: test discovery was not requested.
+   */
+  status: 'complete' | 'partial' | 'failed' | 'skipped';
+  candidateCount: number;
+  errors: string[];
+}
+
+export interface ImpactCoverageStatus {
+  /**
+   * 'unknown' when no test execution evidence is available. Static candidates
+   * never make coverage known, so they never lower the risk level.
+   */
+  status: 'unknown';
+  reason: string;
 }
 
 export interface ImpactedFile {
