@@ -9,6 +9,7 @@
  *   2. Child tables after their parents (trajectory_steps after qe_trajectories, etc.)
  */
 
+import Database from 'better-sqlite3';
 import type { SqliteDatabase } from '../../shared/sqlite-types.js';
 import { LEARNING_EVIDENCE_SCHEMA } from '../../migrations/20260830_add_learning_evidence_tables.js';
 
@@ -75,7 +76,7 @@ const BRAIN_TABLE_DDL: readonly string[] = [
     completed_at TEXT NOT NULL DEFAULT (datetime('now')),
     source TEXT DEFAULT 'middleware', application_count INTEGER DEFAULT 0,
     avg_token_savings REAL DEFAULT 0, embedding BLOB, embedding_dimension INTEGER,
-    tags TEXT, last_applied_at TEXT, consolidated_into TEXT DEFAULT NULL,
+    embedding_space_id TEXT, tags TEXT, last_applied_at TEXT, consolidated_into TEXT DEFAULT NULL,
     consolidation_count INTEGER DEFAULT 1, quality_updated_at TEXT DEFAULT NULL,
     reuse_success_count INTEGER DEFAULT 0, reuse_failure_count INTEGER DEFAULT 0
   )`,
@@ -93,7 +94,8 @@ const BRAIN_TABLE_DDL: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS qe_trajectories (
     id TEXT PRIMARY KEY, task TEXT NOT NULL, agent TEXT, domain TEXT,
     started_at TEXT DEFAULT (datetime('now')), ended_at TEXT,
-    success INTEGER, steps_json TEXT, metadata_json TEXT
+    success INTEGER, steps_json TEXT, metadata_json TEXT,
+    embedding BLOB, feedback TEXT, related_patterns TEXT
   )`,
   `CREATE TABLE IF NOT EXISTS trajectory_steps (
     id TEXT PRIMARY KEY, trajectory_id TEXT NOT NULL, step_order INTEGER NOT NULL,
@@ -122,13 +124,16 @@ const BRAIN_TABLE_DDL: readonly string[] = [
     cost REAL DEFAULT 1.0, estimated_duration_ms INTEGER,
     success_rate REAL DEFAULT 1.0, execution_count INTEGER DEFAULT 0,
     category TEXT NOT NULL, qe_domain TEXT,
-    created_at TEXT DEFAULT (datetime('now')), updated_at TEXT DEFAULT (datetime('now'))
+    created_at TEXT DEFAULT (datetime('now')), updated_at TEXT DEFAULT (datetime('now')),
+    method TEXT, params TEXT, implemented INTEGER DEFAULT 0
   )`,
   `CREATE TABLE IF NOT EXISTS routing_outcomes (
     id TEXT PRIMARY KEY, task_json TEXT NOT NULL, decision_json TEXT NOT NULL,
     used_agent TEXT NOT NULL, followed_recommendation INTEGER NOT NULL,
     success INTEGER NOT NULL, quality_score REAL NOT NULL,
-    duration_ms REAL NOT NULL, error TEXT,
+    duration_ms REAL NOT NULL, error TEXT, model_tier TEXT,
+    advisor_consultation_json TEXT, exploration INTEGER NOT NULL DEFAULT 0,
+    criticality REAL, q_weight REAL,
     created_at TEXT DEFAULT (datetime('now'))
   )`,
 
@@ -212,18 +217,70 @@ const BRAIN_TABLE_DDL: readonly string[] = [
   LEARNING_EVIDENCE_SCHEMA,
 ];
 
+/** One row of `PRAGMA table_info`. */
+interface ColumnInfo {
+  name: string;
+  type: string;
+  notnull: number;
+  dflt_value: string | null;
+  pk: number;
+}
+
+let declaredColumns: ReadonlyMap<string, readonly ColumnInfo[]> | null = null;
+
+/** Columns of each brain table as BRAIN_TABLE_DDL declares them, read once from a scratch DB. */
+function brainTableColumns(): ReadonlyMap<string, readonly ColumnInfo[]> {
+  if (declaredColumns) return declaredColumns;
+  const scratch = new Database(':memory:');
+  try {
+    for (const ddl of BRAIN_TABLE_DDL) scratch.exec(ddl);
+    const columns = new Map<string, ColumnInfo[]>();
+    for (const table of ALL_BRAIN_TABLE_NAMES) {
+      columns.set(table, scratch.prepare(`PRAGMA table_info('${table}')`).all() as ColumnInfo[]);
+    }
+    declaredColumns = columns;
+    return columns;
+  } finally {
+    scratch.close();
+  }
+}
+
+const CONSTANT_DEFAULT = /^(?:[-+]?\d+(?:\.\d+)?|'(?:[^']|'')*')$/;
+
 /**
- * Ensure all 31 brain-exportable tables exist in the target database.
+ * ALTER statement adding a declared column to an older table, or null for a
+ * primary key. ALTER TABLE ADD COLUMN accepts only a constant default and
+ * NOT NULL only with one, so an expression default such as datetime('now')
+ * is dropped and such a column is added as nullable.
+ */
+function addColumnStatement(table: string, column: ColumnInfo): string | null {
+  if (column.pk) return null;
+  const constant = column.dflt_value !== null && CONSTANT_DEFAULT.test(column.dflt_value);
+  const notNull = column.notnull && constant ? ' NOT NULL' : '';
+  const defaultClause = constant ? ` DEFAULT ${column.dflt_value}` : '';
+  return `ALTER TABLE ${table} ADD COLUMN ${column.name} ${column.type}${notNull}${defaultClause}`;
+}
+
+/**
+ * Ensure all 31 brain-exportable tables exist in the target database with
+ * every column BRAIN_TABLE_DDL declares (#1627): a table an older version or
+ * another module created keeps its rows and gains the missing columns, so
+ * exported rows that carry them can be inserted.
  * Creates tables in FK-aware order so parent tables come before children.
  */
 export function ensureAllBrainTables(db: SqliteDatabase): void {
   for (const ddl of BRAIN_TABLE_DDL) {
     db.exec(ddl);
   }
-  const embeddingColumns = db.prepare("PRAGMA table_info('qe_pattern_embeddings')")
-    .all() as Array<{ name: string }>;
-  if (!embeddingColumns.some((column) => column.name === 'space_id')) {
-    db.exec('ALTER TABLE qe_pattern_embeddings ADD COLUMN space_id TEXT');
+  for (const [table, declared] of brainTableColumns()) {
+    const existing = new Set(
+      (db.prepare(`PRAGMA table_info('${table}')`).all() as ColumnInfo[]).map((column) => column.name),
+    );
+    for (const column of declared) {
+      if (existing.has(column.name)) continue;
+      const statement = addColumnStatement(table, column);
+      if (statement) db.exec(statement);
+    }
   }
   db.exec('CREATE INDEX IF NOT EXISTS idx_qe_pattern_embeddings_space ON qe_pattern_embeddings(space_id)');
 }
