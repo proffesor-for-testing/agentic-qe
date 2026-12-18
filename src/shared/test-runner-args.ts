@@ -19,6 +19,29 @@
 import { realpathSync, statSync } from 'node:fs';
 import { basename, dirname, extname, resolve, sep } from 'node:path';
 
+/**
+ * Characters an execute-tests path may use. Anything else (spaces, globs, shell
+ * or cmd.exe metacharacters) is refused before a runner starts: callers expand
+ * globs themselves, and on Windows npx starts the runner bin through cmd.exe.
+ */
+const POSIX_TEST_PATH = /^[A-Za-z0-9_./@-]+$/;
+/**
+ * #1607: on Windows also `\` separators, the `~` of 8.3 short names
+ * (`C:\Users\RUNNER~1`) and a leading drive (`C:\` or `C:/`). A UNC path
+ * (`\\server\share\...`) starts with separators. A colon anywhere else (a
+ * drive-relative `C:x` or an NTFS stream `a.ts:s`) is refused.
+ */
+const WIN32_TEST_PATH = /^(?:[A-Za-z]:[\\/])?[A-Za-z0-9_./\\@~-]+$/;
+
+/**
+ * True when `file` is spelled with characters an execute-tests payload may
+ * use on `platform`. Spelling only: the caller still confines the path to the
+ * project root, so an absolute path outside it is refused there.
+ */
+export function isAllowedTestPathSpelling(file: string, platform: NodeJS.Platform = process.platform): boolean {
+  return (platform === 'win32' ? WIN32_TEST_PATH : POSIX_TEST_PATH).test(file);
+}
+
 /** Runners whose test-name filter is a regular expression. */
 export type NameFilterRunner = 'vitest' | 'jest' | 'mocha';
 
