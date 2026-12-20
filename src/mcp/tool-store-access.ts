@@ -44,7 +44,7 @@ const NONE: readonly string[] = [
 
 const WRITE: readonly string[] = [
   'accessibility_test', 'advisor_consult', 'agent_complete', 'agent_spawn',
-  'chaos_test', 'code_index', 'contract_validate', 'coverage_analyze_sublinear',
+  'chaos_test', 'code_impact', 'code_index', 'contract_validate', 'coverage_analyze_sublinear',
   'cross_phase_cleanup', 'cross_phase_store', 'defect_predict', 'fleet_init',
   'infra_healing_feed_output', 'infra_healing_recover', 'memory_delete',
   'memory_share', 'memory_store', 'migration_promote', 'phase_end', 'phase_start',

@@ -30,7 +30,7 @@ export const CONSERVATIVE_TOOL_ANNOTATIONS: ResolvedToolAnnotations = Object.fre
 const HARD_CODED_TOOL_NAMES = [
   'accessibility_test', 'advisor_consult', 'agent_complete', 'agent_list',
   'agent_metrics', 'agent_spawn', 'agent_status', 'aqe_health', 'chaos_test',
-  'code_index', 'contract_validate', 'coverage_analyze_sublinear',
+  'code_impact', 'code_index', 'contract_validate', 'coverage_analyze_sublinear',
   'cross_phase_cleanup', 'cross_phase_query', 'cross_phase_stats',
   'cross_phase_store', 'defect_predict', 'fleet_health', 'fleet_init',
   'fleet_status', 'format_signals', 'infra_healing_feed_output',

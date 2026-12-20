@@ -43,6 +43,7 @@ const KNOWN_MCP_TOOLS = new Set([
   'defect_predict',
   'requirements_validate',
   'code_index',
+  'code_impact',
   'memory_store',
   'memory_retrieve',
   'memory_query',

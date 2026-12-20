@@ -10,6 +10,9 @@ import type { CLIContext } from '../handlers/interfaces.js';
 import { walkSourceFiles, SOURCE_EXTENSIONS } from '../utils/file-discovery.js';
 import { type OutputFormat, writeOutput, toJSON } from '../utils/ci-output.js';
 import type { C4DiagramResult } from '../../shared/c4-model';
+import { expandImpactTarget } from '../../domains/code-intelligence/impact-target.js';
+import { describeTestDiscovery } from '../../domains/code-intelligence/services/impact-test-discovery.js';
+import type { TestDiscoveryStatus } from '../../domains/code-intelligence/interfaces.js';
 
 export function createCodeCommand(
   context: CLIContext,
@@ -202,8 +205,9 @@ Examples:
           console.log(chalk.blue(`\n Analyzing impact for ${target || 'recent changes'}...\n`));
 
           const targetPath = path.resolve(target || '.');
-          // Fix #280: Use shared file discovery supporting all languages
-          const changedFiles = walkSourceFiles(targetPath, { maxDepth: 2 }).slice(0, 10);
+          // Fix #280: Use shared file discovery supporting all languages.
+          // #1654: the code_impact MCP tool expands its target the same way.
+          const changedFiles = expandImpactTarget(targetPath);
 
           const result = await codeAPI.analyzeImpact({
             changedFiles,
@@ -219,7 +223,7 @@ Examples:
               riskLevel: string;
               recommendations: string[];
               testCandidates?: Array<{ path: string; reasons: string[] }>;
-              testDiscovery?: { status: string; candidateCount: number; errors: string[] };
+              testDiscovery?: TestDiscoveryStatus;
               coverage?: { status: string; reason: string };
             };
 
@@ -256,7 +260,10 @@ Examples:
               }
 
               if (impact.testDiscovery) {
-                console.log(chalk.cyan(`\n  Test Discovery: ${impact.testDiscovery.status}`));
+                // #1654: name where the candidates came from, not only the static status.
+                const discoverySummary = impact.testDiscovery.summary
+                  ?? describeTestDiscovery(impact.testDiscovery.status, impact.testDiscovery.sources ?? []);
+                console.log(chalk.cyan(`\n  Test Discovery: ${discoverySummary}`));
                 for (const error of impact.testDiscovery.errors.slice(0, 3)) {
                   console.log(chalk.gray(`    ${error}`));
                 }
