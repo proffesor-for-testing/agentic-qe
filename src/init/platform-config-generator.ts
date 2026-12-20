@@ -177,6 +177,7 @@ const SAFE_AUTO_APPROVE_TOOLS = [
   'quality_assess',
   'defect_predict',
   'code_index',
+  'code_impact',
   'memory_store',
   'memory_retrieve',
   'memory_query',

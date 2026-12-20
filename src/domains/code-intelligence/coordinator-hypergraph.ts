@@ -18,7 +18,8 @@ import {
 import { type HypergraphNode } from '../../integrations/ruvector/hypergraph-schema.js';
 import type { EventBus, MemoryBackend } from '../../kernel/interfaces';
 import { createEvent } from '../../shared/events/domain-events';
-import type { ImpactRequest, ImpactAnalysis, TestCandidate } from './interfaces';
+import type { ImpactRequest, ImpactAnalysis, TestCandidate, TestDiscoveryStatus } from './interfaces';
+import { withDiscoverySources } from './services/impact-test-discovery';
 
 /**
  * Initialize V3 Hypergraph Engine for code intelligence
@@ -286,13 +287,29 @@ export async function enhanceImpactWithHypergraph(
       recommendations: newRecommendations,
       ...(testCandidates ? { testCandidates } : {}),
       ...(baseAnalysis.testDiscovery
-        ? { testDiscovery: { ...baseAnalysis.testDiscovery, candidateCount: allTests.size } }
+        ? { testDiscovery: hypergraphDiscoveryStatus(baseAnalysis.testDiscovery, allTests.size, hypergraphPaths.length > 0) }
         : {}),
     };
   } catch (error) {
     logger.error('Failed to enhance impact with hypergraph:', error instanceof Error ? error : undefined);
     return baseAnalysis;
   }
+}
+
+/**
+ * Count the merged candidates and, when the hypergraph proposed any, name it
+ * as a source (#1654) so a skipped static discovery reads as "hypergraph
+ * candidates only" instead of "skipped". The status itself is unchanged.
+ */
+function hypergraphDiscoveryStatus(
+  base: TestDiscoveryStatus,
+  candidateCount: number,
+  hypergraphProposed: boolean
+): TestDiscoveryStatus {
+  const counted = { ...base, candidateCount };
+  if (!hypergraphProposed) return counted;
+  const sources = base.sources ?? (base.status === 'skipped' ? [] : ['static' as const]);
+  return withDiscoverySources(counted, [...sources, 'hypergraph']);
 }
 
 /**

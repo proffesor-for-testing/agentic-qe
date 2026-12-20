@@ -9,7 +9,7 @@
 
 import { MemoryBackend } from '../../../kernel/interfaces';
 import { toErrorMessage } from '../../../shared/error-utils.js';
-import { TestCandidate, TestDiscoveryReason, TestDiscoveryStatus } from '../interfaces';
+import { TestCandidate, TestDiscoveryReason, TestDiscoverySource, TestDiscoveryStatus } from '../interfaces';
 import { IKnowledgeGraphService } from './knowledge-graph';
 
 const KG_NAMESPACE = 'code-intelligence:kg';
@@ -31,6 +31,46 @@ export interface TestDiscoveryResult {
 
 export function isTestFilePath(path: string): boolean {
   return TEST_FILE_PATTERNS.some((pattern) => pattern.test(path));
+}
+
+/**
+ * One line for a discovery status that names where the candidates came from
+ * (#1654), so "skipped" is never shown next to hypergraph candidates as if no
+ * lookup had run.
+ */
+export function describeTestDiscovery(
+  status: TestDiscoveryStatus['status'],
+  sources: readonly TestDiscoverySource[]
+): string {
+  const hypergraph = sources.includes('hypergraph');
+  switch (status) {
+    case 'skipped':
+      return hypergraph
+        ? 'static discovery skipped; hypergraph candidates only'
+        : 'skipped (static discovery not requested)';
+    case 'failed':
+      return hypergraph
+        ? 'static discovery failed; hypergraph candidates only'
+        : 'failed (no static lookup succeeded)';
+    case 'partial':
+      return hypergraph
+        ? 'partial (some static lookups failed; hypergraph candidates added)'
+        : 'partial (some static lookups failed)';
+    case 'complete':
+      return hypergraph ? 'complete (static discovery and hypergraph)' : 'complete (static discovery)';
+  }
+}
+
+/**
+ * Record the lookups behind a status and its one-line summary (#1654).
+ * Metadata only: it never changes the status, the candidates or the risk.
+ */
+export function withDiscoverySources(
+  status: TestDiscoveryStatus,
+  sources: readonly TestDiscoverySource[]
+): TestDiscoveryStatus {
+  const unique = Array.from(new Set(sources));
+  return { ...status, sources: unique, summary: describeTestDiscovery(status.status, unique) };
 }
 
 /**

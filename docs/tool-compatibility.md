@@ -46,7 +46,7 @@ All AQE MCP tool descriptions follow this pattern:
 | `agent_metrics` | Get CPU, memory, and task performance metrics for agents. | 57 | Yes |
 | `agent_status` | Get detailed status and current task of a specific agent. | 57 | Yes |
 
-### Domain Tools (11)
+### Domain Tools (12)
 
 | Tool | Description | Chars | Compliant |
 |---|---|---|---|
@@ -61,6 +61,7 @@ All AQE MCP tool descriptions follow this pattern:
 | `defect_predict` | Predict potential defects using AI analysis of code complexity. | 63 | Yes |
 | `requirements_validate` | Validate requirements for completeness and generate BDD scenarios. | 66 | Yes |
 | `code_index` | Index source code into the knowledge graph for analysis. | 55 | Yes |
+| `code_impact` | Analyze change impact: impacted files, risk level and candidate tests, with discovery status. Run code_index first. | 115 | Yes |
 
 ### Memory Tools (6)
 
