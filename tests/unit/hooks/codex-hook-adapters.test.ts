@@ -66,6 +66,60 @@ describe('Codex AQE hook adapter', () => {
     expect(run(subcommand, event)).toBe('');
   });
 
+  // #1653: a PreToolUse deny is forwarded; Codex rejects a deny without a
+  // reason, and rejects permissionDecision "allow" and "ask".
+  it.each(['pre-command', 'pre-edit'])('should_forwardDeny_when_%s_denies', (subcommand) => {
+    const adapter = arrangeRuntime({
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'deny',
+        permissionDecisionReason: 'Dangerous command blocked: Fork bomb detected',
+      },
+    });
+
+    const stdout = execFileSync('node', [adapter, subcommand], {
+      cwd: projectRoot,
+      input: JSON.stringify({ cwd: projectRoot, hook_event_name: 'PreToolUse' }),
+      encoding: 'utf8',
+    });
+
+    expect(JSON.parse(stdout)).toEqual({
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'deny',
+        permissionDecisionReason: 'Dangerous command blocked: Fork bomb detected',
+      },
+    });
+  });
+
+  it('should_supplyDenyReason_when_runtimeDeniesWithoutOne', () => {
+    const adapter = arrangeRuntime({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny' } });
+
+    const stdout = execFileSync('node', [adapter, 'pre-command'], {
+      cwd: projectRoot,
+      input: JSON.stringify({ cwd: projectRoot, hook_event_name: 'PreToolUse' }),
+      encoding: 'utf8',
+    });
+
+    expect(JSON.parse(stdout).hookSpecificOutput.permissionDecisionReason).toBe('Blocked by Agentic QE guardrail.');
+  });
+
+  it.each([
+    ['no decision with context', { hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: 'Warnings: x' } }],
+    ['ask', { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask' } }],
+    ['non-JSON output', 'not json'],
+  ])('should_returnEmptyOutput_when_preCommandReturns_%s', (_name, response) => {
+    const adapter = arrangeRuntime(response);
+
+    const stdout = execFileSync('node', [adapter, 'pre-command'], {
+      cwd: projectRoot,
+      input: JSON.stringify({ cwd: projectRoot, hook_event_name: 'PreToolUse' }),
+      encoding: 'utf8',
+    });
+
+    expect(stdout).toBe('');
+  });
+
   it('should_returnCodexContext_when_routeCompletes', () => {
     const adapter = arrangeRuntime({
       recommendedAgent: 'qe-test-architect',

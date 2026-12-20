@@ -24,6 +24,7 @@ import {
   readStdinJsonEvent,
 } from './hooks-shared.js';
 import { parseHookPayload, payloadInputString, resolveHookOutcome } from './hook-payload.js';
+import { commandFromFlag, evaluateCommand, isStrictCommandGuard } from './command-guard.js';
 import {
   ToolLoopGuardrail,
   createProjectToolLoopGuardrail,
@@ -158,6 +159,36 @@ export async function persistTestAndCoverage(opts: {
 }
 
 /**
+ * A PreToolUse deny: `permissionDecision: "deny"` with its reason (JSON), or
+ * an error line.
+ */
+function printPreToolDeny(json: boolean | undefined, reason: string, message: string): void {
+  if (json) {
+    printJson({
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'deny',
+        permissionDecisionReason: reason,
+      },
+    });
+  } else {
+    printError(message);
+  }
+}
+
+/**
+ * A PreToolUse result with NO permission decision (#1653). `allow` would
+ * skip Claude Code's permission prompt for the call; a guard that finds
+ * nothing wrong must leave that decision to the host. Optional context is
+ * passed as `additionalContext`.
+ */
+function printPreToolNoDecision(additionalContext?: string): void {
+  const hookSpecificOutput: Record<string, unknown> = { hookEventName: 'PreToolUse' };
+  if (additionalContext) hookSpecificOutput.additionalContext = additionalContext;
+  printJson({ hookSpecificOutput });
+}
+
+/**
  * Register guard, pre-command, and post-command subcommands on the hooks command.
  */
 export function registerCommandHooks(hooks: Command): void {
@@ -201,14 +232,10 @@ export function registerCommandHooks(hooks: Command): void {
             printError(`Blocked: ${match.reason} (${filePath})`);
           }
         } else {
-          // Allow
+          // Not protected: no permission decision, so the host's own
+          // permission rules and prompts still apply (#1653).
           if (options.json) {
-            printJson({
-              hookSpecificOutput: {
-                hookEventName: 'PreToolUse',
-                permissionDecision: 'allow',
-              },
-            });
+            printPreToolNoDecision();
           } else {
             printSuccess(`Allowed: ${filePath}`);
           }
@@ -216,79 +243,45 @@ export function registerCommandHooks(hooks: Command): void {
 
         return;
       } catch {
-        // On error, allow (fail-open for non-critical guard)
-        if (options.json) {
-          printJson({
-            hookSpecificOutput: {
-              hookEventName: 'PreToolUse',
-              permissionDecision: 'allow',
-            },
-          });
-        }
+        // Fail-open on error: no decision
+        if (options.json) printPreToolNoDecision();
         return;
       }
     });
 
   // -------------------------------------------------------------------------
-  // pre-command: Get guidance before Bash command (called by PreToolUse hook)
+  // pre-command: Dangerous-command guard (called by PreToolUse hook)
   // -------------------------------------------------------------------------
   hooks
     .command('pre-command')
-    .description('Get context before executing a Bash command')
-    .option('-c, --command <cmd>', 'Command to be executed')
+    .description('Check a Bash command before it runs: deny dangerous commands, warn about risky ones')
+    .option('-c, --command <cmd>', 'Command to be executed (default: tool_input.command of the hook event on stdin)')
     .option('--json', 'Output as JSON')
     .action(async (options) => {
       try {
-        const command = options.command || '';
+        // #1653: hosts send the tool call as a JSON event on stdin; the
+        // installed hook's `--command "$TOOL_INPUT_command"` is empty.
+        let command = commandFromFlag(options.command);
+        if (!command.trim()) {
+          command = payloadInputString(parseHookPayload(await readStdinJsonEvent()), 'command');
+        }
 
-        // Dangerous command patterns that should be BLOCKED
-        const dangerousPatterns: Array<{ pattern: RegExp; reason: string }> = [
-          { pattern: /rm\s+(-[a-zA-Z]*f[a-zA-Z]*\s+)?-[a-zA-Z]*r[a-zA-Z]*\s+\/(?!\w)/, reason: 'Recursive delete of root filesystem' },
-          { pattern: /rm\s+(-[a-zA-Z]*r[a-zA-Z]*\s+)?-[a-zA-Z]*f[a-zA-Z]*\s+\/(?!\w)/, reason: 'Recursive delete of root filesystem' },
-          { pattern: /rm\s+-rf\s+~/, reason: 'Recursive delete of home directory' },
-          { pattern: /DROP\s+(TABLE|DATABASE|SCHEMA)/i, reason: 'Destructive SQL operation' },
-          { pattern: /git\s+push\s+.*--force(?!-)/, reason: 'Force push can overwrite remote history' },
-          { pattern: /git\s+reset\s+--hard/, reason: 'Hard reset discards uncommitted changes' },
-          { pattern: />\s*\/dev\/sd[a-z]/, reason: 'Direct write to block device' },
-          { pattern: /dd\s+if=.*of=\/dev\/sd/, reason: 'Direct disk write via dd' },
-          { pattern: /chmod\s+777\s/, reason: 'World-writable permissions are a security risk' },
-          { pattern: /:\(\)\s*\{\s*:\|\s*:&\s*\}\s*;?\s*:/, reason: 'Fork bomb detected' },
-          { pattern: /mkfs\./, reason: 'Filesystem format operation' },
-          { pattern: />\s*\/dev\/null\s*2>&1\s*&\s*disown/, reason: 'Stealth background process' },
-        ];
-
-        // Warning patterns (inform but don't block)
-        const warningPatterns: Array<{ pattern: RegExp; reason: string }> = [
-          { pattern: /\.agentic-qe.*rm/, reason: 'Deleting AQE data files' },
-          { pattern: /rm\s+-rf\s/, reason: 'Recursive force delete' },
-          { pattern: /git\s+clean\s+-[a-zA-Z]*f/, reason: 'Force cleaning untracked files' },
-        ];
-
-        const dangerMatch = dangerousPatterns.find(p => p.pattern.test(command));
-        const warnings = warningPatterns
-          .filter(p => p.pattern.test(command))
-          .map(p => p.reason);
+        const verdict = evaluateCommand(command, { strict: isStrictCommandGuard() });
+        const warnings = [...verdict.warnings];
 
         // ADR-100: tool-loop circuit breaker — flag commands that keep
         // failing consecutively (state recorded by post-command). Fail-open.
         let loopCheck: ToolLoopCheck | null = null;
-        try {
-          loopCheck = createProjectToolLoopGuardrail(findProjectRoot()).check(command);
-        } catch { /* guardrail must never break the hook */ }
+        if (command.trim()) {
+          try {
+            loopCheck = createProjectToolLoopGuardrail(findProjectRoot()).check(command);
+          } catch { /* guardrail must never break the hook */ }
+        }
 
         if (loopCheck && loopCheck.verdict === 'block' && ToolLoopGuardrail.isStrict()) {
           // Strict mode: deny like a dangerous command
-          if (options.json) {
-            printJson({
-              hookSpecificOutput: {
-                hookEventName: 'PreToolUse',
-                permissionDecision: 'deny',
-                permissionDecisionReason: `Tool-loop breaker (AQE_STRICT_TOOL_LOOP): ${loopCheck.hint}`,
-              },
-            });
-          } else {
-            printError(`Blocked by tool-loop breaker: ${loopCheck.hint}`);
-          }
+          printPreToolDeny(options.json, `Tool-loop breaker (AQE_STRICT_TOOL_LOOP): ${loopCheck.hint}`,
+            `Blocked by tool-loop breaker: ${loopCheck.hint}`);
           return;
         }
         if (loopCheck && loopCheck.verdict === 'block') {
@@ -297,50 +290,24 @@ export function registerCommandHooks(hooks: Command): void {
           warnings.push(`Tool-loop breaker: ${loopCheck.hint}`);
         }
 
-        if (dangerMatch) {
-          // BLOCK the command
-          if (options.json) {
-            printJson({
-              hookSpecificOutput: {
-                hookEventName: 'PreToolUse',
-                permissionDecision: 'deny',
-                permissionDecisionReason: `Dangerous command blocked: ${dangerMatch.reason}`,
-              },
-            });
-          } else {
-            printError(`Blocked: ${dangerMatch.reason}`);
-          }
-        } else {
-          // Allow (with optional warnings as context)
-          if (options.json) {
-            const result: Record<string, unknown> = {
-              hookSpecificOutput: {
-                hookEventName: 'PreToolUse',
-                permissionDecision: 'allow',
-              },
-            };
-            if (warnings.length > 0) {
-              (result.hookSpecificOutput as Record<string, unknown>).additionalContext =
-                `Warnings: ${warnings.join('; ')}`;
-            }
-            printJson(result);
-          } else if (warnings.length > 0) {
-            console.log(chalk.yellow('\n⚠️  Command Warnings:'));
-            warnings.forEach(w => console.log(chalk.yellow(`  - ${w}`)));
-          }
+        if (verdict.denied) {
+          printPreToolDeny(options.json, `Dangerous command blocked: ${verdict.denied.reason}`,
+            `Blocked: ${verdict.denied.reason}`);
+          return;
         }
 
+        // Not blocked: no permission decision, so the host's own permission
+        // rules and prompts still apply (#1653). Warnings go back as context.
+        if (options.json) {
+          printPreToolNoDecision(warnings.length > 0 ? `Warnings: ${warnings.join('; ')}` : undefined);
+        } else if (warnings.length > 0) {
+          console.log(chalk.yellow('\n⚠️  Command Warnings:'));
+          warnings.forEach(w => console.log(chalk.yellow(`  - ${w}`)));
+        }
         return;
       } catch {
-        // Fail-open on error
-        if (options.json) {
-          printJson({
-            hookSpecificOutput: {
-              hookEventName: 'PreToolUse',
-              permissionDecision: 'allow',
-            },
-          });
-        }
+        // Fail-open on error: no decision
+        if (options.json) printPreToolNoDecision();
         return;
       }
     });
