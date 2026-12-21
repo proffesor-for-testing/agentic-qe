@@ -1,0 +1,55 @@
+{
+  "tool": "pipeline_run",
+  "definition": {
+    "description": "Execute a previously loaded YAML pipeline. Example: pipeline_run({ pipelineId: \"my-pipeline\" })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "pipelineId": {
+          "type": "string",
+          "description": "ID of the loaded pipeline to run"
+        },
+        "input": {
+          "type": "object",
+          "description": "Input data for the pipeline"
+        }
+      },
+      "required": [
+        "pipelineId"
+      ]
+    }
+  },
+  "cases": {
+    "unknown-pipeline": {
+      "request": {
+        "name": "pipeline_run",
+        "arguments": {
+          "pipelineId": "missing-pipeline"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Workflow not found: missing-pipeline"
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "pipeline_run",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Parameter 'pipelineId' is required and must be a string."
+        }
+      }
+    }
+  },
+  "cli": {}
+}

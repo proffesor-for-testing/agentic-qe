@@ -1,0 +1,67 @@
+{
+  "tool": "task_list",
+  "definition": {
+    "description": "List tasks with optional status/limit filtering. Example: task_list({ status: \"running\", limit: 10 })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "description": "Filter by status"
+        },
+        "priority": {
+          "type": "string",
+          "description": "Filter by priority",
+          "enum": [
+            "p0",
+            "p1",
+            "p2",
+            "p3"
+          ]
+        },
+        "domain": {
+          "type": "string",
+          "description": "Filter by assigned domain"
+        },
+        "limit": {
+          "type": "number",
+          "description": "Maximum results",
+          "default": 50
+        }
+      }
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "task_list",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": []
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "task_list",
+        "arguments": {
+          "status": 12345
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": []
+        }
+      }
+    }
+  },
+  "cli": {}
+}

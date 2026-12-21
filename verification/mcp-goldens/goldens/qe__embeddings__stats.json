@@ -1,0 +1,48 @@
+{
+  "tool": "qe/embeddings/stats",
+  "definition": {
+    "description": "Get ONNX embedding system statistics",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "qe/embeddings/stats",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "totalGenerated": 0,
+            "vectorsStored": 0,
+            "cache": {
+              "hits": 0,
+              "misses": 0,
+              "hitRate": 0
+            },
+            "model": {
+              "name": "all-MiniLM-L6-v2",
+              "dimension": 384
+            },
+            "healthy": true
+          },
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "learning-optimization",
+            "toolName": "qe/embeddings/stats",
+            "dataSource": "real"
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

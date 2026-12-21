@@ -1,0 +1,73 @@
+{
+  "tool": "agent_spawn",
+  "definition": {
+    "description": "Spawn a new QE agent in a specific domain. Example: agent_spawn({ domain: \"test-generation\", type: \"worker\" })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "type": "string",
+          "description": "Domain for the agent"
+        },
+        "type": {
+          "type": "string",
+          "description": "Agent type",
+          "default": "worker"
+        }
+      },
+      "required": [
+        "domain"
+      ]
+    }
+  },
+  "cases": {
+    "spawn": {
+      "request": {
+        "name": "agent_spawn",
+        "arguments": {
+          "domain": "test-generation"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "agentId": "<id>",
+            "domain": "test-generation",
+            "type": "worker",
+            "status": "spawned",
+            "capabilities": [
+              "general"
+            ],
+            "level": "lead"
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "agent_spawn",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "agentId": "<id>",
+            "type": "worker",
+            "status": "spawned",
+            "capabilities": [
+              "general"
+            ],
+            "level": "lead"
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

@@ -1,0 +1,90 @@
+{
+  "tool": "memory_retrieve",
+  "definition": {
+    "description": "Retrieve a value by key from memory. Example: memory_retrieve({ key: \"pattern-auth\", namespace: \"patterns\" })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "Memory key"
+        },
+        "namespace": {
+          "type": "string",
+          "description": "Memory namespace",
+          "default": "default"
+        }
+      },
+      "required": [
+        "key"
+      ]
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "memory_retrieve",
+        "arguments": {
+          "key": "missing-key",
+          "namespace": "golden"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "found": false,
+            "key": "missing-key"
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "memory_retrieve",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "found": false
+          }
+        }
+      }
+    }
+  },
+  "cli": {
+    "aqe-memory-get-json": {
+      "argv": [
+        "memory",
+        "get",
+        "--key",
+        "missing-key",
+        "--namespace",
+        "golden",
+        "--json"
+      ],
+      "exit": 0,
+      "fields": [
+        {
+          "cli": "success",
+          "mcp": "success",
+          "value": true
+        },
+        {
+          "cli": "data",
+          "mcp": "data",
+          "value": {
+            "found": false,
+            "key": "missing-key"
+          }
+        }
+      ]
+    }
+  }
+}

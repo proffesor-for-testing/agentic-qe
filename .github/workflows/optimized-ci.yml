@@ -165,6 +165,31 @@ jobs:
       - run: npm ci
       - run: npx tsx scripts/witness-chain-audit-gate.ts
 
+  # ─── MCP contract goldens (evals lane, #1543) ───
+  # One deterministic, offline, $0 request/response golden per advertised MCP
+  # tool, run against the built server in a fresh empty fixture per tool:
+  # response contract, empty-project truthfulness (no invented findings),
+  # bad-input error shapes and CLI-MCP parity. Known product bugs are listed
+  # in verification/mcp-goldens/manifest.json and must keep reproducing.
+  mcp-contract-goldens:
+    name: MCP Contract Goldens
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: '24.22.1', cache: 'npm' }
+      - run: npm ci
+      - run: npm run build
+      - name: Check MCP contract goldens
+        run: timeout 600 npm run test:mcp:goldens -- --json mcp-contract-goldens-report.json
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mcp-contract-goldens-report
+          path: mcp-contract-goldens-report.json
+          retention-days: 14
+
   # ─── Journey Tests: 4 parallel shards ───
   # Previously a single 25-min job that timed out. Now 4 shards of ~5-8 min each.
 

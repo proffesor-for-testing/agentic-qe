@@ -1,0 +1,136 @@
+{
+  "tool": "accessibility_test",
+  "definition": {
+    "description": "axe-core scan by WCAG 2.1/2.2 or Section 508 profile; passed = no critical/serious finding, not conformance. Saves results (saveResults). Example: accessibility_test({ url: \"http://localhost:3000\" })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "URL to test"
+        },
+        "standard": {
+          "type": "string",
+          "description": "Rule profile (default wcag21-aa). Each runs only its own axe-core WCAG tags; section508 runs the automated WCAG 2.0 A/AA subset of the 2018 baseline. The result reports the effective profile, applied tags and engine version; if the backend cannot apply it, outcome.status is profile-unavailable and outcome still counts the violations found.",
+          "enum": [
+            "wcag21-aa",
+            "wcag21-aaa",
+            "wcag22-aa",
+            "section508"
+          ]
+        },
+        "includeBestPractices": {
+          "type": "boolean",
+          "description": "Also run axe-core best-practice rules, which are not WCAG requirements (default false)",
+          "default": false
+        },
+        "saveResults": {
+          "type": "boolean",
+          "description": "Save the test results under .agentic-qe/results/accessibility/ (default true). Set false to test without writing any files under .agentic-qe/results/. The server state store (.agentic-qe/memory.db) is updated either way.",
+          "default": true
+        }
+      },
+      "required": [
+        "url"
+      ]
+    }
+  },
+  "cases": {
+    "unreachable-url": {
+      "request": {
+        "name": "accessibility_test",
+        "arguments": {
+          "url": "http://127.0.0.1:9/"
+        }
+      },
+      "compare": "shape",
+      "response": {
+        "outcome": "success",
+        "shape": {
+          "data": {
+            "duration": "string",
+            "measured": "boolean",
+            "needsReview": "[]",
+            "notMeasuredReason": "string",
+            "note": "string",
+            "outcome": {
+              "limitations": [
+                "string"
+              ],
+              "needsReview": "number",
+              "reviewRequired": "boolean",
+              "scope": "string",
+              "seriousOrCritical": "number",
+              "severityThresholdMet": "boolean",
+              "status": "string",
+              "violations": "number"
+            },
+            "passed": "boolean",
+            "profile": {
+              "axeTags": [
+                "string"
+              ],
+              "id": "string",
+              "includesBestPractices": "boolean",
+              "label": "string",
+              "limitations": [
+                "string"
+              ],
+              "requiredTags": [
+                "string"
+              ],
+              "standard": "string",
+              "version": "string",
+              "wcagLevel": "string"
+            },
+            "resultsNote": "string",
+            "resultsSaved": "boolean",
+            "savedFiles": [
+              "string"
+            ],
+            "scan": {
+              "appliedTags": "null",
+              "backend": "string",
+              "coverage": "null",
+              "effectiveProfile": "null",
+              "engine": "null",
+              "executedRules": "null",
+              "limitations": [
+                "string"
+              ],
+              "profileSupport": "string",
+              "requestedProfile": "string"
+            },
+            "score": "number",
+            "standard": "string",
+            "status": "string",
+            "taskId": "string",
+            "url": "string",
+            "violations": "[]",
+            "warnings": "[]",
+            "wcagLevel": "string"
+          },
+          "success": "boolean"
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "accessibility_test",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Failed to test accessibility: url must be a non-empty http or https URL",
+          "data": {
+            "callerError": true
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

@@ -1,0 +1,68 @@
+{
+  "tool": "cross_phase_store",
+  "definition": {
+    "description": "Store a cross-phase signal for QCSD feedback loops (strategic, tactical, operational, quality-criteria)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "loop": {
+          "type": "string",
+          "description": "Feedback loop type",
+          "enum": [
+            "strategic",
+            "tactical",
+            "operational",
+            "quality-criteria"
+          ]
+        },
+        "data": {
+          "type": "object",
+          "description": "Signal data (riskWeights, factorWeights, flakyPatterns, etc.)"
+        }
+      },
+      "required": [
+        "loop",
+        "data"
+      ]
+    }
+  },
+  "cases": {
+    "store": {
+      "request": {
+        "name": "cross_phase_store",
+        "arguments": {
+          "loop": "tactical",
+          "data": {
+            "note": "golden"
+          }
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "signalId": "<id>",
+          "loop": "tactical",
+          "expiresAt": "<time>"
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "cross_phase_store",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "code": "tool_execution_error",
+          "error": "Tool execution failed"
+        }
+      }
+    }
+  },
+  "cli": {}
+}

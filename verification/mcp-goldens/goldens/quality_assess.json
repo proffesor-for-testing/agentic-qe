@@ -1,0 +1,126 @@
+{
+  "tool": "quality_assess",
+  "definition": {
+    "description": "Assess code quality metrics and optionally run a pass/fail quality gate. Unmeasured metrics never pass. Saves results (saveResults). Example: quality_assess({ runGate: true })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "runGate": {
+          "type": "boolean",
+          "description": "Evaluate all seven canonical measured quality checks; requires complete, valid evidence from the last 24 hours. Returns individual checks, not a static aggregate score. Missing, stale or malformed evidence fails with status \"insufficient-evidence\" and lists the metrics in unmeasured. When false, only static analysis runs (gateEvaluated: false).",
+          "default": false
+        },
+        "metrics": {
+          "type": "array",
+          "description": "Static-analysis metrics to assess (default coverage, complexity, maintainability). Known: coverage, complexity, maintainability, duplication, testability, security. Any requested metric without measured data gives status \"insufficient-evidence\", passed: false, and lists it in unmeasured; a measured metric failing its threshold blocks.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "target": {
+          "type": "string",
+          "description": "File or directory to analyse, resolved against the project root and required to stay inside it (default: src/, else the root). Binary, generated, minified and .d.ts files are excluded and listed in excludedFiles; files that fail to parse are listed in partialMetrics."
+        },
+        "sourceFiles": {
+          "type": "array",
+          "description": "Explicit files to analyse (each inside the project root); takes precedence over target. If a listed file cannot be read or parsed, the affected metrics are unmeasured.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "saveResults": {
+          "type": "boolean",
+          "description": "Save an assessment and report under .agentic-qe/results/quality/ (default true). Set false to assess without writing any files under .agentic-qe/results/. The server state store (.agentic-qe/memory.db) is updated either way.",
+          "default": true
+        }
+      }
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "quality_assess",
+        "arguments": {
+          "target": "src"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "taskId": "<id>",
+            "status": "insufficient-evidence",
+            "qualityScore": -1,
+            "passed": false,
+            "metrics": {
+              "coverage": -1,
+              "complexity": -1,
+              "maintainability": -1,
+              "testability": -1
+            },
+            "recommendations": [
+              "Insufficient evidence: coverage not measured — run the tests with coverage instrumentation enabled so measured line coverage is recorded (a static estimate is not measured coverage).",
+              "Insufficient evidence: complexity not measured — make sure the target contains readable TypeScript/JavaScript source the analyzer can parse.",
+              "Insufficient evidence: maintainability not measured — make sure the target contains readable TypeScript/JavaScript source the analyzer can parse.",
+              "No source files found for quality assessment"
+            ],
+            "evidenceStatus": "insufficient-evidence",
+            "unmeasured": [
+              "coverage",
+              "complexity",
+              "maintainability"
+            ],
+            "unmeasuredReasons": {
+              "coverage": "no source files found to analyse",
+              "complexity": "no source files found to analyse",
+              "maintainability": "no source files found to analyse"
+            },
+            "measuredFailures": [],
+            "gateEvaluated": false,
+            "confidence": 0,
+            "note": "Static analysis only; no quality gate was evaluated. Call quality_assess with runGate: true (or `aqe quality --gate`) for a pass/fail gate on measured evidence.",
+            "duration": "<duration>",
+            "savedFiles": [
+              "<ROOT>/.agentic-qe/results/quality/<stamp>_assessment.json",
+              "<ROOT>/.agentic-qe/results/quality/<stamp>_report.md"
+            ],
+            "riskDecision": {
+              "contract": "risk-decision@1",
+              "decision": "escalate",
+              "riskFactors": [
+                "unmeasured: coverage, complexity, maintainability",
+                "Insufficient evidence: coverage not measured — run the tests with coverage instrumentation enabled so measured line coverage is recorded (a static estimate is not measured coverage).",
+                "Insufficient evidence: complexity not measured — make sure the target contains readable TypeScript/JavaScript source the analyzer can parse.",
+                "Insufficient evidence: maintainability not measured — make sure the target contains readable TypeScript/JavaScript source the analyzer can parse.",
+                "No source files found for quality assessment"
+              ],
+              "confidence": 0,
+              "rationale": "Insufficient evidence: coverage, complexity, maintainability not measured (no quality gate was evaluated) — measure the missing metrics or run the measured quality gate before deciding"
+            },
+            "resultsSaved": true,
+            "resultsNote": "Saved 2 result file(s) under .agentic-qe/results/; see savedFiles. Pass saveResults: false to skip."
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "quality_assess",
+        "arguments": {
+          "runGate": "not-a-boolean"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Failed to assess quality: runGate must be a boolean."
+        }
+      }
+    }
+  },
+  "cli": {}
+}

@@ -1,0 +1,113 @@
+{
+  "tool": "fleet_init",
+  "definition": {
+    "description": "Initialize the AQE v3 fleet with topology and domain configuration. Example: fleet_init({ topology: \"hierarchical\", maxAgents: 8 })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "topology": {
+          "type": "string",
+          "description": "Swarm topology type",
+          "enum": [
+            "hierarchical",
+            "mesh",
+            "ring",
+            "adaptive"
+          ]
+        },
+        "maxAgents": {
+          "type": "number",
+          "description": "Maximum number of agents",
+          "default": 15
+        },
+        "enabledDomains": {
+          "type": "array",
+          "description": "Domains to enable",
+          "items": {
+            "type": "string"
+          }
+        },
+        "lazyLoading": {
+          "type": "boolean",
+          "description": "Enable lazy loading",
+          "default": true
+        }
+      }
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "fleet_init",
+        "arguments": {
+          "maxAgents": 2
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "fleetId": "<id>",
+            "topology": "hierarchical",
+            "maxAgents": 2,
+            "enabledDomains": [
+              "test-generation",
+              "test-execution",
+              "coverage-analysis",
+              "quality-assessment",
+              "defect-intelligence",
+              "requirements-validation",
+              "code-intelligence",
+              "security-compliance",
+              "contract-testing",
+              "visual-accessibility",
+              "chaos-resilience",
+              "learning-optimization",
+              "enterprise-integration"
+            ],
+            "status": "initialized"
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "fleet_init",
+        "arguments": {
+          "topology": 12345
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "fleetId": "<id>",
+            "topology": "hierarchical",
+            "maxAgents": 2,
+            "enabledDomains": [
+              "test-generation",
+              "test-execution",
+              "coverage-analysis",
+              "quality-assessment",
+              "defect-intelligence",
+              "requirements-validation",
+              "code-intelligence",
+              "security-compliance",
+              "contract-testing",
+              "visual-accessibility",
+              "chaos-resilience",
+              "learning-optimization",
+              "enterprise-integration"
+            ],
+            "status": "ready"
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

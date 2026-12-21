@@ -1,0 +1,48 @@
+{
+  "tool": "qe/embeddings/generate",
+  "definition": {
+    "description": "Generate a vector embedding for text using local ONNX model",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "Text to generate embedding for"
+        },
+        "hyperbolic": {
+          "type": "boolean",
+          "description": "Use hyperbolic space for hierarchical data",
+          "default": false
+        }
+      },
+      "required": [
+        "text"
+      ]
+    }
+  },
+  "cases": {
+    "bad-input": {
+      "request": {
+        "name": "qe/embeddings/generate",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Validation failed: Missing required field: text",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "learning-optimization",
+            "toolName": "qe/embeddings/generate",
+            "dataSource": "real"
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

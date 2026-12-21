@@ -1,0 +1,158 @@
+{
+  "tool": "qe/mincut/analyze",
+  "definition": {
+    "description": "Deep analysis of swarm topology using MinCut algorithms. Identifies weak points, suggests improvements.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "weaknessThreshold": {
+          "type": "number",
+          "description": "Threshold for weak vertex detection"
+        },
+        "includePartitioningPoints": {
+          "type": "boolean",
+          "description": "Include analysis of potential partitioning points",
+          "default": false
+        }
+      }
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "qe/mincut/analyze",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "minCutValue": 0,
+            "minDegreeVertex": {
+              "vertexId": "<id>",
+              "degree": 0
+            },
+            "weakVertices": [
+              {
+                "id": "<id>",
+                "weightedDegree": 0,
+                "riskScore": 0.8715635122126083,
+                "reason": "Isolated vertex with no connections",
+                "suggestions": [
+                  {
+                    "type": "add_edge",
+                    "priority": "high",
+                    "estimatedImprovement": 1
+                  },
+                  {
+                    "type": "add_edge",
+                    "priority": "high",
+                    "estimatedImprovement": 1
+                  },
+                  {
+                    "type": "add_edge",
+                    "priority": "high",
+                    "estimatedImprovement": 1
+                  }
+                ]
+              },
+              {
+                "id": "<id>",
+                "weightedDegree": 0,
+                "riskScore": 0.8715635122126083,
+                "reason": "Isolated vertex with no connections",
+                "suggestions": [
+                  {
+                    "type": "add_edge",
+                    "priority": "high",
+                    "estimatedImprovement": 1
+                  },
+                  {
+                    "type": "add_edge",
+                    "priority": "high",
+                    "estimatedImprovement": 1
+                  },
+                  {
+                    "type": "add_edge",
+                    "priority": "high",
+                    "estimatedImprovement": 1
+                  }
+                ]
+              },
+              {
+                "id": "<id>",
+                "weightedDegree": 0,
+                "riskScore": 0.8715635122126083,
+                "reason": "Isolated vertex with no connections",
+                "suggestions": [
+                  {
+                    "type": "add_edge",
+                    "priority": "high",
+                    "estimatedImprovement": 1
+                  },
+                  {
+                    "type": "add_edge",
+                    "priority": "high",
+                    "estimatedImprovement": 1
+                  },
+                  {
+                    "type": "add_edge",
+                    "priority": "high",
+                    "estimatedImprovement": 1
+                  }
+                ]
+              }
+            ],
+            "suggestedEdges": [
+              {
+                "source": "domain:defect-intelligence",
+                "target": "domain:test-generation",
+                "weight": 1
+              },
+              {
+                "source": "domain:enterprise-integration",
+                "target": "domain:test-generation",
+                "weight": 1
+              }
+            ]
+          },
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "coordination",
+            "toolName": "qe/mincut/analyze",
+            "dataSource": "real"
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "qe/mincut/analyze",
+        "arguments": {
+          "weaknessThreshold": "not-a-number"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Validation failed: weaknessThreshold must be of type number, got string",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "coordination",
+            "toolName": "qe/mincut/analyze",
+            "dataSource": "real"
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

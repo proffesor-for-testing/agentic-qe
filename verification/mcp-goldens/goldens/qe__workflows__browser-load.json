@@ -1,0 +1,85 @@
+{
+  "tool": "qe/workflows/browser-load",
+  "definition": {
+    "description": "Load, validate, and prepare browser automation workflows from inline YAML or built-in templates. Returns the resolved workflow with steps and variable bindings, ready for browser execution. Templates: login-flow, form-validation, visual-regression, oauth-flow, etc.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "workflowYaml": {
+          "type": "string",
+          "description": "Inline YAML workflow definition. Mutually exclusive with templateName."
+        },
+        "templateName": {
+          "type": "string",
+          "description": "Built-in template name to load.",
+          "enum": [
+            "login-flow",
+            "oauth-flow",
+            "scraping-workflow",
+            "visual-regression",
+            "form-validation",
+            "navigation-flow",
+            "api-integration",
+            "performance-audit",
+            "accessibility-audit"
+          ]
+        },
+        "variables": {
+          "type": "object",
+          "description": "Runtime variable overrides (e.g., { \"baseUrl\": \"https://example.com\" })"
+        }
+      }
+    }
+  },
+  "cases": {
+    "missing-template": {
+      "request": {
+        "name": "qe/workflows/browser-load",
+        "arguments": {
+          "templateName": "login-flow"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Workflow template not found: login-flow",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "test-execution",
+            "toolName": "qe/workflows/browser-load",
+            "dataSource": "real"
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "qe/workflows/browser-load",
+        "arguments": {
+          "workflowYaml": 12345
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Validation failed: workflowYaml must be of type string, got number",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "test-execution",
+            "toolName": "qe/workflows/browser-load",
+            "dataSource": "real"
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

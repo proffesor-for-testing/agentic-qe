@@ -1,0 +1,113 @@
+{
+  "tool": "qe/code/c4",
+  "definition": {
+    "description": "Generate C4 architecture diagrams (Context/Container/Component, Mermaid) from a codebase with a deterministic confidence gate, or semantically search previously generated diagrams.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "description": "C4 action to perform",
+          "enum": [
+            "generate",
+            "search"
+          ]
+        },
+        "projectPath": {
+          "type": "string",
+          "description": "Project root to analyze (generate action). Defaults to the current directory."
+        },
+        "level": {
+          "type": "string",
+          "description": "C4 level to generate (generate action)",
+          "enum": [
+            "context",
+            "container",
+            "component",
+            "all"
+          ]
+        },
+        "query": {
+          "type": "string",
+          "description": "Semantic search query over stored diagrams (search action)"
+        },
+        "limit": {
+          "type": "number",
+          "description": "Max search results (search action)"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "qe/code/c4",
+        "arguments": {
+          "action": "generate",
+          "projectPath": "."
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "action": "generate",
+            "generateResult": {
+              "diagrams": {
+                "context": "C4Context\n  title System Context diagram for mcp-golden-fixture\n\n  Person(user, \"User\", \"A user of the system\")\n  Person(developer, \"Developer\", \"A developer maintaining the system\")\n\n  System(mcp_golden_fixture, \"mcp-golden-fixture\", \"Application system\")\n\n  Rel(user, mcp_golden_fixture, \"Uses\")\n  Rel(developer, mcp_golden_fixture, \"Uses\")",
+                "container": "C4Container\n  title Container diagram for mcp-golden-fixture\n\n  Container(application, \"Application\", \"TypeScript\", \"Main application\")\n"
+              },
+              "confidence": {
+                "level": "low",
+                "score": 0,
+                "reasons": [
+                  "No components detected — the diagram is effectively empty; verify against the source."
+                ]
+              },
+              "componentsDetected": 0,
+              "externalSystemsDetected": 0,
+              "relationshipsDetected": 0,
+              "circularDependencies": 0
+            }
+          },
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "code-intelligence",
+            "toolName": "qe/code/c4",
+            "dataSource": "real"
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "qe/code/c4",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Validation failed: Missing required field: action",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "code-intelligence",
+            "toolName": "qe/code/c4",
+            "dataSource": "real"
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

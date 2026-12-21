@@ -1,0 +1,62 @@
+{
+  "tool": "memory_usage",
+  "definition": {
+    "description": "Get memory usage statistics: entry counts, namespaces, and storage size. Example: memory_usage({})",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "memory_usage",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "entries": 1,
+            "vectors": 0,
+            "namespaces": 1,
+            "size": {
+              "current": 1,
+              "limit": 9007199254740991,
+              "unit": "entries"
+            }
+          }
+        }
+      }
+    }
+  },
+  "cli": {
+    "aqe-memory-usage-json": {
+      "argv": [
+        "memory",
+        "usage",
+        "--json"
+      ],
+      "exit": 0,
+      "fields": [
+        {
+          "cli": "data.entries",
+          "mcp": "data.entries",
+          "value": 1
+        },
+        {
+          "cli": "data.vectors",
+          "mcp": "data.vectors",
+          "value": 0
+        },
+        {
+          "cli": "data.namespaces",
+          "mcp": "data.namespaces",
+          "value": 1
+        }
+      ]
+    }
+  }
+}

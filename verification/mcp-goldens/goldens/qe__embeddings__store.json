@@ -1,0 +1,56 @@
+{
+  "tool": "qe/embeddings/store",
+  "definition": {
+    "description": "Store text with its embedding for later retrieval",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "Text to store"
+        },
+        "id": {
+          "type": "string",
+          "description": "Optional ID for the stored embedding"
+        },
+        "namespace": {
+          "type": "string",
+          "description": "Namespace for organization",
+          "default": "default"
+        },
+        "metadata": {
+          "type": "object",
+          "description": "Additional metadata to store"
+        }
+      },
+      "required": [
+        "text"
+      ]
+    }
+  },
+  "cases": {
+    "bad-input": {
+      "request": {
+        "name": "qe/embeddings/store",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Validation failed: Missing required field: text",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "learning-optimization",
+            "toolName": "qe/embeddings/store",
+            "dataSource": "real"
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

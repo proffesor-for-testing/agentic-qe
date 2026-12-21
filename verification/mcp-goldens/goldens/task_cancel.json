@@ -1,0 +1,51 @@
+{
+  "tool": "task_cancel",
+  "definition": {
+    "description": "Request task cancellation by ID. A running handler may continue; check cancellationResultPending in task_status.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string",
+          "description": "Task ID to cancel"
+        }
+      },
+      "required": [
+        "taskId"
+      ]
+    }
+  },
+  "cases": {
+    "unknown-task": {
+      "request": {
+        "name": "task_cancel",
+        "arguments": {
+          "taskId": "task-does-not-exist"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Task not found: task-does-not-exist"
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "task_cancel",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Task not found: undefined"
+        }
+      }
+    }
+  },
+  "cli": {}
+}

@@ -1,0 +1,149 @@
+{
+  "tool": "qe/requirements/quality-criteria",
+  "definition": {
+    "description": "HTSM v6.3 Quality Criteria analysis tool. For \"analyze\" action: Returns an agentInvocation that MUST be executed to get real semantic analysis. For \"validate-evidence\": Validates evidence points programmatically. For \"format\": Formats a completed analysis into HTML/JSON/Markdown.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "assessmentName": {
+          "type": "string",
+          "description": "Assessment name (e.g., Epic title or feature name)"
+        },
+        "epicPath": {
+          "type": "string",
+          "description": "Path to epic/requirements document"
+        },
+        "epicContent": {
+          "type": "string",
+          "description": "Epic content as string (alternative to epicPath)"
+        },
+        "sourcePaths": {
+          "type": "array",
+          "description": "Source code paths to analyze for evidence",
+          "items": {
+            "type": "string",
+            "description": "Source path glob pattern"
+          }
+        },
+        "outputFormat": {
+          "type": "string",
+          "description": "Output format for the report",
+          "enum": [
+            "html",
+            "json",
+            "markdown"
+          ],
+          "default": "html"
+        },
+        "outputPath": {
+          "type": "string",
+          "description": "Path to save the output report"
+        },
+        "evidencePoints": {
+          "type": "array",
+          "description": "Evidence points to validate (for validate-evidence action)",
+          "items": {
+            "type": "object",
+            "description": "Evidence point object",
+            "properties": {
+              "sourceReference": {
+                "type": "string",
+                "description": "Source reference in file:line format"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "Direct",
+                  "Inferred",
+                  "Claimed"
+                ],
+                "description": "Evidence type"
+              },
+              "qualityImplication": {
+                "type": "string",
+                "description": "Quality implication of this evidence"
+              },
+              "reasoning": {
+                "type": "string",
+                "description": "Reasoning explaining WHY it matters"
+              }
+            },
+            "required": [
+              "sourceReference",
+              "type",
+              "qualityImplication",
+              "reasoning"
+            ]
+          }
+        },
+        "completedAnalysis": {
+          "type": "object",
+          "description": "Completed QualityCriteriaAnalysis object (for format action)"
+        },
+        "action": {
+          "type": "string",
+          "description": "Action to perform. \"analyze\" (default) returns agentInvocation for real analysis. \"validate-evidence\" validates evidence format. \"format\" formats completed analysis.",
+          "enum": [
+            "analyze",
+            "validate-evidence",
+            "format"
+          ],
+          "default": "analyze"
+        }
+      },
+      "required": [
+        "assessmentName"
+      ]
+    }
+  },
+  "cases": {
+    "no-epic": {
+      "request": {
+        "name": "qe/requirements/quality-criteria",
+        "arguments": {
+          "assessmentName": "golden",
+          "action": "analyze"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Either epicPath or epicContent is required for analysis",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "requirements-validation",
+            "toolName": "qe/requirements/quality-criteria",
+            "dataSource": "real"
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "qe/requirements/quality-criteria",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Validation failed: Missing required field: assessmentName",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "requirements-validation",
+            "toolName": "qe/requirements/quality-criteria",
+            "dataSource": "real"
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}
