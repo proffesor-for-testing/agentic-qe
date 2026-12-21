@@ -21,6 +21,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as yaml from 'yaml';
 import { toErrorMessage } from '../shared/error-utils.js';
+import type { LLMResponse } from '../shared/llm/interfaces.js';
 import { secureRandomInt, secureRandomFloat } from '../shared/utils/crypto-random.js';
 import {
   DEFAULT_SKILL_PROMPT_MAX_CHARS,
@@ -279,6 +280,9 @@ export interface TestCaseTask {
 
   /** SKILL.md content sent with the case (#1547) */
   skillPrompt: SkillPromptBody;
+
+  /** Eval suite version, for the run record (#1549) */
+  suiteVersion?: string;
 }
 
 /**
@@ -375,8 +379,35 @@ export interface LLMExecutor {
     output: string;
     tokensUsed: number;
     durationMs: number;
+    /** Full provider response, when the executor has one (#1549 run record). */
+    response?: LLMResponse;
   }>;
 }
+
+/** One grading check and its outcome (#1549 run record). */
+export interface EvalCheckResult {
+  kind: 'must_contain' | 'must_not_contain' | 'must_match_regex' | 'keyword_match_rate' | 'reasoning_quality';
+  target: string;
+  passed: boolean;
+}
+
+/**
+ * Everything about one attempt at one case, handed to trial listeners
+ * (#1549). `execution`/`verdict` are absent when the executor threw.
+ */
+export interface EvalTrialEvent {
+  task: TestCaseTask;
+  /** 0 for the first attempt, 1 for the retry. */
+  trialIndex: number;
+  prompt: string;
+  startedAt: Date;
+  durationMs: number;
+  execution?: Awaited<ReturnType<LLMExecutor['execute']>>;
+  verdict?: { passed: boolean; reasoningQuality: number; checks: EvalCheckResult[]; error?: string };
+  error?: string;
+}
+
+export type EvalTrialListener = (event: EvalTrialEvent) => void;
 
 /**
  * Mock LLM executor for testing
@@ -444,6 +475,8 @@ class EvalWorker {
   public tasksCompleted = 0;
   public tasksFailed = 0;
   public lastHeartbeat = Date.now();
+  /** Set by ParallelEvalRunner.onTrial (#1549). */
+  public trialListener?: EvalTrialListener;
 
   constructor(
     id: number,
@@ -513,11 +546,21 @@ class EvalWorker {
 
     // Build prompt from test case
     const prompt = this.buildPrompt(task);
+    const trialIndex = isRetry ? 1 : 0;
 
     // Execute via LLM
-    const response = await this.executor.execute(prompt, task.model, {
-      timeout: this.config.timeout,
-    });
+    let response: Awaited<ReturnType<LLMExecutor['execute']>>;
+    try {
+      response = await this.executor.execute(prompt, task.model, {
+        timeout: this.config.timeout,
+      });
+    } catch (error) {
+      this.emitTrial({
+        task, trialIndex, prompt, startedAt: new Date(startTime),
+        durationMs: Date.now() - startTime, error: toErrorMessage(error),
+      });
+      throw error;
+    }
 
     // Validate response against expected output
     const validation = this.validateResponse(
@@ -525,6 +568,17 @@ class EvalWorker {
       task.testCase.expected_output,
       task.testCase.validation
     );
+
+    this.emitTrial({
+      task, trialIndex, prompt, startedAt: new Date(startTime),
+      durationMs: Date.now() - startTime, execution: response,
+      verdict: {
+        passed: validation.passed,
+        reasoningQuality: validation.reasoningQuality,
+        checks: validation.checks,
+        error: validation.error,
+      },
+    });
 
     return {
       testId: task.testCaseId,
@@ -537,6 +591,16 @@ class EvalWorker {
       priority: task.testCase.priority,
       error: validation.error,
     };
+  }
+
+  /** Hand a trial to the listener; a listener failure never fails the eval. */
+  private emitTrial(event: EvalTrialEvent): void {
+    if (!this.trialListener) return;
+    try {
+      this.trialListener(event);
+    } catch (error) {
+      console.warn(`[eval] trial listener failed for ${event.task.testCaseId}: ${toErrorMessage(error)}`);
+    }
   }
 
   /**
@@ -557,10 +621,12 @@ class EvalWorker {
     passed: boolean;
     foundPatterns: string[];
     reasoningQuality: number;
+    checks: EvalCheckResult[];
     error?: string;
   } {
     const foundPatterns: string[] = [];
     const errors: string[] = [];
+    const checks: EvalCheckResult[] = [];
 
     // Check must_contain patterns
     const mustContain = expected.must_contain || [];
@@ -568,7 +634,9 @@ class EvalWorker {
 
     for (const pattern of mustContain) {
       const regex = new RegExp(pattern, 'i');
-      if (regex.test(output)) {
+      const hit = regex.test(output);
+      checks.push({ kind: 'must_contain', target: pattern, passed: hit });
+      if (hit) {
         foundPatterns.push(pattern);
         matchedCount++;
       }
@@ -578,7 +646,9 @@ class EvalWorker {
     const mustNotContain = expected.must_not_contain || [];
     for (const pattern of mustNotContain) {
       const regex = new RegExp(pattern, 'i');
-      if (regex.test(output)) {
+      const hit = regex.test(output);
+      checks.push({ kind: 'must_not_contain', target: pattern, passed: !hit });
+      if (hit) {
         errors.push(`Output should not contain: ${pattern}`);
       }
     }
@@ -587,7 +657,9 @@ class EvalWorker {
     const regexPatterns = expected.must_match_regex || [];
     for (const pattern of regexPatterns) {
       const regex = new RegExp(pattern, 'i');
-      if (!regex.test(output)) {
+      const hit = regex.test(output);
+      checks.push({ kind: 'must_match_regex', target: pattern, passed: hit });
+      if (!hit) {
         errors.push(`Output should match regex: ${pattern}`);
       }
     }
@@ -602,6 +674,8 @@ class EvalWorker {
     const reasoningQuality = this.calculateReasoningQuality(output, validation);
     const minReasoningQuality = validation?.reasoning_quality_min ?? 0;
     const passedReasoning = reasoningQuality >= minReasoningQuality;
+    checks.push({ kind: 'keyword_match_rate', target: `>=${threshold}`, passed: passedKeywords });
+    checks.push({ kind: 'reasoning_quality', target: `>=${minReasoningQuality}`, passed: passedReasoning });
 
     // Determine overall pass
     const passed =
@@ -611,6 +685,7 @@ class EvalWorker {
       passed,
       foundPatterns,
       reasoningQuality,
+      checks,
       error: errors.length > 0 ? errors.join('; ') : undefined,
     };
   }
@@ -706,6 +781,15 @@ export class ParallelEvalRunner {
    */
   onProgress(callback: (progress: EvalProgress) => void): void {
     this.progressCallback = callback;
+  }
+
+  /**
+   * Receive every trial (prompt, response, verdict) as it finishes (#1549).
+   */
+  onTrial(listener: EvalTrialListener): void {
+    for (const worker of this.workers) {
+      worker.trialListener = listener;
+    }
   }
 
   /**
@@ -915,6 +999,7 @@ export class ParallelEvalRunner {
       batchId: Math.floor(index / this.config.batchSize),
       indexInBatch: index % this.config.batchSize,
       skillPrompt,
+      suiteVersion: suite.version === undefined ? undefined : String(suite.version),
     }));
   }
 
