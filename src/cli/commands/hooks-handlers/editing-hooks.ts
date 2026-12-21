@@ -28,7 +28,7 @@ import {
   OBSERVED_HOOK_EDIT_SOURCE,
 } from '../../../learning/hook-outcome-provenance.js';
 import { stripUnsafeText } from '../../../shared/security/untrusted-text.js';
-import { fileFromFlag } from './file-guard.js';
+import { evaluateFilePath, fileFromFlag, isStrictFileGuard } from './file-guard.js';
 
 /** Commander's message for a missing --file, kept for callers that match it. */
 const MISSING_FILE_ERROR = "required option '-f, --file <path>' not specified";
@@ -40,6 +40,21 @@ const MISSING_FILE_ERROR = "required option '-f, --file <path>' not specified";
 function filePathFromEvent(rawEvent: string): string {
   return extractFilePathFromEvent(rawEvent)
     || payloadInputString(parseHookPayload(rawEvent), 'notebook_path');
+}
+
+/**
+ * Whether pre-edit applies the file guardian (#1670). The Codex and
+ * Antigravity adapters call pre-edit with the edit on stdin and no --file,
+ * and nothing else guards their edits, so pre-edit does. The Claude Code
+ * install always passes --file (empty: Claude Code sends no
+ * $TOOL_INPUT_file_path) and runs `guard` as its own PreToolUse hook, so
+ * guarding there too would repeat every warning. Keying on --file needs no
+ * new flag in installed commands, so a settings.json written by a newer
+ * `aqe init` cannot fail on an older CLI. --guard / --no-guard override it.
+ */
+function shouldGuard(options: { guard?: boolean; file?: unknown }): boolean {
+  if (typeof options.guard === 'boolean') return options.guard;
+  return options.file === undefined;
 }
 
 /** Print the missing --file error the way commander did and fail the command. */
@@ -60,9 +75,12 @@ export function registerEditingHooks(hooks: Command): void {
     .description('Get context and guidance before editing a file')
     .option('-f, --file <path>', 'File path to edit (default: tool_input.file_path of the hook event on stdin)')
     .option('-o, --operation <type>', 'Operation type: create, update, delete, refactor', 'update')
+    .option('--guard', 'Apply the file guardian (default when --file is not given, as the Codex and Antigravity adapters call it)')
+    .option('--no-guard', 'Skip the file guardian (default when --file is given: Claude Code runs `guard` as its own hook)')
     .option('--json', 'Output as JSON')
     .action(async (options) => {
       try {
+        const guard = shouldGuard(options);
         // #1668: the Antigravity and Codex adapters pass the edit as a hook
         // event on stdin, without --file; Claude Code passes an empty one.
         let filePath = fileFromFlag(options.file);
@@ -72,6 +90,29 @@ export function registerEditingHooks(hooks: Command): void {
           return;
         }
         options.file = filePath;
+
+        // #1670: the #1662 table, for hosts whose edits only reach pre-edit.
+        const verdict = guard
+          ? evaluateFilePath(filePath, { projectRoot: findProjectRoot(), cwd: process.cwd(), strict: isStrictFileGuard() })
+          : { denied: null, warnings: [] as string[] };
+        if (verdict.denied) {
+          // Same deny shape as `guard` and `pre-command`; the adapters map it.
+          if (options.json) {
+            printJson({
+              hookSpecificOutput: {
+                hookEventName: 'PreToolUse',
+                permissionDecision: 'deny',
+                permissionDecisionReason: `Protected file: ${verdict.denied.reason} (${filePath})`,
+              },
+            });
+          } else {
+            printError(`Blocked: ${verdict.denied.reason} (${filePath})`);
+          }
+          return;
+        }
+        const warning = verdict.warnings.length > 0
+          ? `Warnings for ${filePath}: ${verdict.warnings.join('; ')}`
+          : '';
 
         const { hookRegistry } = await getHooksSystem();
 
@@ -92,6 +133,7 @@ export function registerEditingHooks(hooks: Command): void {
           // #1611: guidance can carry learned-pattern hints; keep each line
           // a single clean line before it enters the model's context.
           const contextStr = [
+            warning,
             agentHint,
             ...guidanceLines.map((g: unknown) => stripUnsafeText(g)),
           ].filter(Boolean).join(' ');
@@ -109,6 +151,7 @@ export function registerEditingHooks(hooks: Command): void {
           console.log(chalk.bold('\n📝 Pre-Edit Analysis'));
           console.log(chalk.dim(`  File: ${options.file}`));
           console.log(chalk.dim(`  Operation: ${options.operation}`));
+          if (warning) console.log(chalk.yellow(`  ⚠️  ${warning}`));
 
           if (result.routing) {
             console.log(chalk.bold('\n🎯 Recommended Agent:'), chalk.cyan(result.routing.recommendedAgent));
