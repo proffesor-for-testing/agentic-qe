@@ -4,7 +4,7 @@
  * than as a completed search with no tests.
  */
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { CodeAnalyzeTool } from '../../../../src/mcp/tools/code-intelligence/analyze';
 import type { ImpactAnalysis } from '../../../../src/domains/code-intelligence/interfaces';
 import { ok, err } from '../../../../src/shared/types';
@@ -19,6 +19,11 @@ function toolWithAnalyzer(analyzeImpact: ReturnType<typeof vi.fn>): CodeAnalyzeT
 }
 
 describe('CodeAnalyzeTool impact evidence (#1630)', () => {
+  // #1663: changed files must lie inside the project; the suite's project root
+  // is a temp dir, so name the repository as the project here.
+  beforeEach(() => { vi.stubEnv('AQE_PROJECT_ROOT', process.cwd()); });
+  afterEach(() => { vi.unstubAllEnvs(); });
+
   it('forwards candidate reasons, discovery status and coverage status', async () => {
     const analysis: ImpactAnalysis = {
       directImpact: [],

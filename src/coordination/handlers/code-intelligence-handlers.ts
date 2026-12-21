@@ -105,7 +105,10 @@ export function registerCodeIntelligenceHandlers(ctx: TaskHandlerContext): void 
       const confined = await confineTarget('index-code', payload.target);
       if (!confined.success) return confined;
       const kg = ctx.getKnowledgeGraph();
-      const targetPath = confined.value ?? (payload.target || process.cwd());
+      // #1663: index absolute paths, as `aqe code index` does. The guard keeps
+      // a relative target relative, so the files found under it were stored
+      // as 'src/x.ts' and later queries mixed both spellings.
+      const targetPath = path.resolve(confined.value ?? (payload.target || process.cwd()));
       const startTime = Date.now();
 
       // Discover files to index
