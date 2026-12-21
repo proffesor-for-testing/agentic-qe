@@ -25,6 +25,7 @@ import {
 } from './hooks-shared.js';
 import { parseHookPayload, payloadInputString, resolveHookOutcome } from './hook-payload.js';
 import { commandFromFlag, evaluateCommand, isStrictCommandGuard } from './command-guard.js';
+import { evaluateFilePath, fileFromFlag, isStrictFileGuard } from './file-guard.js';
 import {
   ToolLoopGuardrail,
   createProjectToolLoopGuardrail,
@@ -197,50 +198,44 @@ export function registerCommandHooks(hooks: Command): void {
   // -------------------------------------------------------------------------
   hooks
     .command('guard')
-    .description('File guardian - block edits to protected files')
-    .requiredOption('-f, --file <path>', 'File path to check')
+    .description('File guardian: deny edits to the AQE memory database, warn about secrets and generated files')
+    .option('-f, --file <path>', 'File path to check (default: tool_input.file_path of the hook event on stdin)')
     .option('--json', 'Output as JSON (required for hook API)')
     .action(async (options) => {
       try {
-        const filePath = options.file || '';
-        const normalizedPath = filePath.replace(/\\/g, '/');
-
-        // Protected file patterns
-        const protectedPatterns: Array<{ pattern: RegExp; reason: string }> = [
-          { pattern: /^\.env($|\.)/, reason: 'Environment file contains secrets' },
-          { pattern: /\.env\.[a-zA-Z]+$/, reason: 'Environment file contains secrets' },
-          { pattern: /\.lock$/, reason: 'Lock files are auto-generated' },
-          { pattern: /(^|\/)node_modules\//, reason: 'node_modules is managed by package manager' },
-          { pattern: /(^|\/)\.agentic-qe\/memory\.db/, reason: 'AQE memory database must not be directly edited' },
-          { pattern: /(^|\/)\.agentic-qe\/memory\.db-wal$/, reason: 'AQE WAL file must not be directly edited' },
-          { pattern: /(^|\/)\.agentic-qe\/memory\.db-shm$/, reason: 'AQE shared memory file must not be directly edited' },
-        ];
-
-        const match = protectedPatterns.find(p => p.pattern.test(normalizedPath));
-
-        if (match) {
-          // Deny - use Claude Code hookSpecificOutput API format
-          if (options.json) {
-            printJson({
-              hookSpecificOutput: {
-                hookEventName: 'PreToolUse',
-                permissionDecision: 'deny',
-                permissionDecisionReason: `Protected file: ${match.reason} (${filePath})`,
-              },
-            });
-          } else {
-            printError(`Blocked: ${match.reason} (${filePath})`);
-          }
-        } else {
-          // Not protected: no permission decision, so the host's own
-          // permission rules and prompts still apply (#1653).
-          if (options.json) {
-            printPreToolNoDecision();
-          } else {
-            printSuccess(`Allowed: ${filePath}`);
-          }
+        // #1662 (as #1653 for pre-command): Claude Code sends the tool call
+        // as a JSON event on stdin; the installed hook's
+        // `--file "$TOOL_INPUT_file_path"` is empty.
+        let filePath = fileFromFlag(options.file);
+        if (!filePath) {
+          const payload = parseHookPayload(await readStdinJsonEvent());
+          filePath = payloadInputString(payload, 'file_path', 'notebook_path');
         }
 
+        const verdict = evaluateFilePath(filePath, {
+          projectRoot: findProjectRoot(),
+          cwd: process.cwd(),
+          strict: isStrictFileGuard(),
+        });
+
+        if (verdict.denied) {
+          printPreToolDeny(options.json, `Protected file: ${verdict.denied.reason} (${filePath})`,
+            `Blocked: ${verdict.denied.reason} (${filePath})`);
+          return;
+        }
+
+        // Not blocked: no permission decision, so the host's own permission
+        // rules and prompts still apply (#1653). Warnings go back as context.
+        if (options.json) {
+          printPreToolNoDecision(verdict.warnings.length > 0
+            ? `Warnings for ${filePath}: ${verdict.warnings.join('; ')}`
+            : undefined);
+        } else if (verdict.warnings.length > 0) {
+          console.log(chalk.yellow(`\n⚠️  File Warnings (${filePath}):`));
+          verdict.warnings.forEach(w => console.log(chalk.yellow(`  - ${w}`)));
+        } else {
+          printSuccess(`Allowed: ${filePath}`);
+        }
         return;
       } catch {
         // Fail-open on error: no decision
