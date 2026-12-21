@@ -550,11 +550,16 @@ describe('CodeAnalyzeTool', () => {
   });
 
   it('should support impact action (with demo mode)', async () => {
+    // #1663: changed files must lie inside the project; the suite's project
+    // root is a temp dir, so name the repository as the project here.
+    vi.stubEnv('AQE_PROJECT_ROOT', process.cwd());
     // Use demoMode to test output format
     const result = await tool.invoke({
       action: 'impact',
       changedFiles: ['src/service.ts'],
     }, { demoMode: true });
+
+    vi.unstubAllEnvs();
 
     expect(result.success).toBe(true);
     expect(result.data?.impactResult).toBeDefined();

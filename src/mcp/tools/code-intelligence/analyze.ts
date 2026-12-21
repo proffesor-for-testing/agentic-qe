@@ -23,6 +23,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { isAqeManagedDir } from '../../../shared/aqe-managed-dirs.js';
 import { toErrorMessage } from '../../../shared/error-utils.js';
+import { requirePayloadFiles } from '../../../shared/io/payload-path-guard.js';
 
 // ============================================================================
 // Types
@@ -225,7 +226,14 @@ export class CodeAnalyzeTool extends MCPToolBase<CodeAnalyzeParams, CodeAnalyzeR
           if (changedFiles.length === 0) {
             return { success: false, error: 'changedFiles is required for impact action' };
           }
-          result.impactResult = await this.executeImpact(changedFiles, depth, context);
+          {
+            // #1663: absolute paths inside the project, as code_impact and
+            // `aqe code impact` pass them; the index stores absolute paths.
+            const confined = await requirePayloadFiles('qe/code/analyze', 'changedFiles', changedFiles, { allowMissing: true });
+            if (!confined.success) return { success: false, error: confined.error.message };
+            const absolute = confined.value.map((file) => path.resolve(file));
+            result.impactResult = await this.executeImpact(absolute, depth, context);
+          }
           break;
         case 'dependencies':
           result.dependencyResult = await this.executeDependencies(paths, depth, context);

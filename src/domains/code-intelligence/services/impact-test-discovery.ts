@@ -7,6 +7,7 @@
  * or shares its basename, has not been shown to execute the changed code.
  */
 
+import { isAbsolute, resolve } from 'node:path';
 import { MemoryBackend } from '../../../kernel/interfaces';
 import { toErrorMessage } from '../../../shared/error-utils.js';
 import { TestCandidate, TestDiscoveryReason, TestDiscoverySource, TestDiscoveryStatus } from '../interfaces';
@@ -31,6 +32,26 @@ export interface TestDiscoveryResult {
 
 export function isTestFilePath(path: string): boolean {
   return TEST_FILE_PATTERNS.some((pattern) => pattern.test(path));
+}
+
+/**
+ * #1663: a path read back from the knowledge graph, made absolute. Indexes
+ * built by MCP `code_index` before #1663 stored paths relative to the server's
+ * working directory ('src/a.test.ts'); they are resolved against the working
+ * directory here, as changed files are, so a candidate is reported once and in
+ * the same form as the changed files and the hypergraph's candidates.
+ */
+export function toAbsoluteIndexPath(path: string, basePath: string = process.cwd()): string {
+  return isAbsolute(path) ? path : resolve(basePath, path);
+}
+
+/**
+ * A stored path in the form of the changed file it was found for: absolute
+ * for an absolute changed file (`aqe code impact` and `code_impact` pass only
+ * absolute paths), unchanged for a caller that passes relative paths.
+ */
+function asChangedFileForm(storedPath: string, changedFile: string): string {
+  return isAbsolute(changedFile) ? toAbsoluteIndexPath(storedPath) : storedPath;
 }
 
 /**
@@ -164,7 +185,7 @@ export class ImpactTestDiscovery {
       tracker.succeeded();
       for (const node of result.value.nodes) {
         if (node.path !== changedFile && isTestFilePath(node.path)) {
-          collector.add(node.path, 'dependency_candidate');
+          collector.add(asChangedFileForm(node.path, changedFile), 'dependency_candidate');
         }
       }
     } catch (error) {
@@ -195,7 +216,7 @@ export class ImpactTestDiscovery {
           });
           const path = node?.properties?.path;
           if (path && isTestFilePath(path)) {
-            collector.add(path, 'name_candidate');
+            collector.add(asChangedFileForm(path, changedFile), 'name_candidate');
           }
         }
       }
