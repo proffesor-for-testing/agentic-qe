@@ -77,13 +77,24 @@ analysis is available over MCP.
   does, so `code_impact` lists tests with full paths. Indexes built with
   relative paths read back correctly without re-indexing. MCP indexing
   still doesn't rebuild the code hypergraph ([#1666]).
+- **Codex and Antigravity edits use the file guard table** ([#1670]).
+  `aqe hooks pre-edit` applies the same rules as the Claude Code file
+  guard when an adapter calls it, so edits to `.agentic-qe/memory.db` are
+  blocked on all three hosts, and `.env` files and `node_modules/` are
+  blocked there too with `AQE_STRICT_FILE_GUARD=1`. Claude Code is
+  unchanged: `guard` still gives the single decision.
+- **Codex hooks run outside a git repository** ([#1671]). The installed
+  `.codex/hooks.json` built the adapter path from `git rev-parse`, so
+  outside a repository the adapter never started. Commands now fall back to
+  the current directory, and the adapter falls back to the session's `cwd`
+  when git fails or is missing. Re-run `aqe init` to update an existing
+  `.codex/hooks.json`.
 
 ### Known gaps
 
-- Codex and Antigravity edits don't use the file guard table yet; only
-  Claude Code does ([#1670]).
-- The Codex hook adapter skips every hook when the project is not a git
-  repository ([#1671]).
+- Codex `apply_patch` edits carry no file path, so they are not checked,
+  and warnings (as opposed to blocks) don't reach the agent on Codex or
+  Antigravity ([#1672]).
 
 [#1651]: https://github.com/proffesor-for-testing/agentic-qe/issues/1651
 [#1653]: https://github.com/proffesor-for-testing/agentic-qe/issues/1653
@@ -95,6 +106,7 @@ analysis is available over MCP.
 [#1668]: https://github.com/proffesor-for-testing/agentic-qe/issues/1668
 [#1670]: https://github.com/proffesor-for-testing/agentic-qe/issues/1670
 [#1671]: https://github.com/proffesor-for-testing/agentic-qe/issues/1671
+[#1672]: https://github.com/proffesor-for-testing/agentic-qe/issues/1672
 
 ## [3.16.0] - 2026-12-18
 
