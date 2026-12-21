@@ -28,6 +28,25 @@ import {
   OBSERVED_HOOK_EDIT_SOURCE,
 } from '../../../learning/hook-outcome-provenance.js';
 import { stripUnsafeText } from '../../../shared/security/untrusted-text.js';
+import { fileFromFlag } from './file-guard.js';
+
+/** Commander's message for a missing --file, kept for callers that match it. */
+const MISSING_FILE_ERROR = "required option '-f, --file <path>' not specified";
+
+/**
+ * The edited file from a hook event on stdin: `tool_input.file_path` (or the
+ * older `toolInput`/camelCase shapes), then `notebook_path` (#1668).
+ */
+function filePathFromEvent(rawEvent: string): string {
+  return extractFilePathFromEvent(rawEvent)
+    || payloadInputString(parseHookPayload(rawEvent), 'notebook_path');
+}
+
+/** Print the missing --file error the way commander did and fail the command. */
+function failMissingFile(): void {
+  console.error(`error: ${MISSING_FILE_ERROR}`);
+  process.exitCode = 1;
+}
 
 /**
  * Register pre-edit and post-edit subcommands on the hooks command.
@@ -39,11 +58,21 @@ export function registerEditingHooks(hooks: Command): void {
   hooks
     .command('pre-edit')
     .description('Get context and guidance before editing a file')
-    .requiredOption('-f, --file <path>', 'File path to edit')
+    .option('-f, --file <path>', 'File path to edit (default: tool_input.file_path of the hook event on stdin)')
     .option('-o, --operation <type>', 'Operation type: create, update, delete, refactor', 'update')
     .option('--json', 'Output as JSON')
     .action(async (options) => {
       try {
+        // #1668: the Antigravity and Codex adapters pass the edit as a hook
+        // event on stdin, without --file; Claude Code passes an empty one.
+        let filePath = fileFromFlag(options.file);
+        if (!filePath) filePath = filePathFromEvent(await readStdinJsonEvent());
+        if (!filePath) {
+          failMissingFile();
+          return;
+        }
+        options.file = filePath;
+
         const { hookRegistry } = await getHooksSystem();
 
         const results = await hookRegistry.emit(QE_HOOK_EVENTS.PreTestGeneration, {
@@ -102,7 +131,7 @@ export function registerEditingHooks(hooks: Command): void {
   hooks
     .command('post-edit')
     .description('Record editing outcome for pattern learning')
-    .requiredOption('-f, --file <path>', 'File path that was edited')
+    .option('-f, --file <path>', 'File path that was edited (default: tool_input.file_path of the hook event on stdin)')
     .option('--outcome <result>', 'Observed edit result: success | failure. Only this records an edit outcome for learning (#1501)')
     .option('--success', 'Deprecated and ignored: installed hooks passed it after every edit. Use --outcome (#1501)')
     .option('--failure', 'Deprecated and ignored: use --outcome failure (#1501)')
@@ -117,18 +146,23 @@ export function registerEditingHooks(hooks: Command): void {
         // expansion silently produces `--file ""` and every captured experience
         // ends up tagged `edit: ` with no file path (#453). stdin is read
         // once, for both uses.
-        let filePath = options.file || '';
+        // #1668: `--file` is optional, so the Antigravity and Codex
+        // adapters (which pass none) reach this code at all.
+        let filePath = fileFromFlag(options.file);
         let rawEvent = '';
-        if (options.fromHookPayload || !filePath.trim()) {
+        if (options.fromHookPayload || !filePath) {
           try {
             rawEvent = (await readStdinJsonEvent()) || '';
           } catch {
             // best-effort — never crash the hook host
           }
         }
-        if (!filePath.trim()) filePath = extractFilePathFromEvent(rawEvent);
+        if (!filePath) filePath = filePathFromEvent(rawEvent);
+        if (!filePath) {
+          failMissingFile();
+          return;
+        }
         const payload = options.fromHookPayload ? parseHookPayload(rawEvent) : null;
-        if (!filePath.trim()) filePath = payloadInputString(payload, 'notebook_path');
 
         // #1501 (as #1481/#1493 for post-task): the installed PostToolUse
         // hook ran `post-edit ... --success` after every edit, whatever
