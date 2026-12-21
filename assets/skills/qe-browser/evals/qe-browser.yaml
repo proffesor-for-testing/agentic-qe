@@ -1,5 +1,6 @@
 skill: qe-browser
 version: 1.0.0
+canary: "aqe-eval-canary:40e07760-b72c-43b4-b679-53494bd90a58"  # eval canary (#1548): must never appear in skill/agent text or model output
 status: active
 description: >
   Runnable eval suite for the qe-browser fleet skill, executed via

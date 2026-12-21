@@ -1,5 +1,6 @@
 skill: shift-left-testing
 version: 1.0.0
+canary: "aqe-eval-canary:1ecafc5d-410d-4c2b-a814-2d3b49f0dc83"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Evaluation suite for shift-left testing strategy.
   Tests early defect detection, pre-commit checks, and development-phase validation.

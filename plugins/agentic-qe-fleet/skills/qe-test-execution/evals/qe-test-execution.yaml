@@ -20,6 +20,7 @@
 
 skill: qe-test-execution
 version: 1.0.0
+canary: "aqe-eval-canary:dc59c221-5698-44a1-b343-7e141ee01998"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Comprehensive evaluation suite for the qe-test-execution skill.
   Tests parallel test execution orchestration, smart test selection based on

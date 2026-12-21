@@ -21,6 +21,7 @@
 
 skill: n8n-expression-testing
 version: 1.0.0
+canary: "aqe-eval-canary:74ae4faf-07b7-4ffe-8878-845eca4db9a9"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Comprehensive evaluation suite for n8n expression testing skill.
   Tests JavaScript expression validation in n8n context, context-aware

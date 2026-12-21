@@ -1,5 +1,6 @@
 skill: test-automation-strategy
 version: 1.0.0
+canary: "aqe-eval-canary:9ebd3a51-2989-4517-9003-521ff6a89921"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Evaluation suite for test-automation-strategy skill.
   Tests generation of comprehensive test automation strategies with proper

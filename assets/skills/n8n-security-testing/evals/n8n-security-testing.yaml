@@ -21,6 +21,7 @@
 
 skill: n8n-security-testing
 version: 1.0.0
+canary: "aqe-eval-canary:7715bcae-de07-4994-af08-3a78e4eee826"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Comprehensive evaluation suite for n8n security testing skill.
   Tests credential exposure prevention, OAuth flow validation, API key

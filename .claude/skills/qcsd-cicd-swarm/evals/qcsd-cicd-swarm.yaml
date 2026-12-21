@@ -1,5 +1,6 @@
 skill: qcsd-cicd-swarm
 version: 1.0.0
+canary: "aqe-eval-canary:ceb8c811-a98c-4727-b56a-d3a935d33528"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Evaluation suite for QCSD CI/CD verification swarm orchestration.
   Tests regression analysis, flaky test detection, quality gate enforcement,

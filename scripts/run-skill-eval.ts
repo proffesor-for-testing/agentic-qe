@@ -32,6 +32,10 @@ import { readFileSync, writeFileSync, existsSync } from 'fs';
 import { join, dirname, basename } from 'path';
 import { fileURLToPath } from 'url';
 import { evaluateOracle } from '../src/validation/oracle-eval.js';
+import {
+  selectCasesForMode,
+  type HoldoutMode,
+} from '../src/validation/eval-contamination.js';
 
 // For YAML parsing - using dynamic import for ESM compatibility
 let yaml: typeof import('yaml');
@@ -1209,6 +1213,36 @@ interface CLIOptions {
   dryRun?: boolean;
   useMcp?: boolean;
   mock?: boolean;
+  /** Which cases to run against the held-out split in config/eval-holdout.json (#1548). */
+  cases?: HoldoutMode;
+}
+
+const HOLDOUT_RECORD = 'config/eval-holdout.json';
+
+/**
+ * Keep only the cases `mode` asks for. `tuning` drops the suite's held-out
+ * cases (use it for day-to-day prompt or skill tuning); `held-out` runs only
+ * them (release and model-change gates). Fails closed: a suite with no
+ * recorded split cannot be filtered.
+ */
+export function applyHoldoutMode<T extends { skill: string; test_cases: Array<{ id: string }> }>(
+  suite: T,
+  evalPath: string,
+  mode: HoldoutMode,
+  recordPath: string = HOLDOUT_RECORD
+): T {
+  if (mode === 'all') return suite;
+  if (!existsSync(recordPath)) throw new Error(`--cases ${mode} needs ${recordPath}`);
+  const record = JSON.parse(readFileSync(recordPath, 'utf-8')) as {
+    suites?: Record<string, { heldOut?: string[] }>;
+  };
+  const key = `${suite.skill}/${basename(evalPath)}`;
+  const split = record.suites?.[key];
+  if (!split) throw new Error(`--cases ${mode}: no held-out split recorded for ${key} in ${recordPath}`);
+  return {
+    ...suite,
+    test_cases: selectCasesForMode(suite.test_cases, new Set(split.heldOut ?? []), mode),
+  };
 }
 
 function parseArgs(args: string[]): CLIOptions {
@@ -1251,6 +1285,14 @@ function parseArgs(args: string[]): CLIOptions {
       case '--mock':
         options.mock = true;
         break;
+      case '--cases': {
+        const mode = args[++i];
+        if (mode !== 'all' && mode !== 'tuning' && mode !== 'held-out') {
+          throw new Error(`--cases must be all, tuning or held-out (got "${mode}")`);
+        }
+        options.cases = mode;
+        break;
+      }
       case '--help':
       case '-h':
         printUsage();
@@ -1277,6 +1319,9 @@ Options:
   -v, --verbose           Include raw LLM output in results
   --dry-run               Parse and validate eval file without running
   --use-mcp               Enable MCP integration for shared learning
+  --cases <mode>          all (default) | tuning | held-out. tuning skips the suite's
+                          held-out cases in config/eval-holdout.json; use it for any
+                          run whose results feed back into skill or prompt edits (#1548)
   --mock                  Run with SIMULATED output (required: no live provider is
                           wired into this CLI). Mock results are labelled
                           "evidence.valid_evidence": false and are NOT evidence.
@@ -1340,7 +1385,7 @@ async function loadEvalSuite(options: CLIOptions): Promise<EvalSuite> {
     yaml = await import('yaml');
   }
 
-  const suite = yaml.parse(content) as EvalSuite;
+  const suite = applyHoldoutMode(yaml.parse(content) as EvalSuite, evalPath, options.cases ?? 'all');
 
   // Apply CLI overrides
   if (options.model && !options.allModels) {
@@ -1427,7 +1472,13 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  const options = parseArgs(args);
+  let options: CLIOptions;
+  try {
+    options = parseArgs(args);
+  } catch (error) {
+    console.error('\nError:', error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  }
 
   try {
     const suite = await loadEvalSuite(options);

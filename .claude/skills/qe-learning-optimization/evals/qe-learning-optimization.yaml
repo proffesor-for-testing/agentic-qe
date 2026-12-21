@@ -1,5 +1,6 @@
 skill: qe-learning-optimization
 version: 1.0.0
+canary: "aqe-eval-canary:d384ed99-8cf4-4cac-b8bf-2dd2a1626338"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Evaluation suite for QE learning optimization.
   Tests pattern learning, cross-model comparison, and ReasoningBank integration.

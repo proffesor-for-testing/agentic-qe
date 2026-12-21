@@ -1,5 +1,6 @@
 skill: qcsd-development-swarm
 version: 1.0.0
+canary: "aqe-eval-canary:58751723-9cab-49fd-bf8e-84a034edf815"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Evaluation suite for QCSD development phase swarm orchestration.
   Tests TDD adherence, code complexity analysis, coverage gap detection,

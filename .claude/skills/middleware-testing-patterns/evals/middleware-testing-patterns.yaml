@@ -1,5 +1,6 @@
 skill: middleware-testing-patterns
 version: 1.0.0
+canary: "aqe-eval-canary:5ffbf95e-2089-458e-93cb-b815e0cba455"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Evaluation suite for enterprise middleware testing patterns.
   Tests message routing, transformation, DLQ handling, protocol mediation,

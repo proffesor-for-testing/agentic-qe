@@ -1,5 +1,6 @@
 skill: risk-based-testing
 version: 1.0.0
+canary: "aqe-eval-canary:f2c2c803-0d0f-4a52-b2d2-f4878e2f49db"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Evaluation suite for risk-based testing strategy.
   Tests risk scoring, test prioritization, and coverage optimization.

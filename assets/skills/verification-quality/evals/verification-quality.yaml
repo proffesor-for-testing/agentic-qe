@@ -1,5 +1,6 @@
 skill: verification-quality
 version: 1.0.0
+canary: "aqe-eval-canary:faa73e0b-f29a-4f88-bffc-560070f71a14"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Evaluation suite for verification-quality skill.
   Tests measured quality verification: the fail-closed gate verdict,

@@ -1,5 +1,6 @@
 skill: qe-test-generation
 version: 1.0.0
+canary: "aqe-eval-canary:ec9049b4-1378-46be-9a48-1e16a67553cd"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Evaluation suite for AI-powered test generation.
   Tests unit test generation, integration test creation, and edge case coverage.

@@ -1,5 +1,6 @@
 skill: enterprise-integration-testing
 version: 1.0.0
+canary: "aqe-eval-canary:ca23cf71-9faf-44d9-97a7-fb8e171582e6"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Evaluation suite for enterprise integration testing orchestration.
   Tests SAP-specific patterns (RFC, BAPI, IDoc, OData, Fiori), cross-system

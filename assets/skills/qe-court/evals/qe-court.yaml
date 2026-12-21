@@ -1,5 +1,6 @@
 skill: qe-court
 version: 0.3.0
+canary: "aqe-eval-canary:73319a25-7ee8-4be8-a9c6-4f36582a6a2f"  # eval canary (#1548): must never appear in skill/agent text or model output
 status: active
 description: >
   Acceptance eval for the QE-Court adversarial review protocol (ADR-124).
