@@ -7,6 +7,95 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.16.1] - 2026-12-21
+
+AQE's safety hooks now actually run. The dangerous-command check and the
+file guard used to read the tool call only from a command-line flag that no
+coding agent fills in, so they saw nothing and allowed everything. They now
+read the tool call that Claude Code, Codex and Antigravity send. AQE also
+stops auto-approving commands and edits in Claude Code, Antigravity no
+longer reports command successes it never observed, and change-impact
+analysis is available over MCP.
+
+### Changed
+
+- **The dangerous-command check now works on Claude Code, Codex and
+  Antigravity** ([#1653]).
+  - Always blocked: recursive delete of `/` or the home directory (also
+    inside `sudo`, `timeout` or `bash -c`), formatting a disk device, `dd`
+    or redirection onto a disk device, a fork bomb, `chmod 777`, and
+    `DROP TABLE/DATABASE/SCHEMA` sent to a SQL client.
+  - Warnings only: `git push --force` and `git reset --hard`. Set
+    `AQE_STRICT_COMMAND_GUARD=1` to block them. Other `rm -rf`,
+    `git clean -f`, a detached background process and a `DROP` that is only
+    text (a grep pattern, a commit message) also warn.
+  - Fewer false blocks: `rm -rf ~/project/build`, `rm -rf /tmp/x` and
+    `mkfs.ext4 disk.img` are no longer treated as dangerous.
+  - The Codex adapter now passes a block on to Codex; before, it dropped
+    every decision.
+- **The file guard now works in Claude Code** ([#1662]).
+  - Always blocked: `.agentic-qe/memory.db` and its `-wal` / `-shm` files.
+  - Warnings, blocked with `AQE_STRICT_FILE_GUARD=1`: `.env` and `.env.*`
+    files, and anything under `node_modules/`. `.env.example`,
+    `.env.sample` and `.env.template` are not flagged.
+  - Warnings only: lock files (`*.lock`, `package-lock.json`,
+    `pnpm-lock.yaml`, `npm-shrinkwrap.json`, `bun.lockb` and others).
+  - Paths are matched relative to the project root, so an absolute path to
+    `<project>/.env` is recognized. Backups such as `memory.db.bak-*` are no
+    longer blocked.
+- **AQE no longer auto-approves Bash commands and file edits in Claude
+  Code.** For anything it doesn't block, the hooks used to answer
+  `permissionDecision: "allow"`, which skips Claude Code's own permission
+  prompt. They now give no decision, so your permission rules and prompts
+  apply. Warnings still reach the agent as context.
+- The tool-loop breaker now sees real commands, so its repeated-failure
+  warnings can appear. It blocks only with `AQE_STRICT_TOOL_LOOP=1`, as
+  before.
+
+### Added
+
+- **`code_impact` MCP tool** ([#1654]). It runs the same change-impact
+  analysis as `aqe code impact`, takes a `target` or `changedFiles`, and
+  refuses paths outside the project. The impact result's test discovery
+  now says which lookups found candidates, for example "static discovery
+  skipped; hypergraph candidates only". The MCP server now lists 92 tools.
+
+### Fixed
+
+- **Antigravity no longer reports unobserved command success** ([#1651]).
+  The adapter turned every command without an error message into a
+  success, which fed learning and reset the tool-loop breaker. Real
+  `agy` 1.5.31 captures showed the CLI leaves `error` empty even for
+  nonzero exits and sends no structured exit status. Command results are
+  now recorded as unknown; an explicit error still counts as a failure.
+  Native capture work continues in [#1658].
+- **Edit hooks work on Antigravity and Codex** ([#1668]). The adapters call
+  `aqe hooks pre-edit` / `post-edit` without `--file`, which those commands
+  required, so they failed and no edit was ever checked or recorded. The
+  path now comes from the hook event when `--file` is missing.
+- **MCP `code_index` stores absolute paths** ([#1663]), as `aqe code index`
+  does, so `code_impact` lists tests with full paths. Indexes built with
+  relative paths read back correctly without re-indexing. MCP indexing
+  still doesn't rebuild the code hypergraph ([#1666]).
+
+### Known gaps
+
+- Codex and Antigravity edits don't use the file guard table yet; only
+  Claude Code does ([#1670]).
+- The Codex hook adapter skips every hook when the project is not a git
+  repository ([#1671]).
+
+[#1651]: https://github.com/proffesor-for-testing/agentic-qe/issues/1651
+[#1653]: https://github.com/proffesor-for-testing/agentic-qe/issues/1653
+[#1654]: https://github.com/proffesor-for-testing/agentic-qe/issues/1654
+[#1658]: https://github.com/proffesor-for-testing/agentic-qe/issues/1658
+[#1662]: https://github.com/proffesor-for-testing/agentic-qe/issues/1662
+[#1663]: https://github.com/proffesor-for-testing/agentic-qe/issues/1663
+[#1666]: https://github.com/proffesor-for-testing/agentic-qe/issues/1666
+[#1668]: https://github.com/proffesor-for-testing/agentic-qe/issues/1668
+[#1670]: https://github.com/proffesor-for-testing/agentic-qe/issues/1670
+[#1671]: https://github.com/proffesor-for-testing/agentic-qe/issues/1671
+
 ## [3.16.0] - 2026-12-18
 
 Agentic QE now supports Google Antigravity (the `agy` CLI, the desktop app

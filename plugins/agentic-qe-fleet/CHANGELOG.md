@@ -2,6 +2,10 @@
 
 Newest first. One `## <version> — <date>` heading per version, then `feat:`, `fix:`, `breaking:` and `chore:` bullets. Since 3.15.0 the plugin version tracks the `agentic-qe` npm package version (see [ADR-0001](docs/adrs/0001-agentic-qe-fleet-contract.md)). Built from git history.
 
+## 3.16.1 — 2026-12-21
+
+- chore: MCP server pin and mod version move to `agentic-qe@3.16.1` (dangerous-command check and file guard read the real hook event, no auto-approval of commands and edits, honest Antigravity command outcomes, `code_impact` MCP tool, absolute paths from MCP `code_index`; see the root CHANGELOG).
+
 ## 3.16.0 — 2026-12-18
 
 - chore: MCP server pin and mod version move to `agentic-qe@3.16.0` (Google Antigravity support, brain import hardening, clean pattern text in MCP learning tools, honest change-impact risk, timestamp and Windows path fixes; see the root CHANGELOG).

@@ -1,6 +1,6 @@
 {
   "name": "aqe",
-  "version": "3.16.0",
+  "version": "3.16.1",
   "description": "PACTS-based agentic quality engineering fleet for Google Antigravity — 11 specialized QE agents, 9 core QE skills, QE behavioral rules, native lifecycle hooks, and the bundled agentic-qe MCP server pinned to the plugin version.",
   "author": {
     "name": "Agentic QE",
