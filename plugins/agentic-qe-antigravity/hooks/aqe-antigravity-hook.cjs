@@ -123,6 +123,11 @@ function translateToolPayload(input, isPost) {
     return { ...base, hook_event_name: 'PreToolUse' };
   }
 
+  // Antigravity PostToolUse (https://antigravity.google/docs/hooks/#posttooluse)
+  // documents `error` (the runtime error of a failed call, empty on success)
+  // and, from App v2.38.0 / CLI v1.5.22, a free-text `result` that an earlier
+  // PostToolUse hook may already have replaced. A non-empty `error` is an
+  // observed failure.
   const errorText = typeof input.error === 'string' && input.error.trim() ? input.error : null;
   if (errorText) {
     return {
@@ -133,11 +138,17 @@ function translateToolPayload(input, isPost) {
     };
   }
 
-  const toolResponse = toolName === 'Bash'
-    ? { interrupted: false, stdout: '' }
-    : (toolName === 'Edit' || toolName === 'Write') && toolInput.file_path
-      ? { filePath: toolInput.file_path }
-      : undefined;
+  // #1651: no structured exit code or terminal status is documented for
+  // run_command, and a blank `error` is also what a missing, pending or
+  // version-dependent result looks like. `result` is command output (or a
+  // replacement of it), so an "exit code" line in it cannot establish status
+  // either. Forward no tool_response for Bash: the shared resolver then
+  // records no outcome (`bash-no-tool-response`), so no success sample is
+  // learned and the tool-loop breaker is not reset. `result` text is never
+  // forwarded.
+  const toolResponse = (toolName === 'Edit' || toolName === 'Write') && toolInput.file_path
+    ? { filePath: toolInput.file_path }
+    : undefined;
 
   return {
     ...base,
