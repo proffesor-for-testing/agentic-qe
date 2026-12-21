@@ -19,7 +19,7 @@ import {
   IKnowledgeGraphService,
   KnowledgeGraphService,
 } from './knowledge-graph';
-import { ImpactTestDiscovery } from './impact-test-discovery';
+import { ImpactTestDiscovery, withDiscoverySources } from './impact-test-discovery';
 
 /**
  * #1630: no test execution evidence is wired into impact analysis, so coverage
@@ -140,7 +140,10 @@ export class ImpactAnalyzerService implements IImpactAnalyzerService {
           riskLevel: 'info',
           recommendations: [],
           testCandidates: [],
-          testDiscovery: { status: includeTests ? 'complete' : 'skipped', candidateCount: 0, errors: [] },
+          testDiscovery: withDiscoverySources(
+            { status: includeTests ? 'complete' : 'skipped', candidateCount: 0, errors: [] },
+            includeTests ? ['static'] : []
+          ),
           coverage: UNKNOWN_COVERAGE,
         });
       }
@@ -157,11 +160,14 @@ export class ImpactAnalyzerService implements IImpactAnalyzerService {
 
       // Find candidate tests, keeping why each was proposed (#1630)
       let testCandidates: TestCandidate[] = [];
-      let testDiscovery: TestDiscoveryStatus = { status: 'skipped', candidateCount: 0, errors: [] };
+      let testDiscovery: TestDiscoveryStatus = withDiscoverySources(
+        { status: 'skipped', candidateCount: 0, errors: [] },
+        []
+      );
       if (includeTests) {
         const discovery = await this.testDiscovery.discover(changedFiles);
         testCandidates = discovery.candidates;
-        testDiscovery = discovery.status;
+        testDiscovery = withDiscoverySources(discovery.status, ['static']);
       }
 
       // Build initial analysis

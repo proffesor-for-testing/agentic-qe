@@ -301,6 +301,11 @@ function mapToolsFromDomain(domain: string | undefined, name: string): string[] 
     mcpTools.add('mcp:agentic-qe:code_index');
   }
 
+  // Change impact analysis (#1654)
+  if (n.includes('impact') || n.includes('regression')) {
+    mcpTools.add('mcp:agentic-qe:code_impact');
+  }
+
   // Fleet / coordination
   if (n.includes('fleet') || n.includes('coordinator') || n.includes('queen') || n.includes('parallel')) {
     mcpTools.add('mcp:agentic-qe:fleet_status');

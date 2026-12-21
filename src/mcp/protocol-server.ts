@@ -135,6 +135,7 @@ import { ToolCallSignatureTracker } from '../kernel/anti-drift-middleware.js';
 import { formatErrorForLog } from '../logging/redaction.js';
 import { BEHAVIOR_EXAMPLE_ITEM_SCHEMA } from '../domains/test-generation/services/behavior-example-validation.js';
 import { SAVE_RESULTS_HINT, saveResultsParameter } from './handlers/save-results-option';
+import { handleCodeImpact, type CodeImpactParams } from './handlers/code-impact-handler.js';
 import { requestOwnedShutdown } from '../kernel/process-lifecycle.js';
 import { extractFirstJsonBlock, parseCliJsonError, prepareOwnCliRun, resolveOwnCliInvocation, validateAdvisorInput } from './own-cli-invocation.js';
 import { NpxDirUnavailableError } from '../shared/npx-neutral-dir.js';
@@ -1333,6 +1334,25 @@ export class MCPProtocolServer {
         ],
       },
       handler: (params) => handleCodeIndex(params as unknown as Parameters<typeof handleCodeIndex>[0]),
+    });
+
+    // #1654: change impact analysis over MCP, the same domain call as `aqe code impact`.
+    this.registerTool({
+      definition: {
+        name: 'code_impact',
+        description: 'Analyze change impact: impacted files, risk level and candidate tests, with discovery status. Run code_index first. Example: code_impact({ target: "src/auth.ts" })',
+        category: 'domain',
+        isConcurrencySafe: true,
+        // Like code_index (#998): the result reflects the mutable source tree.
+        isCacheable: false,
+        parameters: [
+          { name: 'target', type: 'string', description: 'File or directory to analyze, expanded as `aqe code impact <target>` does (up to 10 source files, 2 levels deep). Pass this or changedFiles.' },
+          { name: 'changedFiles', type: 'array', description: 'Changed file paths inside the project (a changeset; deleted files are accepted). Pass this or target.', items: { type: 'string' } },
+          { name: 'depth', type: 'number', description: 'Transitive impact depth, 1-10', default: 3 },
+          { name: 'includeTests', type: 'boolean', description: 'Run static test discovery (CLI --include-tests). Hypergraph candidates are added either way; testDiscovery.summary says which ran.', default: false },
+        ],
+      },
+      handler: (params) => handleCodeImpact(params as unknown as CodeImpactParams),
     });
 
     // Memory tools

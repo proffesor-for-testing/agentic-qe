@@ -147,7 +147,7 @@ Create `.vscode/cline_mcp_settings.json`:
         "task_list", "task_status",
         "test_generate_enhanced",
         "coverage_analyze_sublinear", "quality_assess",
-        "defect_predict", "code_index",
+        "defect_predict", "code_index", "code_impact",
         "memory_store", "memory_retrieve", "memory_query", "memory_usage",
         "model_route", "routing_metrics", "aqe_health"
       ]
@@ -191,7 +191,7 @@ Create `.kilocode/mcp.json`:
         "agent_list", "agent_metrics", "agent_status",
         "team_list", "team_health", "task_list", "task_status",
         "test_generate_enhanced", "coverage_analyze_sublinear",
-        "quality_assess", "defect_predict", "code_index",
+        "quality_assess", "defect_predict", "code_index", "code_impact",
         "memory_store", "memory_retrieve", "memory_query", "memory_usage",
         "model_route", "routing_metrics", "aqe_health"
       ]
@@ -233,7 +233,7 @@ Create `.roo/mcp.json`:
         "agent_list", "agent_metrics", "agent_status",
         "team_list", "team_health", "task_list", "task_status",
         "test_generate_enhanced", "coverage_analyze_sublinear",
-        "quality_assess", "defect_predict", "code_index",
+        "quality_assess", "defect_predict", "code_index", "code_impact",
         "memory_store", "memory_retrieve", "memory_query", "memory_usage",
         "model_route", "routing_metrics", "aqe_health"
       ]

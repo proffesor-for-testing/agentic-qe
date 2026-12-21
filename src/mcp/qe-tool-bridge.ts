@@ -30,7 +30,7 @@ const ALREADY_REGISTERED = new Set([
   'qe/quality/evaluate',      // → quality_assess
   'qe/defects/predict',       // → defect_predict
   'qe/requirements/validate', // → requirements_validate
-  'qe/code/analyze',          // → code_index
+  'qe/code/analyze',          // → code_index (index) and code_impact (impact, #1654)
   'qe/security/scan',         // → security_scan_comprehensive
   'qe/contracts/validate',    // → contract_validate
   'qe/a11y/audit',            // → accessibility_test

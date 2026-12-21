@@ -154,7 +154,9 @@ describe('#1630 impact candidates do not lower risk', () => {
     const analysis = await analyze(await memoryWithIndexedFiles([]), graphDouble({}), [UNRELATED_SAME_NAME]);
 
     expect(analysis.testCandidates).toEqual([{ path: UNRELATED_SAME_NAME, reasons: ['changed_test'] }]);
-    expect(analysis.testDiscovery).toEqual({ status: 'complete', candidateCount: 1, errors: [] });
+    expect(analysis.testDiscovery).toEqual({
+      status: 'complete', candidateCount: 1, errors: [], sources: ['static'], summary: 'complete (static discovery)',
+    });
   });
 
   it('never gives candidate counts coverage credit in calculateRiskLevel', () => {
@@ -179,7 +181,9 @@ describe('#1630 discovery status', () => {
     const analysis = await analyze(await memoryWithIndexedFiles([]), graphDouble({ [CHANGED]: [CONSUMER] }));
 
     expect(analysis.impactedTests).toEqual([]);
-    expect(analysis.testDiscovery).toEqual({ status: 'complete', candidateCount: 0, errors: [] });
+    expect(analysis.testDiscovery).toEqual({
+      status: 'complete', candidateCount: 0, errors: [], sources: ['static'], summary: 'complete (static discovery)',
+    });
   });
 
   it('reports a discovery failure as failed, not as zero candidates', async () => {
@@ -230,7 +234,9 @@ describe('#1630 discovery status', () => {
     const analysis = await analyze(await memoryWithIndexedFiles([UNRELATED_SAME_NAME]), graphDouble({}), [CHANGED], false);
 
     expect(analysis.impactedTests).toEqual([]);
-    expect(analysis.testDiscovery).toEqual({ status: 'skipped', candidateCount: 0, errors: [] });
+    expect(analysis.testDiscovery).toEqual({
+      status: 'skipped', candidateCount: 0, errors: [], sources: [], summary: 'skipped (static discovery not requested)',
+    });
   });
 });
 

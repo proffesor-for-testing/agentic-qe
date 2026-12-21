@@ -176,6 +176,9 @@ mcp__agentic-qe__requirements_validate({ requirementsPath: "docs/requirements.md
 
 // Code indexing for knowledge graph
 mcp__agentic-qe__code_index({ target: "src/" })
+
+// Change impact analysis (same as `aqe code impact src/auth.ts`)
+mcp__agentic-qe__code_impact({ target: "src/auth.ts" })
 ```
 
 ---

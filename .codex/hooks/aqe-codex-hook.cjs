@@ -57,7 +57,40 @@ if (subcommand === 'stop') {
 
 const result = runAqe(subcommand);
 
-// These commands produce AQE/Claude hook response shapes. Codex treats an
+function parseStdout(stdout) {
+  if (!stdout) return null;
+  try {
+    return JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+}
+
+// A PreToolUse deny is the one AQE decision Codex supports: forward it with
+// its reason (Codex rejects a deny without one). Anything else (no decision,
+// warnings, telemetry) is an empty response, which Codex treats as continue;
+// Codex rejects permissionDecision "allow" and "ask" (#1653).
+if (subcommand === 'pre-command' || subcommand === 'pre-edit') {
+  const parsed = parseStdout(result.stdout);
+  const hookOutput = parsed && typeof parsed.hookSpecificOutput === 'object' && parsed.hookSpecificOutput !== null
+    ? parsed.hookSpecificOutput
+    : null;
+  if (hookOutput && hookOutput.permissionDecision === 'deny') {
+    const reason = typeof hookOutput.permissionDecisionReason === 'string' && hookOutput.permissionDecisionReason.trim()
+      ? hookOutput.permissionDecisionReason
+      : 'Blocked by Agentic QE guardrail.';
+    process.stdout.write(`${JSON.stringify({
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'deny',
+        permissionDecisionReason: reason,
+      },
+    })}\n`);
+  }
+  process.exit(0);
+}
+
+// The other commands produce AQE/Claude hook response shapes. Codex treats an
 // empty successful response as continue, which preserves their side effects
 // without forwarding unsupported permissionDecision or telemetry fields.
 if (subcommand !== 'route') process.exit(0);

@@ -171,16 +171,30 @@ export interface TestCandidate {
   reasons: TestDiscoveryReason[];
 }
 
+/**
+ * A lookup that contributed test candidates (#1654).
+ * - static: static discovery (changed tests, import graph, file names) ran
+ * - hypergraph: the code hypergraph proposed at least one candidate
+ */
+export type TestDiscoverySource = 'static' | 'hypergraph';
+
 export interface TestDiscoveryStatus {
   /**
+   * Outcome of static discovery:
    * complete: every lookup ran (zero candidates means none were found);
    * partial: some lookups failed, so candidates may be missing;
    * failed: no lookup succeeded, so "no candidates" says nothing;
-   * skipped: test discovery was not requested.
+   * skipped: static discovery was not requested. Hypergraph candidates can
+   * still be present; `sources` and `summary` say so (#1654).
    */
   status: 'complete' | 'partial' | 'failed' | 'skipped';
+  /** Unique candidate paths from every source. */
   candidateCount: number;
   errors: string[];
+  /** #1654: lookups that ran or proposed candidates, in the order they ran. */
+  sources?: TestDiscoverySource[];
+  /** #1654: one line naming the status and where the candidates came from. */
+  summary?: string;
 }
 
 export interface ImpactCoverageStatus {
