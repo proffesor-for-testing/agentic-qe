@@ -166,7 +166,7 @@ describe('guard: a file that is not protected gets no permission decision', () =
   }, TIMEOUT);
 
   it('still denies a protected file', () => {
-    expect(guard('.env').hookSpecificOutput).toMatchObject({ permissionDecision: 'deny' });
+    expect(guard('.agentic-qe/memory.db').hookSpecificOutput).toMatchObject({ permissionDecision: 'deny' });
   }, TIMEOUT);
 });
 
