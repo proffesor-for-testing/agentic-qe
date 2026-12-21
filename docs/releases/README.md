@@ -4,6 +4,7 @@ All Agentic QE release notes organized by version.
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v3.16.1](v3.16.1.md) | 2026-12-21 | Safety hooks actually run; no auto-approval; code_impact over MCP. |
 | [v3.16.0](v3.16.0.md) | 2026-12-18 | Google Antigravity support; hardened brain import; honest impact risk. |
 | [v3.15.28](v3.15.28.md) | 2026-12-14 | Pattern text cleaned before prompts; no stale vectors; honest CI health. |
 | [v3.15.27](v3.15.27.md) | 2026-12-11 | npx/npm on Windows everywhere; skill evals use the skill's own SKILL.md. |
