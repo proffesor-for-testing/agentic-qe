@@ -173,6 +173,13 @@ describe('ordinary files: no decision, no warnings', () => {
     expect(evaluateFilePath(undefined as unknown as string)).toEqual({ denied: null, warnings: [] });
   });
 
+  it('handles long runs of slashes in linear time and ignores paths over 8 KiB', () => {
+    const start = Date.now();
+    expect(warnings(`${'/'.repeat(7000)}.env${'/'.repeat(1000)}`)).toHaveLength(1);
+    expect(verdict(`${ROOT}/${'a/'.repeat(5000)}.env`)).toEqual({ denied: null, warnings: [] });
+    expect(Date.now() - start).toBeLessThan(500);
+  });
+
   it('resolves a relative path against cwd before matching', () => {
     expect(evaluateFilePath('../.env', { projectRoot: ROOT, cwd: `${ROOT}/src`, strict: true }).denied?.reason)
       .toBe(ENV);

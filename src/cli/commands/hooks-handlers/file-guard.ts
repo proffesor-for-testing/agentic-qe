@@ -103,8 +103,10 @@ function isAbsolutePath(p: string): boolean {
 /** Forward slashes, no `.`/`..` segments, no trailing slash. */
 function normalizePath(p: string): string {
   const slashed = p.replace(/\\/g, '/');
-  const normalized = path.posix.normalize(slashed);
-  return normalized.length > 1 ? normalized.replace(/\/+$/, '') : normalized;
+  let normalized = path.posix.normalize(slashed);
+  // A loop, not /\/+$/: that regex is polynomial on long runs of '/'.
+  while (normalized.length > 1 && normalized.endsWith('/')) normalized = normalized.slice(0, -1);
+  return normalized;
 }
 
 /**
