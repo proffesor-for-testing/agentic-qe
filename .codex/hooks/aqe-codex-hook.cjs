@@ -11,12 +11,21 @@ try {
   process.exit(0);
 }
 
-const root = input.cwd
-  ? spawnSync('git', ['-C', input.cwd, 'rev-parse', '--show-toplevel'], {
-      encoding: 'utf8',
-      timeout: 1000,
-    }).stdout.trim()
-  : '';
+// The git top level, else the event's cwd itself (#1671): outside a git
+// repository, or without a git binary, the hooks must still run. spawnSync
+// does not throw when git is missing; it returns no stdout.
+function resolveProjectRoot(cwd) {
+  if (typeof cwd !== 'string' || !cwd || !require('node:fs').existsSync(cwd)) return '';
+  const res = spawnSync('git', ['-C', cwd, 'rev-parse', '--show-toplevel'], {
+    encoding: 'utf8',
+    timeout: 1000,
+    windowsHide: true,
+  });
+  const top = res.status === 0 && typeof res.stdout === 'string' ? res.stdout.trim() : '';
+  return top || cwd;
+}
+
+const root = resolveProjectRoot(input.cwd);
 if (!root) process.exit(0);
 
 const subcommand = process.argv[2];
