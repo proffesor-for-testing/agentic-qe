@@ -89,6 +89,22 @@ async function indexFilesForSearch(ctx: TaskHandlerContext, indexedFiles: string
   }
 }
 
+/**
+ * #1666 MCP-CLI parity: rebuild the code hypergraph from the indexed files, as
+ * `aqe code index` does, so `code_impact` finds the same hypergraph
+ * candidates. Returns warnings for the index result.
+ */
+async function rebuildHypergraph(ctx: TaskHandlerContext, indexedFiles: string[]): Promise<string[]> {
+  if (!ctx.getCodeIntelligenceCoordinator) return [];
+  try {
+    const coordinator = await ctx.getCodeIntelligenceCoordinator();
+    if (!coordinator) return [];
+    return (await coordinator.rebuildHypergraph(indexedFiles)).warnings;
+  } catch (error) {
+    return [`Hypergraph rebuild skipped: ${toError(error).message}`];
+  }
+}
+
 export function registerCodeIntelligenceHandlers(ctx: TaskHandlerContext): void {
   // Register code indexing handler - REAL IMPLEMENTATION
   ctx.registerHandler('index-code', async (task) => {
@@ -168,6 +184,7 @@ export function registerCodeIntelligenceHandlers(ctx: TaskHandlerContext): void 
         ? undefined
         : await collectProjectMetricsForTarget(ctx, targetPath, indexedFiles);
       const searchWarnings = await indexFilesForSearch(ctx, indexedFiles);
+      const hypergraphWarnings = await rebuildHypergraph(ctx, indexedFiles);
       const refusalWarnings = refused.length > 0 ? [
         `${refused.length} file(s) were not indexed because they have more than one hardlink (a hardlink can point outside the project).`,
         'Project metrics were not collected: the metric tools read every project file and would count the refused file(s).',
@@ -205,7 +222,7 @@ export function registerCodeIntelligenceHandlers(ctx: TaskHandlerContext): void 
         languages: Array.from(detectedLanguages),
         duration: indexResult.duration,
         errors: indexResult.errors,
-        warnings: [...(indexResult.warnings ?? []), ...searchWarnings, ...refusalWarnings],
+        warnings: [...(indexResult.warnings ?? []), ...searchWarnings, ...hypergraphWarnings, ...refusalWarnings],
         skipped: indexResult.skipped ?? [],
         // #1350: files refused because they have more than one hardlink; an
         // index with refused or failed files is partial, as the scanners say.
