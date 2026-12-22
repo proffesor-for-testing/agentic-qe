@@ -6,7 +6,7 @@
     "expect.outcome": "success | error (tool-error or JSON-RPC error) | any (used with knownFailure when the correct outcome is the thing being asserted)",
     "compare": "exact (default; the normalized payload must match the golden) | shape (keys and value types only; compareWhy says why) | outcome",
     "ignore": "paths replaced by <ignored> before comparison, each with a reason",
-    "knownFailure": "a real product bug the golden exposes. The case must keep failing; if it starts passing the check fails until the entry is removed. category: fabrication | input-validation | error-shape | cli-mcp-parity",
+    "knownFailure": "a real product bug the golden exposes. The case must keep failing; if it starts passing the check fails until the entry is removed. category: fabrication | input-validation | error-shape | cli-mcp-parity | dual-write-divergence",
     "skipped": "case or tool not run, with the reason (never silent)",
     "noBadInput": "why a tool has no bad-input case",
     "normalization": "responses are normalized before comparison by the rules in scripts/mcp-goldens/normalize.mjs (print them with `node scripts/mcp-contract-goldens.mjs --rules`)",
@@ -20,6 +20,18 @@
         "args": {
           "maxAgents": 2
         }
+      },
+      {
+        "tool": "fleet_status",
+        "args": {},
+        "waitFor": {
+          "path": "data.learning.totalPatterns",
+          "op": "gte",
+          "value": 2
+        },
+        "timeoutMs": 60000,
+        "pollMs": 250,
+        "why": "after boot the server seeds two built-in patterns (AAA Unit Test, Risk-Based Coverage) in the background once the embedding model has loaded; every case runs after that settles so pattern/vector counts do not depend on timing"
       }
     ],
     "timeoutMs": 60000
@@ -907,7 +919,8 @@
               {
                 "path": "data.learning.totalPatterns",
                 "op": "eq",
-                "value": 0
+                "value": 2,
+                "why": "only the two built-in seed patterns exist"
               },
               {
                 "path": "data.learning.totalExperiences",
@@ -1440,16 +1453,21 @@
             "outcome": "success",
             "assert": [
               {
-                "path": "data.samplesChecked",
-                "op": "eq",
-                "value": 0
-              },
-              {
                 "path": "data.divergences",
                 "op": "eq",
+                "value": 0,
+                "why": "SQLite and RVF must hold the same pattern vectors in the dual-write stage"
+              },
+              {
+                "path": "data.details",
+                "op": "length",
                 "value": 0
               }
             ]
+          },
+          "knownFailure": {
+            "category": "dual-write-divergence",
+            "reason": "the two built-in seed patterns get vectors in SQLite (qe_pattern_embeddings) but never in the RVF index (rvfVectorCount 0, also after restarts), so every check on a fresh project reports 2/2 'missing-in-rvf' divergences (rate 1.0); #1690"
           }
         }
       ],
@@ -1986,22 +2004,12 @@
               },
               {
                 "path": "data.totalPatterns",
-                "op": "lte",
+                "op": "eq",
                 "value": 2,
-                "why": "the two built-in seed patterns (AAA Unit Test, Risk-Based Coverage) are written asynchronously after boot, so 1 or 2 are visible depending on timing"
+                "why": "only the two built-in seed patterns exist"
               }
             ]
-          },
-          "ignore": [
-            {
-              "path": "data.totalPatterns",
-              "why": "the two built-in seed patterns (AAA Unit Test, Risk-Based Coverage) are written asynchronously after boot, so 1 or 2 are visible depending on timing"
-            },
-            {
-              "path": "data.scannedPatterns",
-              "why": "the two built-in seed patterns (AAA Unit Test, Risk-Based Coverage) are written asynchronously after boot, so 1 or 2 are visible depending on timing"
-            }
-          ]
+          }
         },
         {
           "name": "bad-input",
@@ -3341,9 +3349,24 @@
                 "path": "data.estimatedTokensSaved",
                 "op": "eq",
                 "value": 0
+              },
+              {
+                "path": "data.compaction.conversationMessages",
+                "op": "gte",
+                "value": 2
               }
             ]
-          }
+          },
+          "ignore": [
+            {
+              "path": "data.compaction.conversationMessages",
+              "why": "counts every MCP call of the session, including the setup step that polls fleet_status until the seed patterns are written, so it varies with how long seeding took"
+            },
+            {
+              "path": "data.compaction.budget",
+              "why": "counts every MCP call of the session, including the setup step that polls fleet_status until the seed patterns are written, so it varies with how long seeding took"
+            }
+          ]
         }
       ],
       "noBadInput": "tool takes no parameters"
