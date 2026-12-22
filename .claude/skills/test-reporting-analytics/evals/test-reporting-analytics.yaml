@@ -1,5 +1,6 @@
 skill: test-reporting-analytics
 version: 1.0.0
+canary: "aqe-eval-canary:c1086a9a-57d5-4e42-a3f3-45419af8496f"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Evaluation suite for test-reporting-analytics skill.
   Tests generation of comprehensive test reports with actionable analytics,

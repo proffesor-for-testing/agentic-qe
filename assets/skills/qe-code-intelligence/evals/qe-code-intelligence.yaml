@@ -20,6 +20,7 @@
 
 skill: qe-code-intelligence
 version: 1.0.0
+canary: "aqe-eval-canary:d300b31e-cb7a-4b05-9e1f-1f0e29b2efd3"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Comprehensive evaluation suite for the qe-code-intelligence skill.
   Tests knowledge graph construction, semantic code search, dependency mapping,

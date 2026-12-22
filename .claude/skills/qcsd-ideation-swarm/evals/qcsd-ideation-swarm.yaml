@@ -1,5 +1,6 @@
 skill: qcsd-ideation-swarm
 version: 1.0.0
+canary: "aqe-eval-canary:1a273787-4dd4-45db-b0d4-86f4468110b9"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Evaluation suite for QCSD ideation swarm orchestration.
   Tests quality criteria generation, agent coordination, and cross-domain analysis.

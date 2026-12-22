@@ -21,6 +21,7 @@
 
 skill: database-testing
 version: 1.0.0
+canary: "aqe-eval-canary:d2232bfe-f16b-4187-a00b-2f39067e4b72"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Comprehensive evaluation suite for the database-testing skill.
   Tests database schema validation, data integrity verification,

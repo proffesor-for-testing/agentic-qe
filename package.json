@@ -101,6 +101,8 @@
     "verify:codex-package": "tsx scripts/verify-codex-package.ts",
     "verify:antigravity-package": "tsx scripts/verify-antigravity-package.ts",
     "verify:skill-parity": "tsx scripts/check-skill-parity.ts",
+    "verify:eval-guards": "tsx scripts/check-eval-guards.ts",
+    "lint:workflow-secrets": "node scripts/lint-workflow-secrets.mjs",
     "verify:opencode-skills": "tsx scripts/generate-opencode-skills.ts --check",
     "eval:live:claude": "EVAL_PROVIDER=claude tsx scripts/validate-live-oracle.ts",
     "eval:live:ollama": "EVAL_PROVIDER=ollama tsx scripts/validate-live-oracle.ts",

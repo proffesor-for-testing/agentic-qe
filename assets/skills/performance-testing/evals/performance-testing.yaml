@@ -22,6 +22,7 @@
 
 skill: performance-testing
 version: 1.0.0
+canary: "aqe-eval-canary:f1014d24-7e96-498a-aef6-fdae8bba41db"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Comprehensive evaluation suite for the performance-testing skill.
   Tests load/stress/endurance testing capabilities, response time percentile

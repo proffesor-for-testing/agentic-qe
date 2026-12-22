@@ -22,6 +22,7 @@
 
 skill: chaos-engineering-resilience
 version: 1.0.0
+canary: "aqe-eval-canary:56d01268-f93c-4090-9dd5-47f543bb12bd"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Comprehensive evaluation suite for the chaos-engineering-resilience skill.
   Tests fault injection types, steady-state hypothesis validation, blast

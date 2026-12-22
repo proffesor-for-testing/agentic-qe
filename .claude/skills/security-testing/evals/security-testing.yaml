@@ -20,6 +20,7 @@
 
 skill: security-testing
 version: 1.0.0
+canary: "aqe-eval-canary:ecd83371-f7b7-48c9-8142-684d293a2c6d"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Comprehensive evaluation suite for the security-testing skill.
   Tests OWASP Top 10 2021 detection capabilities, CWE classification accuracy,

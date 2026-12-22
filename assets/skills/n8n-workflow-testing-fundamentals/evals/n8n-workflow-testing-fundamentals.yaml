@@ -21,6 +21,7 @@
 
 skill: n8n-workflow-testing-fundamentals
 version: 1.0.0
+canary: "aqe-eval-canary:5f2ed6ef-ac82-41d5-bb73-5bda42ec9a66"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Comprehensive evaluation suite for n8n workflow testing fundamentals.
   Tests workflow structure validation, node-to-node connectivity, data flow

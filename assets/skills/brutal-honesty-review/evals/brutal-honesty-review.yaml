@@ -14,6 +14,7 @@
 
 skill: brutal-honesty-review
 version: 1.0.0
+canary: "aqe-eval-canary:6f28a0ea-ca6e-4fd0-9ce4-856c81ce85bb"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Evaluation suite for brutal-honesty-review. Verifies that harsh reviews stay
   evidence-backed: no manufactured findings on clean code, evidence cited for

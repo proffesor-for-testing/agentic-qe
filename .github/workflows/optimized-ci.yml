@@ -121,6 +121,26 @@ jobs:
       - name: Antigravity package contents
         run: npm run verify:antigravity-package
 
+  # Eval contamination guard (#1548, eval plan A21): eval cases must not copy
+  # their skill's or agent's text, every suite carries a canary, and the
+  # held-out split is recorded. Workflow secret lint (#1545, A17): provider
+  # keys stay out of reach of fork PRs. Both are deterministic and need no build.
+  eval-guards:
+    name: Eval & Workflow Secret Guards
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: '24.22.1' }
+      - run: npm ci --ignore-scripts
+      - name: Eval contamination, canary and held-out split
+        run: npm run verify:eval-guards
+      - name: Provider keys unreachable from fork PRs
+        run: npm run lint:workflow-secrets
+
   # ─── Public declarations (#1443) ───
   # Our .d.ts files ship to every consumer. A type imported from a package
   # whose types the consumer does not get (a devDependency, or better-sqlite3

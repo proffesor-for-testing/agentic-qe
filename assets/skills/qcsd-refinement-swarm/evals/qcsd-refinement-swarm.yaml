@@ -1,5 +1,6 @@
 skill: qcsd-refinement-swarm
 version: 1.0.0
+canary: "aqe-eval-canary:14caf67e-8a01-40c1-8ccd-e625eba39992"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Evaluation suite for QCSD refinement swarm orchestration.
   Tests SFDIPOT product factor analysis, BDD generation, agent coordination, and cross-domain analysis.

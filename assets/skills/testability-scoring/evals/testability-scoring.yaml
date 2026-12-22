@@ -17,6 +17,7 @@
 
 skill: testability-scoring
 version: 2.2.0
+canary: "aqe-eval-canary:c8995682-460d-4d2d-9fa9-7d1ee5d2dd6b"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Comprehensive evaluation suite for the testability-scoring skill.
   Tests all 10 principles of intrinsic testability (Observability, Controllability,

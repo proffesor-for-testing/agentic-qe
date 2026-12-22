@@ -16,6 +16,11 @@
       "pattern": "^\\d+\\.\\d+\\.\\d+$",
       "description": "Evaluation suite version (semver)"
     },
+    "canary": {
+      "type": "string",
+      "pattern": "^aqe-eval-canary:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "description": "Per-suite canary (#1548, eval plan A21). Unique per suite and identical across mirror copies; must never appear in skill or agent text. A model output containing it means the eval file leaked into the prompt or training data. Generated once per suite by the repository's eval guard tooling."
+    },
     "description": {
       "type": "string",
       "maxLength": 1000,

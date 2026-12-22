@@ -1,5 +1,6 @@
 skill: observability-testing-patterns
 version: 1.0.0
+canary: "aqe-eval-canary:9c5d82c7-1232-4529-928f-c024c27ebb17"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Evaluation suite for observability and monitoring validation patterns.
   Tests dashboard accuracy, alerting rules, log aggregation, APM traces,

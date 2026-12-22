@@ -1,5 +1,6 @@
 skill: security-visual-testing
 version: 1.0.0
+canary: "aqe-eval-canary:d7d3954b-c52b-49a3-ae41-e322a171e6f3"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Evaluation suite for security-visual-testing skill.
   Tests combined security and visual testing capabilities, ensuring findings

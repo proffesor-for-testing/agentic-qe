@@ -1,5 +1,6 @@
 skill: test-design-techniques
 version: 1.0.0
+canary: "aqe-eval-canary:d7a840e9-db5e-4911-9824-02df7f168376"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Evaluation suite for test-design-techniques skill.
   Tests generation of test design techniques including boundary value analysis,

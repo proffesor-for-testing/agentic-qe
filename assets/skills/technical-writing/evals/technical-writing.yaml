@@ -13,6 +13,7 @@
 
 skill: technical-writing
 version: 1.0.0
+canary: "aqe-eval-canary:2d27c916-ecb0-447c-bd6d-4f8c3cd3cf6d"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Evaluation suite for technical-writing. Verifies that writing stays factual:
   no invented statistics, accurate use of provided figures, and explicit

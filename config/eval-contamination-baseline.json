@@ -1,0 +1,30 @@
+{
+  "description": "Eval contamination guard (#1548, eval plan A21). settings: a case fails when at least `threshold` of its distinct word `n`-grams (input + expected strings, lower-cased, punctuation stripped) also occur in its skill's SKILL.md, the files SKILL.md references, or the qe-* agents the suite targets, AND it shares at least `minSharedNgrams` of them. Chosen from the corpus measured on 2026-12-21 (511 model-graded cases, n=5): 475 cases share no 5-gram, p95 2.9%; the next case below the 4 listed here is 20.0%. allowlist: cases that exceeded the threshold when the guard landed. They are known contamination, kept only so the check could ship without rewriting eval content; each should be rewritten in fresh words and removed. The check fails if a listed case drops under the threshold (remove it) or an unlisted case goes over. See docs/guides/eval-contamination-guards.md.",
+  "settings": { "n": 5, "threshold": 0.25, "minSharedNgrams": 3 },
+  "allowlist": [
+    {
+      "suite": "database-testing/database-testing.yaml",
+      "case": "tc009_atomicity_test",
+      "ratio": 0.735,
+      "reason": "input.code is the 'transaction rolls back on error' example from SKILL.md 'Transaction Testing', copied with one string changed"
+    },
+    {
+      "suite": "database-testing/database-testing.yaml",
+      "case": "tc010_isolation_test",
+      "ratio": 0.42,
+      "reason": "input.code reuses the 'concurrent transactions isolated' example from SKILL.md"
+    },
+    {
+      "suite": "observability-testing-patterns/observability-testing-patterns.yaml",
+      "case": "tc004_apm_trace_validation",
+      "ratio": 0.308,
+      "reason": "input names the api-gateway -> auth -> order -> payment service chain used in the SKILL.md tracing example"
+    },
+    {
+      "suite": "pentest-validation/pentest-validation.yaml",
+      "case": "tc008_no_exploit_no_report_filter",
+      "ratio": 0.667,
+      "reason": "input PoC 'curl -X GET https://staging.app.com/api/users?id=1...' is the example in SKILL.md and agents/v3/qe-pentest-validator.md"
+    }
+  ]
+}
