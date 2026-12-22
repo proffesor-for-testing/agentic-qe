@@ -11,7 +11,7 @@ last_optimized: 2025-12-03
 dependencies: []
 quick_reference_card: true
 tags: [investigation, evidence-based, code-review, root-cause, deduction]
-trust_tier: 2
+trust_tier: 3
 validation:
   schema_path: schemas/output.json
   validator_path: scripts/validate-config.json

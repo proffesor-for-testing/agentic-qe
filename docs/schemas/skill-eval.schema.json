@@ -4,12 +4,7 @@
   "title": "AQE Skill Evaluation Test Suite Schema",
   "description": "Schema for skill evaluation YAML test suites used in Trust Tier 3 validation. Supports multi-model testing, AQE MCP integration, and ReasoningBank learning.",
   "type": "object",
-  "required": [
-    "skill",
-    "version",
-    "test_cases",
-    "success_criteria"
-  ],
+  "required": ["skill", "version", "test_cases", "success_criteria"],
   "properties": {
     "skill": {
       "type": "string",
@@ -49,9 +44,7 @@
           "gpt-4-turbo"
         ]
       },
-      "default": [
-        "claude-sonnet-5"
-      ],
+      "default": ["claude-sonnet-5"],
       "minItems": 1,
       "uniqueItems": true,
       "description": "Models to run evaluation against for cross-model validation"
@@ -74,16 +67,12 @@
       "properties": {
         "required_tools": {
           "type": "array",
-          "items": {
-            "type": "string"
-          },
+          "items": { "type": "string" },
           "description": "Tools that must be available"
         },
         "environment_variables": {
           "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          },
+          "additionalProperties": { "type": "string" },
           "description": "Environment variables to set"
         },
         "fixtures": {
@@ -91,15 +80,9 @@
           "items": {
             "type": "object",
             "properties": {
-              "name": {
-                "type": "string"
-              },
-              "path": {
-                "type": "string"
-              },
-              "content": {
-                "type": "string"
-              }
+              "name": { "type": "string" },
+              "path": { "type": "string" },
+              "content": { "type": "string" }
             }
           },
           "description": "Test fixtures to create"
@@ -116,9 +99,7 @@
     },
     "success_criteria": {
       "type": "object",
-      "required": [
-        "pass_rate"
-      ],
+      "required": ["pass_rate"],
       "properties": {
         "pass_rate": {
           "type": "number",
@@ -155,32 +136,17 @@
     "metadata": {
       "type": "object",
       "properties": {
-        "author": {
-          "type": "string"
-        },
-        "created": {
-          "type": "string",
-          "format": "date"
-        },
-        "last_updated": {
-          "type": "string",
-          "format": "date"
-        },
-        "coverage_target": {
-          "type": "string"
-        }
+        "author": { "type": "string" },
+        "created": { "type": "string", "format": "date" },
+        "last_updated": { "type": "string", "format": "date" },
+        "coverage_target": { "type": "string" }
       }
     }
   },
   "$defs": {
     "test_case": {
       "type": "object",
-      "required": [
-        "id",
-        "description",
-        "input",
-        "expected_output"
-      ],
+      "required": ["id", "description", "input", "expected_output"],
       "properties": {
         "id": {
           "type": "string",
@@ -197,12 +163,7 @@
         },
         "priority": {
           "type": "string",
-          "enum": [
-            "critical",
-            "high",
-            "medium",
-            "low"
-          ],
+          "enum": ["critical", "high", "medium", "low"],
           "default": "medium",
           "description": "Test priority"
         },
@@ -218,6 +179,11 @@
         "prompt_template": {
           "type": "string",
           "description": "Optional prompt layout for this case, replacing the default (SKILL.md body + case input). Must include {{skill_body}}, which expands to the SKILL.md body followed by the files it references (relative markdown links and backticked relative paths inside the skill directory; .md/.txt/.yaml/.yml/.json), all under one size cap with SKILL.md first. Placeholders: {{skill_name}}, {{skill_body}}, {{description}}, {{prompt}}, {{code}}, {{language}}, {{file_path}}, {{url}}, {{context}}, {{input}} (every input key other than code/prompt/file_path/url/context, sorted by key; objects and arrays as fenced YAML; each value capped at 16,000 characters with a note), {{input.<key>}} (one input value; objects and arrays as YAML; an error if the case has no such key). The default layout (no template) renders all of these."
+        },
+        "negative_control": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true, grading logic inverts: test passes when must_contain items are ABSENT (skill correctly declines irrelevant prompts)"
         },
         "input": {
           "$ref": "#/$defs/test_input"
@@ -253,8 +219,8 @@
         },
         "url": {
           "type": "string",
-          "format": "uri",
-          "description": "URL to analyze"
+          "format": "uri-reference",
+          "description": "URL to analyze: absolute, or relative to the eval file (e.g. a fixture path)"
         },
         "prompt": {
           "type": "string",
@@ -273,11 +239,7 @@
             },
             "environment": {
               "type": "string",
-              "enum": [
-                "development",
-                "staging",
-                "production"
-              ],
+              "enum": ["development", "ci", "staging", "production"],
               "description": "Target environment"
             }
           }
@@ -295,61 +257,37 @@
       "properties": {
         "must_contain": {
           "type": "array",
-          "items": {
-            "type": "string"
-          },
+          "items": { "type": "string" },
           "description": "Strings that must appear in output"
         },
         "must_not_contain": {
           "type": "array",
-          "items": {
-            "type": "string"
-          },
+          "items": { "type": "string" },
           "description": "Strings that must not appear in output"
         },
         "must_match_regex": {
           "type": "array",
-          "items": {
-            "type": "string"
-          },
+          "items": { "type": "string" },
           "description": "Regex patterns output must match"
         },
         "severity_classification": {
           "type": "string",
-          "enum": [
-            "critical",
-            "high",
-            "medium",
-            "low",
-            "info"
-          ],
-          "description": "Expected severity classification"
+          "enum": ["critical", "serious", "high", "medium", "moderate", "low", "minor", "info"],
+          "description": "Expected severity classification. Generic levels (critical, high, medium, low, info) plus the axe-core impact levels (critical, serious, moderate, minor)"
         },
         "finding_count": {
           "type": "object",
           "properties": {
-            "min": {
-              "type": "integer",
-              "minimum": 0
-            },
-            "max": {
-              "type": "integer",
-              "minimum": 0
-            }
+            "min": { "type": "integer", "minimum": 0 },
+            "max": { "type": "integer", "minimum": 0 }
           },
           "description": "Expected range of findings"
         },
         "recommendation_count": {
           "type": "object",
           "properties": {
-            "min": {
-              "type": "integer",
-              "minimum": 0
-            },
-            "max": {
-              "type": "integer",
-              "minimum": 0
-            }
+            "min": { "type": "integer", "minimum": 0 },
+            "max": { "type": "integer", "minimum": 0 }
           },
           "description": "Expected range of recommendations"
         },
@@ -364,15 +302,9 @@
             "properties": {
               "type": {
                 "type": "string",
-                "enum": [
-                  "jsonpath",
-                  "semantic",
-                  "function"
-                ]
+                "enum": ["jsonpath", "semantic", "function"]
               },
-              "expression": {
-                "type": "string"
-              },
+              "expression": { "type": "string" },
               "expected": {}
             }
           },
@@ -413,26 +345,19 @@
           "default": false,
           "description": "Allow partial matches"
         },
+        "adaptive_rubric": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true, dynamically extracts keywords from test prompt (quoted strings, format words, standards) and adds them to must_contain checks"
+        },
         "grading_rubric": {
           "type": "object",
           "properties": {
-            "completeness": {
-              "type": "number",
-              "minimum": 0,
-              "maximum": 1
-            },
-            "accuracy": {
-              "type": "number",
-              "minimum": 0,
-              "maximum": 1
-            },
-            "actionability": {
-              "type": "number",
-              "minimum": 0,
-              "maximum": 1
-            }
+            "completeness": { "type": "number", "minimum": 0, "maximum": 1 },
+            "accuracy": { "type": "number", "minimum": 0, "maximum": 1 },
+            "actionability": { "type": "number", "minimum": 0, "maximum": 1 }
           },
-          "description": "Weighted grading rubric (weights should sum to 1.0)"
+          "description": "Weighted grading rubric (weights should sum to 1.0). Computes sub-scores: completeness (must_contain match ratio), accuracy (1 - violation ratio), actionability (code blocks, steps, recommendations)"
         },
         "oracle": {
           "type": "boolean",
@@ -464,37 +389,32 @@
         "store_patterns": {
           "type": "boolean",
           "default": true,
-          "description": "Store successful patterns via mcp__agentic-qe__memory_store"
+          "description": "Store successful patterns via aqe memory store"
         },
         "query_patterns": {
           "type": "boolean",
           "default": true,
-          "description": "Query existing patterns before running via mcp__agentic-qe__memory_query"
+          "description": "Query existing patterns before running via aqe memory search"
         },
         "track_outcomes": {
           "type": "boolean",
           "default": true,
-          "description": "Track test outcomes via mcp__agentic-qe__test_outcome_track"
+          "description": "Track test outcomes via aqe hooks post-task"
         },
         "share_learning": {
           "type": "boolean",
           "default": true,
-          "description": "Share learning with fleet via mcp__agentic-qe__memory_share"
+          "description": "Share learning with fleet via aqe memory share"
         },
         "update_quality_gate": {
           "type": "boolean",
           "default": true,
-          "description": "Update quality gate metrics via mcp__agentic-qe__quality_assess"
+          "description": "Update quality gate metrics via aqe quality"
         },
         "target_agents": {
           "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "default": [
-            "qe-learning-coordinator",
-            "qe-queen-coordinator"
-          ],
+          "items": { "type": "string" },
+          "default": ["qe-learning-coordinator", "qe-queen-coordinator"],
           "description": "Agent IDs to share learning with"
         }
       }
@@ -568,10 +488,7 @@
     "oracle_config": {
       "type": "object",
       "description": "Oracle-mode evaluation: run the skill's generated test against a reference implementation (must pass) and against operator mutants of it (each surviving mutant is a missed bug). Mutation kill rate is the pass signal. Reuses the qe-arena mutator + node --test runner (ADR-104).",
-      "required": [
-        "module_name",
-        "reference_impl"
-      ],
+      "required": ["module_name", "reference_impl"],
       "properties": {
         "module_name": {
           "type": "string",
@@ -595,10 +512,7 @@
         },
         "extract": {
           "type": "string",
-          "enum": [
-            "raw",
-            "first_code_block"
-          ],
+          "enum": ["raw", "first_code_block"],
           "default": "first_code_block",
           "description": "How to obtain the test source from model output: use it verbatim, or take the first fenced code block"
         }

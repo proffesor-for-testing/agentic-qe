@@ -12,23 +12,24 @@
     "swarm-"
   ],
   "summary": {
-    "tier0": 21,
+    "tier0": 20,
     "tier1": 4,
-    "tier2": 7,
-    "tier3": 54,
+    "tier2": 5,
+    "tier3": 57,
     "total": 86
   },
   "validationStatus": {
     "passing": 0,
     "failing": 0,
-    "unknown": 65,
-    "skipped": 21
+    "unknown": 66,
+    "skipped": 20
   },
   "skillsByTier": {
     "tier3": [
       "a11y-ally",
       "accessibility-testing",
       "api-testing-patterns",
+      "brutal-honesty-review",
       "chaos-engineering-resilience",
       "cicd-pipeline-qe-orchestrator",
       "compatibility-testing",
@@ -70,6 +71,7 @@
       "risk-based-testing",
       "security-testing",
       "security-visual-testing",
+      "sherlock-review",
       "shift-left-testing",
       "shift-right-testing",
       "test-automation-strategy",
@@ -78,16 +80,15 @@
       "test-reporting-analytics",
       "testability-scoring",
       "validation-pipeline",
+      "verification-quality",
       "visual-testing-advanced",
       "wms-testing-patterns"
     ],
     "tier2": [
-      "brutal-honesty-review",
       "bug-reporting-excellence",
       "code-review-quality",
       "qe-iterative-loop",
       "refactoring-patterns",
-      "sherlock-review",
       "tdd-london-chicago"
     ],
     "tier1": [
@@ -116,7 +117,6 @@
       "test-failure-investigator",
       "test-idea-rewriting",
       "test-metrics-dashboard",
-      "verification-quality",
       "xp-practices"
     ]
   },
@@ -222,7 +222,7 @@
       "lastUpdated": "2025-12-02"
     },
     "brutal-honesty-review": {
-      "trustTier": 2,
+      "trustTier": 3,
       "category": "quality-review",
       "priority": "high",
       "validation": {
@@ -1271,7 +1271,7 @@
       "lastUpdated": "2026-01-17"
     },
     "sherlock-review": {
-      "trustTier": 2,
+      "trustTier": 3,
       "category": "quality-review",
       "priority": "high",
       "validation": {
@@ -1585,9 +1585,12 @@
       "file": "validation-pipeline/SKILL.md"
     },
     "verification-quality": {
-      "trustTier": 0,
+      "trustTier": 3,
       "validation": {
-        "status": "skipped"
+        "status": "unknown",
+        "schemaPath": "schemas/output.json",
+        "validatorPath": "scripts/validate-config.json",
+        "evalPath": "evals/verification-quality.yaml"
       },
       "file": "verification-quality/SKILL.md"
     },
