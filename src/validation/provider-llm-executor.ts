@@ -11,7 +11,7 @@
 
 import type { LLMExecutor } from './parallel-eval-runner';
 import { ProviderManager } from '../shared/llm/provider-manager';
-import type { ProviderManagerConfig, LLMProviderType } from '../shared/llm/interfaces';
+import type { ProviderManagerConfig, LLMProviderType, LLMResponse } from '../shared/llm/interfaces';
 import { billingModeForType } from '../shared/llm/billing-modes';
 import {
   loadRouterConfig,
@@ -31,7 +31,7 @@ export class ProviderLLMExecutor implements LLMExecutor {
     prompt: string,
     model: string,
     options?: { timeout?: number }
-  ): Promise<{ output: string; tokensUsed: number; durationMs: number }> {
+  ): Promise<{ output: string; tokensUsed: number; durationMs: number; response: LLMResponse }> {
     const response = await this.manager.generate(prompt, {
       model,
       timeoutMs: options?.timeout,
@@ -41,6 +41,9 @@ export class ProviderLLMExecutor implements LLMExecutor {
       output: response.content,
       tokensUsed: response.usage.totalTokens,
       durationMs: response.latencyMs,
+      // Full response for the eval run record (#1549): served model, cache
+      // tokens, cost, host metadata.
+      response,
     };
   }
 }

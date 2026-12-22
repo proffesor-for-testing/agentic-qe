@@ -1,0 +1,8 @@
+{"type":"thread.started","thread_id":"01a2ffff-0000-7000-8000-00000000c0de"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"reasoning","text":"Checking the form markup."}}
+{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"cat form.html","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"cat form.html","aggregated_output":"<img src=x>","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_2","type":"mcp_tool_call","server":"agentic-qe","tool":"fleet_status","status":"completed"}}
+{"type":"item.completed","item":{"id":"item_3","type":"agent_message","text":"Fixture answer: missing alt text (WCAG 1.1.1).","phase":"final_answer"}}
+{"type":"turn.completed","usage":{"input_tokens":21450,"cached_input_tokens":19200,"cache_write_input_tokens":0,"output_tokens":388,"reasoning_output_tokens":0}}

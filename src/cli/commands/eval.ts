@@ -26,6 +26,11 @@ import {
   type LLMExecutor,
 } from '../../validation/parallel-eval-runner.js';
 import { resolveEvalExecutor } from '../../validation/provider-llm-executor.js';
+import {
+  createEvalRunRecordWriter,
+  summarizeRunRecords,
+  type RunRecordWriter,
+} from '../../validation/eval-run-record-writer.js';
 import type { ProviderManager } from '../../shared/llm/provider-manager.js';
 import { DEFAULT_SONNET_MODEL } from '../../shared/llm/model-registry.js';
 import {
@@ -59,6 +64,8 @@ interface EvalCommandOptions {
   verbose: boolean;
   /** Issue #557 follow-up: use canned MockLLMExecutor (offline; not real results). */
   mock?: boolean;
+  /** #1549: root of eval-results/<suite>/<served-model>/<sha>.jsonl */
+  resultsDir?: string;
 }
 
 interface RunAllOptions {
@@ -69,6 +76,8 @@ interface RunAllOptions {
   output: string;
   verbose: boolean;
   mock?: boolean;
+  /** #1549: root of eval-results/<suite>/<served-model>/<sha>.jsonl */
+  resultsDir?: string;
 }
 
 interface ReportOptions {
@@ -397,6 +406,15 @@ async function initializeRunner(): Promise<{
   return { runner, learner, reasoningBank };
 }
 
+/** #1549: default root for eval run records (JSONL, one line per trial). */
+const DEFAULT_RESULTS_DIR = 'eval-results';
+
+function printRunRecords(writer: RunRecordWriter): void {
+  for (const line of summarizeRunRecords(writer)) {
+    console.log(line.startsWith('Run record NOT') ? chalk.red(line) : chalk.gray(line));
+  }
+}
+
 async function handleRunCommand(options: EvalCommandOptions): Promise<void> {
   console.log(chalk.bold('\nAQE Parallel Eval Runner'));
   console.log(chalk.dim('ADR-056 Phase 5: Worker Pool Pattern\n'));
@@ -431,6 +449,8 @@ async function handleRunCommand(options: EvalCommandOptions): Promise<void> {
   // is configured nor --mock is passed, fail loudly rather than fabricate.
   let executor: LLMExecutor | undefined;
   let evalManager: ProviderManager | undefined;
+  // #1549: one JSONL run record per real trial (never for --mock output).
+  let runRecords: RunRecordWriter | undefined;
   if (options.mock) {
     console.log(
       chalk.yellow.bold(
@@ -446,6 +466,11 @@ async function handleRunCommand(options: EvalCommandOptions): Promise<void> {
     }
     executor = resolved.executor;
     evalManager = resolved.manager;
+    runRecords = createEvalRunRecordWriter({
+      resultsDir: options.resultsDir ?? DEFAULT_RESULTS_DIR,
+      host: resolved.executor.providerType,
+      billingMode: resolved.billingMode ?? null,
+    });
     const modeLabel =
       resolved.billingMode === 'subscription'
         ? chalk.green('subscription (no per-token charge)')
@@ -483,6 +508,10 @@ async function handleRunCommand(options: EvalCommandOptions): Promise<void> {
     if (options.verbose) {
       customRunner.onProgress(displayProgress);
     }
+    if (runRecords) {
+      const writer = runRecords;
+      customRunner.onTrial((trial) => writer.write(trial));
+    }
 
     console.log(chalk.cyan(`Running eval suite: ${options.skill}`));
     console.log(chalk.cyan(`Model: ${options.model}`));
@@ -506,6 +535,7 @@ async function handleRunCommand(options: EvalCommandOptions): Promise<void> {
 
     // Display results
     console.log(formatResult(result));
+    if (runRecords) printRunRecords(runRecords);
 
     // Write output file if specified
     if (options.output) {
@@ -529,6 +559,8 @@ async function handleRunAllCommand(options: RunAllOptions): Promise<void> {
   // Issue #557 follow-up: real executor by default; --mock is offline-only.
   let executor: LLMExecutor | undefined;
   let evalManager: ProviderManager | undefined;
+  // #1549: one JSONL run record per real trial (never for --mock output).
+  let runRecords: RunRecordWriter | undefined;
   if (options.mock) {
     console.log(
       chalk.yellow.bold(
@@ -544,6 +576,11 @@ async function handleRunAllCommand(options: RunAllOptions): Promise<void> {
     }
     executor = resolved.executor;
     evalManager = resolved.manager;
+    runRecords = createEvalRunRecordWriter({
+      resultsDir: options.resultsDir ?? DEFAULT_RESULTS_DIR,
+      host: resolved.executor.providerType,
+      billingMode: resolved.billingMode ?? null,
+    });
     console.log(`  LLM provider: ${chalk.cyan(resolved.providerType)}  billing: ${resolved.billingMode}`);
   }
 
@@ -572,6 +609,10 @@ async function handleRunAllCommand(options: RunAllOptions): Promise<void> {
     };
 
     const customRunner = createParallelEvalRunner(learner, config, executor);
+    if (runRecords) {
+      const writer = runRecords;
+      customRunner.onTrial((trial) => writer.write(trial));
+    }
 
     // Run all evals
     const results = await customRunner.runMultipleEvalsParallel(skills, models);
@@ -603,6 +644,7 @@ async function handleRunAllCommand(options: RunAllOptions): Promise<void> {
     console.log(
       `Total: ${chalk.green(totalPassed)} passed, ${chalk.red(totalFailed)} failed`
     );
+    if (runRecords) printRunRecords(runRecords);
 
     // Write report if output specified
     if (options.output) {
@@ -792,6 +834,11 @@ export function createEvalCommand(): Command {
       'Use canned responses instead of real model calls (offline testing only — results are NOT valid eval evidence)',
       false
     )
+    .option(
+      '--results-dir <dir>',
+      'Where to write per-trial run records (<dir>/<suite>/<served-model>/<sha>.jsonl); not written with --mock',
+      'eval-results'
+    )
     .action(async (opts) => {
       applyMaxBudget(opts.maxBudgetUsd);
       await handleRunCommand({
@@ -805,6 +852,7 @@ export function createEvalCommand(): Command {
         output: opts.output,
         verbose: opts.verbose,
         mock: opts.mock === true,
+        resultsDir: opts.resultsDir,
       });
     });
 
@@ -837,6 +885,11 @@ export function createEvalCommand(): Command {
       'Use canned responses instead of real model calls (offline testing only — results are NOT valid eval evidence)',
       false
     )
+    .option(
+      '--results-dir <dir>',
+      'Where to write per-trial run records (<dir>/<suite>/<served-model>/<sha>.jsonl); not written with --mock',
+      'eval-results'
+    )
     .action(async (opts) => {
       applyMaxBudget(opts.maxBudgetUsd);
       await handleRunAllCommand({
@@ -847,6 +900,7 @@ export function createEvalCommand(): Command {
         output: opts.output,
         verbose: opts.verbose,
         mock: opts.mock === true,
+        resultsDir: opts.resultsDir,
       });
     });
 

@@ -155,6 +155,50 @@ export interface LLMResponse {
   cached: boolean;
   /** Request ID for tracing */
   requestId: string;
+  /**
+   * Evidence reported by a CLI host (claude-code, codex) beyond the common
+   * fields (#1550). Absent for providers that don't run through a host CLI.
+   */
+  host?: HostRunMetadata;
+}
+
+/** A tool call the host reported for one request (#1550). */
+export interface HostToolCall {
+  /** Tool or item kind, e.g. `command_execution`, `mcp:server/tool`. */
+  name: string;
+  /** Host-reported status, when given (e.g. `completed`, `failed`). */
+  status?: string;
+  /** Short description of the call (command line, query), when given. */
+  detail?: string;
+}
+
+/**
+ * What a CLI host told us about a request (#1550). Every nullable field has a
+ * matching `*Note` saying why it is missing; nothing here is a placeholder.
+ */
+export interface HostRunMetadata {
+  /** Model the host says served the request, or null when it didn't say. */
+  servedModel: string | null;
+  /** Where `servedModel` came from. */
+  servedModelSource: 'host-output' | 'host-session-log' | 'unavailable';
+  servedModelNote?: string;
+  /** API-equivalent cost the host reports (not billed on subscription). */
+  shadowCostUsd: number | null;
+  shadowCostNote?: string;
+  /** Whether token counts were reported by the host or estimated locally. */
+  tokensSource: 'host-output' | 'estimated';
+  /** Raw token counts as the host reported them; null when not reported. */
+  inputTokens: number | null;
+  outputTokens: number | null;
+  cacheReadTokens: number | null;
+  cacheWriteTokens: number | null;
+  /** Explains any null token count, or that the counts are an estimate. */
+  tokensNote?: string;
+  /** Tool calls the host reported; null when the output format has none. */
+  toolCalls: HostToolCall[] | null;
+  toolCallsNote?: string;
+  /** Host session/thread id, when given. */
+  sessionId?: string;
 }
 
 /**

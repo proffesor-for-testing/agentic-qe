@@ -1,0 +1,48 @@
+{
+  "type": "result",
+  "subtype": "success",
+  "is_error": false,
+  "api_error_status": null,
+  "duration_ms": 8123,
+  "duration_api_ms": 8010,
+  "num_turns": 1,
+  "result": "Fixture answer: the form fails WCAG 1.1.1 because the image has no alt text. Remediation: add alt text.",
+  "stop_reason": "end_turn",
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "total_cost_usd": 0.0421337,
+  "usage": {
+    "input_tokens": 3,
+    "cache_creation_input_tokens": 5120,
+    "cache_read_input_tokens": 640,
+    "output_tokens": 812,
+    "output_tokens_details": { "thinking_tokens": 0 },
+    "server_tool_use": { "web_search_requests": 0, "web_fetch_requests": 0 },
+    "service_tier": "standard",
+    "cache_creation": { "ephemeral_1h_input_tokens": 5120, "ephemeral_5m_input_tokens": 0 }
+  },
+  "modelUsage": {
+    "claude-haiku-5-5": {
+      "inputTokens": 40,
+      "outputTokens": 12,
+      "cacheReadInputTokens": 0,
+      "cacheCreationInputTokens": 0,
+      "costUSD": 0.0001,
+      "canonicalModel": "claude-haiku-5-5",
+      "provider": "firstParty",
+      "costBasis": "list"
+    },
+    "claude-sonnet-5-5": {
+      "inputTokens": 3,
+      "outputTokens": 812,
+      "cacheReadInputTokens": 640,
+      "cacheCreationInputTokens": 5120,
+      "costUSD": 0.0420337,
+      "canonicalModel": "claude-sonnet-5-5",
+      "provider": "firstParty",
+      "costBasis": "list"
+    }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "uuid": "00000000-0000-4000-8000-000000000002"
+}

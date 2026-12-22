@@ -33,10 +33,10 @@ import {
   EmbeddingResponse,
   CompletionResponse,
   HealthCheckResult,
-  TokenUsage,
   createLLMError,
 } from '../interfaces';
 import { TokenMetricsCollector } from '../../../learning/token-tracker.js';
+import { buildCodexResult, parseCodexExecEvents, readCodexSession } from './codex-exec-output';
 
 export type { CodexConfig };
 
@@ -120,15 +120,16 @@ export class CodexProvider implements LLMProvider {
     const requestId = `codex-${++this.requestId}-${Date.now()}`;
     const { prompt } = this.flatten(input, options?.systemPrompt);
 
-    // `codex exec` is agentic; keep it read-only and non-interactive. We capture
-    // just the final assistant message via -o <file> to avoid parsing the noisy
-    // JSONL event stream.
+    // `codex exec` is agentic; keep it read-only and non-interactive. The final
+    // assistant message comes from -o <file>; --json puts the event stream on
+    // stdout so usage, tool calls and the thread id can be read (#1550).
     const tmp = mkdtempSync(join(tmpdir(), 'aqe-codex-'));
     const outFile = join(tmp, 'last-message.txt');
     const args = [
       'exec',
       '--skip-git-repo-check',
       '--sandbox', 'read-only',
+      '--json',
       '-o', outFile,
     ];
     if (model && model !== CODEX_DEFAULT_MODEL) {
@@ -139,7 +140,7 @@ export class CodexProvider implements LLMProvider {
     const timeoutMs = options?.timeoutMs ?? this.config.timeoutMs ?? 180000;
 
     try {
-      const { code, stderr } = await this.withConcurrency(() =>
+      const { code, stdout, stderr } = await this.withConcurrency(() =>
         this.runProcess(args, prompt, undefined, timeoutMs)
       );
       const latencyMs = Date.now() - start;
@@ -155,17 +156,21 @@ export class CodexProvider implements LLMProvider {
         throw this.classifyError(stderr || `codex exited with code ${code}`, model);
       }
 
-      // Subscription: no per-token receipt. Estimate usage from text length for
-      // visibility only (≈4 chars/token); marginal monetary cost is $0.
-      const promptTokens = Math.ceil(prompt.length / 4);
-      const completionTokens = Math.ceil(content.length / 4);
-      const usage: TokenUsage = {
-        promptTokens,
-        completionTokens,
-        totalTokens: promptTokens + completionTokens,
-        cacheCreationTokens: 0,
-        cacheReadTokens: 0,
-      };
+      // Usage and tool calls from the --json events; the served model from the
+      // session log Codex writes for the thread. Falls back to a labelled
+      // ~4 chars/token estimate only when the host reported no usage at all.
+      const events = parseCodexExecEvents(stdout);
+      const session = events.threadId
+        ? readCodexSession(events.threadId, [new Date(start), new Date()])
+        : null;
+      const requested = model && model !== CODEX_DEFAULT_MODEL ? model : null;
+      const { usage, model: reportedModel, host } = buildCodexResult(
+        events,
+        session,
+        requested,
+        prompt,
+        content
+      );
 
       TokenMetricsCollector.recordTokenUsage(
         requestId,
@@ -182,7 +187,7 @@ export class CodexProvider implements LLMProvider {
 
       return {
         content,
-        model: model === CODEX_DEFAULT_MODEL ? 'codex-default' : model,
+        model: reportedModel,
         provider: 'codex',
         usage,
         // Subscription billing: marginal cost is $0 and we know it authoritatively.
@@ -191,6 +196,7 @@ export class CodexProvider implements LLMProvider {
         finishReason: 'stop',
         cached: false,
         requestId,
+        host,
       };
     } finally {
       rmSync(tmp, { recursive: true, force: true });
