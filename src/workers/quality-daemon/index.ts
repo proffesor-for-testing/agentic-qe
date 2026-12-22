@@ -71,7 +71,10 @@ export interface QualityDaemonStatus {
   readonly ciHealth: number | null;
   /** Why `ciHealth` is null; undefined when it is a measured score. */
   readonly ciHealthReason: string | undefined;
-  readonly coverageHealth: number;
+  /** 0-100, or null when coverage health is unknown (not measured yet, no metric collected). */
+  readonly coverageHealth: number | null;
+  /** Why `coverageHealth` is null; undefined when it is a measured score. */
+  readonly coverageHealthReason: string | undefined;
   readonly lastCICheck: number | undefined;
   readonly lastCoverageCheck: number | undefined;
 }
@@ -97,7 +100,9 @@ export class QualityDaemon {
   private _suggestionsGenerated = 0;
   private _ciHealth: number | null = null;
   private _ciHealthReason: string | undefined = 'not checked yet';
-  private _coverageHealth = 100;
+  // #1624: nothing is measured until the first coverage snapshot; unknown, not 100.
+  private _coverageHealth: number | null = null;
+  private _coverageHealthReason: string | undefined = 'not measured yet';
   private _lastCICheck: number | undefined;
   private _lastCoverageCheck: number | undefined;
   private _memory: WorkerMemory | undefined;
@@ -192,6 +197,7 @@ export class QualityDaemon {
       ciHealth: this._ciHealth,
       ciHealthReason: this._ciHealthReason,
       coverageHealth: this._coverageHealth,
+      coverageHealthReason: this._coverageHealthReason,
       lastCICheck: this._lastCICheck,
       lastCoverageCheck: this._lastCoverageCheck,
     };
@@ -447,7 +453,14 @@ export class QualityDaemon {
           const collected = [snapshot.overall.line, snapshot.overall.branch,
             snapshot.overall.function, snapshot.overall.statement]
             .filter((v): v is number => typeof v === 'number');
-          this._coverageHealth = Math.round(collected.reduce((a, v) => a + v, 0) / collected.length);
+          // #1624: a snapshot with no collected metric is still unknown, not NaN.
+          if (collected.length > 0) {
+            this._coverageHealth = Math.round(collected.reduce((a, v) => a + v, 0) / collected.length);
+            this._coverageHealthReason = undefined;
+          } else {
+            this._coverageHealth = null;
+            this._coverageHealthReason = 'no coverage metric collected';
+          }
           this._lastCoverageCheck = now;
         }
       } catch {

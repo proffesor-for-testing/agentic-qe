@@ -98,7 +98,10 @@ describe.skipIf(!existsSync(bundle) && !process.env.CI)('MCP task_submit domain 
 
   it('still accepts a known target domain', async () => {
     const result = await call('task_submit', { type: 'analyze-coverage', priority: 'p3', targetDomains: ['coverage-analysis'] });
-    expect(result.success, JSON.stringify(result)).toBe(true);
-    expect(result.data.assignedDomain).toBe('coverage-analysis');
+    // The domain accepted and ran the task. #1684: with no payload the task
+    // fails at once, so the call reports success: false with the task in data.
+    expect(result.data?.assignedDomain, JSON.stringify(result)).toBe('coverage-analysis');
+    expect(String(result.error ?? '')).not.toContain('Unknown domain');
+    expect(result.success).toBe(result.data.status !== 'failed');
   }, 60000);
 });

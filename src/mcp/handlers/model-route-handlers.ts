@@ -65,6 +65,11 @@ export interface ModelRouteResult {
 export async function handleModelRoute(
   params: ModelRouteParams
 ): Promise<ToolResult<ModelRouteResult>> {
+  // #1683: name the missing task instead of failing inside domain inference.
+  if (typeof params?.task !== 'string' || params.task.trim() === '') {
+    return { success: false, error: "Invalid model_route params: 'task' is required (non-empty string)" };
+  }
+
   try {
     const router = await getTaskRouter();
 

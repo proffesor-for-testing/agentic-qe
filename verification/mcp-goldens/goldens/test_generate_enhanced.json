@@ -149,7 +149,10 @@
         "outcome": "tool-error",
         "payload": {
           "success": false,
-          "error": "The \"data\" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received type number (12345)"
+          "error": "Failed to generate tests: sourceCode must be a string.",
+          "data": {
+            "callerError": true
+          }
         }
       }
     }

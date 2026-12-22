@@ -50,9 +50,10 @@
       },
       "compare": "exact",
       "response": {
-        "outcome": "success",
+        "outcome": "tool-error",
         "payload": {
-          "success": true,
+          "success": false,
+          "error": "Invalid generate-tests payload: missing sourceFiles",
           "data": {
             "taskId": "<id>",
             "type": "generate-tests",

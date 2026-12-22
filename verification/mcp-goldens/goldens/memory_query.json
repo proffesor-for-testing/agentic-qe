@@ -65,7 +65,7 @@
         "outcome": "tool-error",
         "payload": {
           "success": false,
-          "error": "Failed to query memory: a.includes is not a function"
+          "error": "Invalid memory_query params: 'pattern' must be a string"
         }
       }
     }

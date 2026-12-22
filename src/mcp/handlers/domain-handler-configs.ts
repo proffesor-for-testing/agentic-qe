@@ -423,6 +423,12 @@ export const testGenerateConfig: DomainHandlerConfig<TestGenerateParams, TestGen
   includeCodeContext: (params) => params.sourceCode,
 
   mapToPayload: (params, routingResult) => {
+    // #1683: a non-string sourceCode is the caller's error, named here rather
+    // than surfacing as a Node fs error when the domain writes it to disk.
+    if (params.sourceCode !== undefined && typeof params.sourceCode !== 'string') {
+      throw new CallerInputError('sourceCode must be a string.');
+    }
+
     // Issue #474: validate language and pick the matching framework instead of
     // silently emitting vitest JS for anything we don't recognize.
     const language = normalizeLanguage(params.language);
@@ -591,22 +597,30 @@ export const testExecuteConfig: DomainHandlerConfig<TestExecuteParams, TestExecu
   buildTaskDescription: (params) =>
     `Execute ${params.testFiles?.length || 0} test files with ${params.parallel !== false ? 'parallel' : 'sequential'} execution`,
 
-  mapToPayload: (params, routingResult) => ({
-    testFiles: params.testFiles || [],
-    testSuites: params.testSuites || [],
-    parallel: params.parallel !== false,
-    parallelism: params.parallelism || 4,
-    // #1170: the same default as `aqe test execute`.
-    retryCount: params.retryCount ?? DEFAULT_TEST_RETRY_COUNT,
-    timeout: params.timeout || 60000,
-    collectCoverage: params.collectCoverage || false,
-    reportFormat: params.reportFormat || 'json',
-    routingTier: routingResult?.decision.tier,
-    useAgentBooster: routingResult?.useAgentBooster,
-    compiledContext: routingResult?.compiledContext,
-    // #1247: validated by the execute-tests handler before any runner starts.
-    ...(params.projectRoot !== undefined ? { projectRoot: params.projectRoot } : {}),
-  }),
+  mapToPayload: (params, routingResult) => {
+    // #1683: a testFiles value that is not a list of paths is the caller's
+    // error, named here rather than surfacing as a JavaScript error.
+    if (params.testFiles !== undefined && (!Array.isArray(params.testFiles)
+      || params.testFiles.some((f) => typeof f !== 'string'))) {
+      throw new CallerInputError('testFiles must be an array of test file paths.');
+    }
+    return {
+      testFiles: params.testFiles || [],
+      testSuites: params.testSuites || [],
+      parallel: params.parallel !== false,
+      parallelism: params.parallelism || 4,
+      // #1170: the same default as `aqe test execute`.
+      retryCount: params.retryCount ?? DEFAULT_TEST_RETRY_COUNT,
+      timeout: params.timeout || 60000,
+      collectCoverage: params.collectCoverage || false,
+      reportFormat: params.reportFormat || 'json',
+      routingTier: routingResult?.decision.tier,
+      useAgentBooster: routingResult?.useAgentBooster,
+      compiledContext: routingResult?.compiledContext,
+      // #1247: validated by the execute-tests handler before any runner starts.
+      ...(params.projectRoot !== undefined ? { projectRoot: params.projectRoot } : {}),
+    };
+  },
 
   calculateTimeout: (params) => params.timeout || 300000,
 
@@ -1117,6 +1131,12 @@ export const contractValidateConfig: DomainHandlerConfig<ContractValidateParams,
     duration,
     savedFiles,
   }),
+
+  // #1684: a contract that could not be read (missing path or file) was never
+  // validated: the call fails with that error instead of success: true.
+  callerFailure: (data) => data.contractUnreadable === true
+    ? (typeof data.error === 'string' ? data.error : 'The contract file could not be read.')
+    : undefined,
 };
 
 // ============================================================================

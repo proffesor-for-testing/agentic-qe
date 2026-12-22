@@ -100,7 +100,7 @@ describe('advisor_consult npx fallback on win32 (#1528)', () => {
 
   it('runs npm\'s npx-cli.js with node, no shell, pinned to its own version, cwd exe search off', async () => {
     state.npxCliPresent = true;
-    expect(await consult({ provider: 'claude', model: 'meta-llama/llama-3.1-8b-instruct:free' })).toEqual({ advice: 'ok' });
+    expect(await consult({ provider: 'claude', model: 'meta-llama/llama-3.1-8b-instruct:free' })).toEqual({ success: true, advice: 'ok' });
     expect(state.calls).toHaveLength(1);
     const [call] = state.calls;
     expect(call.command).toBe(process.execPath);
@@ -113,7 +113,7 @@ describe('advisor_consult npx fallback on win32 (#1528)', () => {
 
   it('falls back to the absolute npx.cmd from PATH, quoted, with shell:true, when npx-cli.js is missing', async () => {
     state.npxCliPresent = false;
-    expect(await consult({ provider: 'openrouter', model: 'anthropic/claude-sonnet-4' })).toEqual({ advice: 'ok' });
+    expect(await consult({ provider: 'openrouter', model: 'anthropic/claude-sonnet-4' })).toEqual({ success: true, advice: 'ok' });
     expect(state.calls).toHaveLength(1);
     const [call] = state.calls;
     expect(call.opts.shell).toBe(true);

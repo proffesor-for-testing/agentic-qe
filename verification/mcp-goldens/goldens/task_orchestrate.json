@@ -97,7 +97,7 @@
         "outcome": "tool-error",
         "payload": {
           "success": false,
-          "error": "Failed to orchestrate task: Cannot read properties of undefined (reading 'toLowerCase')"
+          "error": "Invalid task_orchestrate params: 'task' is required (a string description)"
         }
       }
     }

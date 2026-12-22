@@ -160,7 +160,7 @@
         {
           "cli": "measured",
           "mcp": "data.measured",
-          "value": null
+          "value": false
         },
         {
           "cli": "lineCoverage",

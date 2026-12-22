@@ -27,9 +27,10 @@
       },
       "compare": "exact",
       "response": {
-        "outcome": "success",
+        "outcome": "tool-error",
         "payload": {
-          "success": true,
+          "success": false,
+          "error": "Could not read or parse contract file: Cannot read contracts/missing.json: not-found",
           "data": {
             "taskId": "<id>",
             "status": "completed",
@@ -40,7 +41,8 @@
             "duration": "<duration>",
             "savedFiles": "<ignored>",
             "resultsSaved": true,
-            "resultsNote": "Saved 1 result file(s) under .agentic-qe/results/; see savedFiles. Pass saveResults: false to skip."
+            "resultsNote": "Saved 1 result file(s) under .agentic-qe/results/; see savedFiles. Pass saveResults: false to skip.",
+            "callerError": true
           }
         }
       }

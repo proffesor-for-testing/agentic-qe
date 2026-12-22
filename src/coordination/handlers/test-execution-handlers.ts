@@ -9,7 +9,7 @@ import { v4 as uuidv4 } from 'uuid';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { ok, err, type Result } from '../../shared/types';
-import { toError } from '../../shared/error-utils.js';
+import { CallerInputError, toError } from '../../shared/error-utils.js';
 import type { TaskHandlerContext } from './handler-types';
 import { capDiagnostics, getTestRunnerExecutionError, TestRunnerExecutionError } from '../../shared/test-runner-verdict.js';
 import { createVitestJsonReport } from '../../shared/vitest-json-report.js';
@@ -207,6 +207,16 @@ export function registerTestExecutionHandlers(ctx: TaskHandlerContext): void {
       aiEnhancement?: boolean;
     };
 
+    // #1683: a malformed payload (e.g. from task_submit) is the caller's error,
+    // named here rather than surfacing as a Node fs or JavaScript error.
+    if (payload.sourceCode !== undefined && typeof payload.sourceCode !== 'string') {
+      return err(new CallerInputError('Invalid generate-tests payload: sourceCode must be a string.'));
+    }
+    if (payload.sourceFiles !== undefined && (!Array.isArray(payload.sourceFiles)
+      || payload.sourceFiles.some((f) => typeof f !== 'string'))) {
+      return err(new CallerInputError('Invalid generate-tests payload: sourceFiles must be an array of file paths.'));
+    }
+
     try {
       // #567: honor the tool's documented `aiEnhancement` knob (default true).
       const generator = await ctx.getTestGenerator(payload.aiEnhancement !== false);
@@ -387,6 +397,11 @@ export function registerTestExecutionHandlers(ctx: TaskHandlerContext): void {
 
     try {
       const requestedFiles = payload.testFiles || [];
+
+      // #1683: a testFiles value that is not a list of paths is the caller's error.
+      if (!Array.isArray(requestedFiles) || requestedFiles.some((file) => typeof file !== 'string')) {
+        return err(new CallerInputError('Invalid execute-tests payload: testFiles must be an array of test file paths.'));
+      }
 
       if (requestedFiles.length === 0) {
         return err(new TestRunnerExecutionError('No test files specified. Provide testFiles array with paths to test files.'));

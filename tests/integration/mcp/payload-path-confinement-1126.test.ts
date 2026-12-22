@@ -52,7 +52,10 @@ describe.skipIf(!existsSync(bundle) && !process.env.CI)('MCP handlers read only 
   /** Submit a task and wait for its terminal state. */
   async function submit(type: string, domain: string, payload: Record<string, unknown>): Promise<{ status: string; error?: string }> {
     const submitted = await call('task_submit', { type, targetDomains: [domain], payload });
-    expect(submitted.success, JSON.stringify(submitted)).toBe(true);
+    // #1684: a task that fails before task_submit returns is success: false
+    // with the task in data; it is still a submitted task to poll.
+    expect(submitted.data?.taskId, JSON.stringify(submitted)).toBeTruthy();
+    expect(submitted.success).toBe(submitted.data.status !== 'failed');
     const deadline = Date.now() + 60000;
     while (Date.now() < deadline) {
       const s = await call('task_status', { taskId: submitted.data.taskId, detailed: true });

@@ -108,10 +108,6 @@
                 "value": "provider"
               }
             ]
-          },
-          "knownFailure": {
-            "category": "error-shape",
-            "reason": "error responses have no boolean 'success' field ({error, exit_code}), unlike every other tool"
           }
         },
         {
@@ -127,10 +123,6 @@
                 "value": "agent"
               }
             ]
-          },
-          "knownFailure": {
-            "category": "error-shape",
-            "reason": "error responses have no boolean 'success' field, unlike every other tool"
           }
         }
       ]
@@ -543,11 +535,7 @@
               "path": "data.savedFiles",
               "why": "list of saved result files; names carry a time stamp and random suffix (normalized) and the count is asserted separately"
             }
-          ],
-          "knownFailure": {
-            "category": "error-shape",
-            "reason": "a missing contract file returns success: true, status 'completed' with the read error buried in data.error"
-          }
+          ]
         },
         {
           "name": "bad-input",
@@ -645,11 +633,7 @@
               "cli": "lineCoverage",
               "mcp": "data.lineCoverage"
             }
-          ],
-          "knownFailure": {
-            "category": "cli-mcp-parity",
-            "reason": "`aqe coverage src -F json` prints no JSON on an empty project (stdout empty, 'No source files found' on stderr, exit 0) while MCP returns a structured no-data result"
-          }
+          ]
         }
       ]
     },
@@ -1198,10 +1182,6 @@
                 "why": "a caller error must name the bad parameter, not a JavaScript/SQL internal"
               }
             ]
-          },
-          "knownFailure": {
-            "category": "error-shape",
-            "reason": "bad input surfaces a raw internal error (a.includes is not a function) instead of a caller error naming the parameter"
           }
         }
       ],
@@ -1384,10 +1364,6 @@
                 "why": "a caller error must name the bad parameter, not a JavaScript/SQL internal"
               }
             ]
-          },
-          "knownFailure": {
-            "category": "error-shape",
-            "reason": "bad input surfaces a raw internal error (SQLite: NOT NULL constraint failed: kv_store.value) instead of a caller error naming the parameter"
           }
         }
       ]
@@ -1575,10 +1551,6 @@
                 "why": "a caller error must name the bad parameter, not a JavaScript/SQL internal"
               }
             ]
-          },
-          "knownFailure": {
-            "category": "error-shape",
-            "reason": "bad input surfaces a raw internal error (Cannot read properties of undefined (reading 'toLowerCase')) instead of a caller error naming the parameter"
           }
         }
       ]
@@ -3477,10 +3449,6 @@
                 "why": "a caller error must name the bad parameter, not a JavaScript/SQL internal"
               }
             ]
-          },
-          "knownFailure": {
-            "category": "error-shape",
-            "reason": "bad input surfaces a raw internal error (Cannot read properties of undefined (reading 'toLowerCase')) instead of a caller error naming the parameter"
           }
         }
       ]
@@ -3547,10 +3515,6 @@
                 "why": "the task failed validation synchronously; a failed task must not be reported as success"
               }
             ]
-          },
-          "knownFailure": {
-            "category": "error-shape",
-            "reason": "a task that failed synchronously (status 'failed', 'Invalid generate-tests payload') is returned with success: true"
           }
         },
         {
@@ -3824,10 +3788,6 @@
                 "why": "a caller error must name the bad parameter, not a JavaScript/SQL internal"
               }
             ]
-          },
-          "knownFailure": {
-            "category": "error-shape",
-            "reason": "bad input surfaces a raw internal error (r.some is not a function) instead of a caller error naming the parameter"
           }
         }
       ]
@@ -3867,10 +3827,6 @@
                 "why": "a caller error must name the bad parameter, not a JavaScript/SQL internal"
               }
             ]
-          },
-          "knownFailure": {
-            "category": "error-shape",
-            "reason": "bad input surfaces a raw internal error (Node fs: The \"data\" argument must be of type string ...) instead of a caller error naming the parameter"
           }
         }
       ]

@@ -178,7 +178,7 @@ Examples:
 
       console.log(chalk.bold('\n  Health'));
       console.log(`    CI:        ${formatCIHealth(s)}`);
-      console.log(`    Coverage:  ${healthColor(s.coverageHealth)}${s.coverageHealth}%${chalk.reset('')}`);
+      console.log(`    Coverage:  ${formatCoverageHealth(s)}`);
 
       console.log(chalk.bold('\n  Activity'));
       console.log(`    Commits:   ${s.commitsAnalyzed}`);
@@ -264,6 +264,17 @@ export function formatCIHealth(s: Pick<QualityDaemonStatus, 'ciHealth' | 'ciHeal
     return chalk.yellow(`unknown (${s.ciHealthReason ?? 'not checked yet'})`);
   }
   return `${healthColor(s.ciHealth)}${s.ciHealth}%${chalk.reset('')}`;
+}
+
+/**
+ * Coverage health for `aqe daemon status`. An unknown score (#1624) is shown
+ * as unknown with its reason, never as a percentage.
+ */
+export function formatCoverageHealth(s: Pick<QualityDaemonStatus, 'coverageHealth' | 'coverageHealthReason'>): string {
+  if (s.coverageHealth === null) {
+    return chalk.yellow(`unknown (${s.coverageHealthReason ?? 'not measured yet'})`);
+  }
+  return `${healthColor(s.coverageHealth)}${s.coverageHealth}%${chalk.reset('')}`;
 }
 
 function healthColor(score: number): string {

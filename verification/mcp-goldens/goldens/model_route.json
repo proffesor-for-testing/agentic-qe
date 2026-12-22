@@ -90,7 +90,7 @@
         "outcome": "tool-error",
         "payload": {
           "success": false,
-          "error": "Failed to route task: Cannot read properties of undefined (reading 'toLowerCase')"
+          "error": "Invalid model_route params: 'task' is required (non-empty string)"
         }
       }
     }

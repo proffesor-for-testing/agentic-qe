@@ -314,3 +314,37 @@ export function parseCliJsonError(err: unknown): Record<string, unknown> | undef
   }
   return undefined;
 }
+
+/**
+ * #1684: the MCP envelope for an advisor_consult result. Every MCP tool answers
+ * with a boolean `success`; the advisor's CLI JSON has none. The CLI's own
+ * fields (advice, model, ..., or error and exit_code) are kept as they are and
+ * `success` is added: false when the object carries an `error` string.
+ */
+export function withAdvisorSuccessFlag(result: Record<string, unknown>): Record<string, unknown> {
+  if (typeof result.success === 'boolean') return result;
+  return { success: typeof result.error !== 'string', ...result };
+}
+
+/** An advisor_consult failure in the MCP envelope: `{ success: false, error }`. */
+export function advisorError(error: string): { success: false; error: string } {
+  return { success: false, error };
+}
+
+/**
+ * #1684: the advisor CLI's stdout as an advisor_consult result. Output with no
+ * JSON object is a failure, never an empty success.
+ */
+export function advisorResultFromStdout(stdout: string): Record<string, unknown> {
+  const block = extractFirstJsonBlock(stdout);
+  let parsed: unknown;
+  try {
+    parsed = block ? JSON.parse(block) : undefined;
+  } catch {
+    parsed = undefined;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return advisorError('advisor_consult: the advisor CLI printed no JSON result');
+  }
+  return withAdvisorSuccessFlag(parsed as Record<string, unknown>);
+}

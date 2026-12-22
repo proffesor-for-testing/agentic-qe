@@ -137,7 +137,7 @@ import { BEHAVIOR_EXAMPLE_ITEM_SCHEMA } from '../domains/test-generation/service
 import { SAVE_RESULTS_HINT, saveResultsParameter } from './handlers/save-results-option';
 import { handleCodeImpact, type CodeImpactParams } from './handlers/code-impact-handler.js';
 import { requestOwnedShutdown } from '../kernel/process-lifecycle.js';
-import { extractFirstJsonBlock, parseCliJsonError, prepareOwnCliRun, resolveOwnCliInvocation, validateAdvisorInput } from './own-cli-invocation.js';
+import { advisorError, advisorResultFromStdout, parseCliJsonError, prepareOwnCliRun, resolveOwnCliInvocation, validateAdvisorInput, withAdvisorSuccessFlag } from './own-cli-invocation.js';
 import { NpxDirUnavailableError } from '../shared/npx-neutral-dir.js';
 import { findProjectRoot } from '../kernel/project-root.js';
 
@@ -1868,12 +1868,13 @@ export class MCPProtocolServer {
         // instead of shelling out to `aqe llm advise` with placeholder values.
         // #1528: agent/provider/model become CLI arguments that can pass through
         // cmd.exe on Windows, so they are validated here on every platform.
+        // #1684: every answer carries a boolean `success` (MCP envelope).
         const input = validateAdvisorInput(p);
-        if ('error' in input) return input;
+        if ('error' in input) return advisorError(input.error);
         const { agent } = input;
         const task = typeof p.task === 'string' ? p.task.trim() : '';
         if (!task) {
-          return { error: "advisor_consult: 'task' is required (non-empty string)" };
+          return advisorError("advisor_consult: 'task' is required (non-empty string)");
         }
 
         const transcriptDir = join(tmpdir(), 'aqe-advisor');
@@ -1922,16 +1923,16 @@ export class MCPProtocolServer {
 
           try { unlinkSync(transcriptPath); } catch { /* best-effort cleanup */ }
 
-          return JSON.parse(extractFirstJsonBlock(result) || '{}');
+          return advisorResultFromStdout(result);
         } catch (err) {
           try { unlinkSync(transcriptPath); } catch { /* best-effort cleanup */ }
           // MCP-CLI parity (#1518): a failing CLI prints its own JSON error
           // (e.g. no provider configured); return that, not the wrapper message.
           const cliError = parseCliJsonError(err);
-          if (cliError) return cliError;
+          if (cliError) return withAdvisorSuccessFlag(cliError);
           // Our own bounded message, remedy and rejected paths included (#1541): keep it whole.
-          if (err instanceof NpxDirUnavailableError) return { error: err.message };
-          return { error: (err as Error).message?.slice(0, 300) ?? 'Unknown error' };
+          if (err instanceof NpxDirUnavailableError) return advisorError(err.message);
+          return advisorError((err as Error).message?.slice(0, 300) ?? 'Unknown error');
         } finally {
           run?.cleanup();
         }
