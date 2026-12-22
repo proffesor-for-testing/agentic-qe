@@ -11,7 +11,9 @@
  * other: mixing command and prompt cases is an error.
  *
  * The schemas have one source of truth, `.claude/skills/.validation/schemas/`;
- * the `assets/` and `docs/schemas/` copies must be byte-identical to it.
+ * every file there has `assets/` and `docs/schemas/` copies that must be
+ * byte-identical to it (line endings included), and a copy with no source is
+ * an error (#1689).
  */
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
@@ -23,7 +25,9 @@ import YAML from 'yaml';
 const ROOT = path.resolve(__dirname, '../../..');
 const SCHEMA_DIR = '.claude/skills/.validation/schemas';
 const SCHEMA_COPIES = ['assets/skills/.validation/schemas', 'docs/schemas'];
-const SCHEMA_FILES = ['skill-eval.schema.json', 'skill-command-eval.schema.json'];
+const listJson = (dir: string) =>
+  fs.readdirSync(path.join(ROOT, dir)).filter((f) => f.endsWith('.json')).sort();
+const SCHEMA_FILES = listJson(SCHEMA_DIR);
 const SKILL_ROOTS = ['.claude/skills', 'assets/skills', 'plugins/agentic-qe-fleet/skills'];
 
 interface EvalFile {
@@ -73,15 +77,35 @@ function errorsFor(validate: typeof validatePrompt, doc: unknown): string[] {
     : (validate.errors ?? []).map((e) => `${e.instancePath || '/'} ${e.message}`);
 }
 
-describe('skill eval schemas', () => {
+describe('skill validation schema copies', () => {
+  it('should_coverEverySourceSchema', () => {
+    expect(SCHEMA_FILES).toEqual(
+      expect.arrayContaining([
+        'skill-eval.schema.json',
+        'skill-command-eval.schema.json',
+        'skill-frontmatter.schema.json',
+        'skill-output-meta.schema.json',
+        'skill-output.template.json',
+      ])
+    );
+  });
+
   it.each(SCHEMA_COPIES.flatMap((dir) => SCHEMA_FILES.map((f) => [path.join(dir, f), f])))(
     'should_beByteIdenticalToSource_%s',
     (copy, file) => {
-      expect(fs.readFileSync(path.join(ROOT, copy), 'utf8')).toBe(
-        fs.readFileSync(path.join(ROOT, SCHEMA_DIR, file), 'utf8')
-      );
+      const copyPath = path.join(ROOT, copy);
+      expect(fs.existsSync(copyPath), `${copy} is missing`).toBe(true);
+      const actual = fs.readFileSync(copyPath);
+      const expected = fs.readFileSync(path.join(ROOT, SCHEMA_DIR, file));
+      // Compare bytes, not decoded text, so a CRLF/LF flip is a failure too.
+      expect(actual.equals(expected), `${copy} differs from ${SCHEMA_DIR}/${file}`).toBe(true);
     }
   );
+
+  it.each(SCHEMA_COPIES)('should_haveNoCopyWithoutSource_%s', (dir) => {
+    const orphans = listJson(dir).filter((f) => !SCHEMA_FILES.includes(f));
+    expect(orphans).toEqual([]);
+  });
 });
 
 describe('skill eval YAMLs vs their schemas', () => {
