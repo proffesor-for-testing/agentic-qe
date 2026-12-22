@@ -1,6 +1,6 @@
 name: qe-sherlock-review
 description: "Evidence-based investigative code review using deductive reasoning to determine what actually happened versus what was claimed. Use when verifying implementation claims, investigating bugs, validating fixes, or conducting root cause analysis. Elementary approach to finding truth through systematic o"
-minModelTier: tier2-good
+minModelTier: tier3-best
 tags: ["investigation", "evidence-based", "code-review", "root-cause", "deduction", "qe", "quality-engineering", "quality-review"]
 steps:
   - name: evidence-collection-checklist

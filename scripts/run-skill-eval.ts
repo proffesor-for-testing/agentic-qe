@@ -92,7 +92,8 @@ interface ExpectedOutput {
   must_contain?: string[];
   must_not_contain?: string[];
   must_match_regex?: string[];
-  severity_classification?: 'critical' | 'serious' | 'high' | 'medium' | 'low' | 'info';
+  severity_classification?:
+    | 'critical' | 'serious' | 'high' | 'medium' | 'moderate' | 'low' | 'minor' | 'info';
   finding_count?: { min?: number; max?: number };
   recommendation_count?: { min?: number; max?: number };
   schema_path?: string;

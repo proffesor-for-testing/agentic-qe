@@ -272,8 +272,8 @@
         },
         "severity_classification": {
           "type": "string",
-          "enum": ["critical", "serious", "high", "medium", "low", "info"],
-          "description": "Expected severity classification (\"serious\" is the axe-core impact level between critical and moderate)"
+          "enum": ["critical", "serious", "high", "medium", "moderate", "low", "minor", "info"],
+          "description": "Expected severity classification. Generic levels (critical, high, medium, low, info) plus the axe-core impact levels (critical, serious, moderate, minor)"
         },
         "finding_count": {
           "type": "object",

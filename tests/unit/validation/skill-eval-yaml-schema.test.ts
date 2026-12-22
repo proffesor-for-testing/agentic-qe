@@ -122,6 +122,18 @@ describe('skill eval YAMLs vs their schemas', () => {
     expect(errorsFor(validateCommand, doc).join('\n')).toMatch(/additional properties/);
   });
 
+  it.each(['serious', 'moderate', 'minor'])('should_acceptAxeSeverity_%s', (severity) => {
+    const doc = {
+      skill: 'x',
+      version: '1.0.0',
+      test_cases: [
+        { id: 'tc001_x', description: 'd', input: { code: 'x' }, expected_output: { severity_classification: severity } },
+      ],
+      success_criteria: { pass_rate: 1 },
+    };
+    expect(errorsFor(validatePrompt, doc)).toEqual([]);
+  });
+
   it('should_acceptRelativeFixtureUrl_ciEnvironment_andSeriousSeverity', () => {
     const doc = {
       skill: 'x',

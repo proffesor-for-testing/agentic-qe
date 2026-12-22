@@ -6,10 +6,10 @@
 
 ## Overview
 
-![Tier 3 (Verified)](https://img.shields.io/badge/Tier%203%20(Verified)-54-brightgreen)
-![Tier 2 (Validated)](https://img.shields.io/badge/Tier%202%20(Validated)-7-green)
+![Tier 3 (Verified)](https://img.shields.io/badge/Tier%203%20(Verified)-57-brightgreen)
+![Tier 2 (Validated)](https://img.shields.io/badge/Tier%202%20(Validated)-5-green)
 ![Tier 1 (Structured)](https://img.shields.io/badge/Tier%201%20(Structured)-4-yellow)
-![Tier 0 (Advisory)](https://img.shields.io/badge/Tier%200%20(Advisory)-21-lightgrey)
+![Tier 0 (Advisory)](https://img.shields.io/badge/Tier%200%20(Advisory)-20-lightgrey)
 
 **Total Skills**: 86
 
@@ -17,10 +17,10 @@
 
 | Tier | Count | Description |
 |------|-------|-------------|
-| 3 - Verified | 54 | Full evaluation test suite |
-| 2 - Validated | 7 | Has executable validator |
+| 3 - Verified | 57 | Full evaluation test suite |
+| 2 - Validated | 5 | Has executable validator |
 | 1 - Structured | 4 | Has JSON output schema |
-| 0 - Advisory | 21 | SKILL.md only |
+| 0 - Advisory | 20 | SKILL.md only |
 
 ## Validation Status
 
@@ -28,8 +28,8 @@
 |--------|-------|
 | Passing | 0 |
 | Failing | 0 |
-| Unknown | 65 |
-| Skipped | 21 |
+| Unknown | 66 |
+| Skipped | 20 |
 
 ---
 
@@ -42,6 +42,7 @@ These skills have complete validation infrastructure: JSON schema, validator scr
 | a11y-ally | specialized-testing | `schemas/output.json` | `scripts/validate-config.json` | `evals/a11y-ally.yaml` | Unknown |
 | accessibility-testing | specialized-testing | `schemas/output.json` | `scripts/validate-config.json` | `evals/accessibility-testing.yaml` | Unknown |
 | api-testing-patterns | testing-methodologies | `schemas/output.json` | `scripts/validate-config.json` | `evals/api-testing-patterns.yaml` | Unknown |
+| brutal-honesty-review | quality-review | `schemas/output.json` | `scripts/validate-config.json` | `evals/brutal-honesty-review.yaml` | Unknown |
 | chaos-engineering-resilience | specialized-testing | `schemas/output.json` | `scripts/validate-config.json` | `evals/chaos-engineering-resilience.yaml` | Unknown |
 | cicd-pipeline-qe-orchestrator | infrastructure | `schemas/output.json` | `scripts/validate-config.json` | `evals/cicd-pipeline-qe-orchestrator.yaml` | Unknown |
 | compatibility-testing | specialized-testing | `schemas/output.json` | `scripts/validate-config.json` | - | Unknown |
@@ -83,6 +84,7 @@ These skills have complete validation infrastructure: JSON schema, validator scr
 | risk-based-testing | testing-methodologies | `schemas/output.json` | `scripts/validate-config.json` | `evals/risk-based-testing.yaml` | Unknown |
 | security-testing | specialized-testing | `schemas/output.json` | `scripts/validate-config.json` | `evals/security-testing.yaml` | Unknown |
 | security-visual-testing | specialized-testing | `schemas/output.json` | `scripts/validate-config.json` | `evals/security-visual-testing.yaml` | Unknown |
+| sherlock-review | quality-review | `schemas/output.json` | `scripts/validate-config.json` | `evals/sherlock-review.yaml` | Unknown |
 | shift-left-testing | testing-methodologies | `schemas/output.json` | `scripts/validate-config.json` | `evals/shift-left-testing.yaml` | Unknown |
 | shift-right-testing | testing-methodologies | `schemas/output.json` | `scripts/validate-config.json` | `evals/shift-right-testing.yaml` | Unknown |
 | test-automation-strategy | testing-methodologies | `schemas/output.json` | `scripts/validate-config.json` | `evals/test-automation-strategy.yaml` | Unknown |
@@ -91,6 +93,7 @@ These skills have complete validation infrastructure: JSON schema, validator scr
 | test-reporting-analytics | analytics | `schemas/output.json` | `scripts/validate-config.json` | `evals/test-reporting-analytics.yaml` | Unknown |
 | testability-scoring | testing-methodologies | `schemas/output.json` | `scripts/validate-config.json` | `evals/testability-scoring.yaml` | Unknown |
 | validation-pipeline | - | `schemas/output.json` | `scripts/validate-config.json` | `evals/validation-pipeline.yaml` | Unknown |
+| verification-quality | - | `schemas/output.json` | `scripts/validate-config.json` | `evals/verification-quality.yaml` | Unknown |
 | visual-testing-advanced | specialized-testing | `schemas/output.json` | `scripts/validate-config.json` | `evals/visual-testing-advanced.yaml` | Unknown |
 | wms-testing-patterns | enterprise-integration | `schemas/output.json` | `scripts/validate-config.json` | `evals/wms-testing-patterns.yaml` | Unknown |
 
@@ -102,12 +105,10 @@ These skills have a validator script but no evaluation test suite yet.
 
 | Skill | Category | Schema | Validator | Status |
 |-------|----------|--------|-----------|--------|
-| brutal-honesty-review | quality-review | `schemas/output.json` | `scripts/validate-config.json` | Unknown |
 | bug-reporting-excellence | quality-communication | `schemas/output.json` | `scripts/validate-config.json` | Unknown |
 | code-review-quality | development-practices | `schemas/output.json` | `scripts/validate-config.json` | Unknown |
 | qe-iterative-loop | - | `schemas/output.json` | `scripts/validate-config.json` | Unknown |
 | refactoring-patterns | development-practices | `schemas/output.json` | `scripts/validate-config.json` | Unknown |
-| sherlock-review | quality-review | `schemas/output.json` | `scripts/validate-config.json` | Unknown |
 | tdd-london-chicago | development-practices | `schemas/output.json` | `scripts/validate-config.json` | Unknown |
 
 ---

@@ -38,8 +38,8 @@ describe('TRUST-TIERS.md badges', () => {
   );
 
   it('should_notInferTiersFromFilePresence', () => {
-    // verification-quality has an eval suite but no trust_tier in frontmatter.
-    expect(badges.skills.find((s) => s.name === 'verification-quality')?.trustTier).toBe(0);
+    // technical-writing has an eval suite but frontmatter trust_tier 1 (no validator yet).
+    expect(badges.skills.find((s) => s.name === 'technical-writing')?.trustTier).toBe(1);
   });
 });
 
