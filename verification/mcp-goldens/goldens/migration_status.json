@@ -68,7 +68,7 @@
             "engineStatus": {
               "sqliteVectorCount": 2,
               "rvfAvailable": true,
-              "rvfVectorCount": 0,
+              "rvfVectorCount": 2,
               "rvfDeadSpaceRatio": 0
             }
           }

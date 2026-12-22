@@ -21,18 +21,9 @@
           "data": {
             "timestamp": "<time>",
             "samplesChecked": 2,
-            "divergences": 2,
-            "divergenceRate": 1,
-            "details": [
-              {
-                "patternId": "<id>",
-                "issue": "missing-in-rvf"
-              },
-              {
-                "patternId": "<id>",
-                "issue": "missing-in-rvf"
-              }
-            ],
+            "divergences": 0,
+            "divergenceRate": 0,
+            "details": [],
             "deadSpaceRatio": 0,
             "compactionTriggered": false
           }

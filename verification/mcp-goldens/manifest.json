@@ -1464,10 +1464,6 @@
                 "value": 0
               }
             ]
-          },
-          "knownFailure": {
-            "category": "dual-write-divergence",
-            "reason": "the two built-in seed patterns get vectors in SQLite (qe_pattern_embeddings) but never in the RVF index (rvfVectorCount 0, also after restarts), so every check on a fresh project reports 2/2 'missing-in-rvf' divergences (rate 1.0); #1690"
           }
         }
       ],

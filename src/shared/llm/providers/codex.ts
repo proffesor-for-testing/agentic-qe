@@ -46,11 +46,34 @@ export const API_BILLING_ENV_VARS = ['OPENAI_API_KEY', 'CODEX_API_KEY'] as const
 /** Sentinel meaning "let Codex use its own configured default model". */
 export const CODEX_DEFAULT_MODEL = 'default';
 
+/**
+ * Default `codex exec` deadline (#1687). `codex exec` starts every MCP server in
+ * ~/.codex/config.toml before it sends the prompt; on a machine with many
+ * servers that alone was measured at ~400 s, and the process then took ~110 s
+ * more to exit. The old 180 s default killed such runs before the model was
+ * ever called. 10 minutes covers that measured worst case and is still bounded.
+ */
+export const DEFAULT_CODEX_TIMEOUT_MS = 600_000;
+
+/** Env override for the default deadline, in ms (positive integer). */
+export const CODEX_TIMEOUT_ENV_VAR = 'AQE_CODEX_TIMEOUT_MS';
+
+/**
+ * Parse a positive integer millisecond value from the environment. Returns
+ * undefined for unset, non-numeric, zero or negative values, so a typo falls
+ * back to the configured default instead of disabling the deadline.
+ */
+export function parseCodexTimeoutEnv(value: string | undefined): number | undefined {
+  if (value === undefined || !/^\s*\d+\s*$/.test(value)) return undefined;
+  const ms = Number.parseInt(value, 10);
+  return Number.isSafeInteger(ms) && ms > 0 ? ms : undefined;
+}
+
 export const DEFAULT_CODEX_CONFIG: CodexConfig = {
   model: CODEX_DEFAULT_MODEL,
   maxTokens: 4096,
   temperature: 0.7,
-  timeoutMs: 180000,
+  timeoutMs: DEFAULT_CODEX_TIMEOUT_MS,
   maxRetries: 1,
   binaryPath: 'codex',
   maxConcurrency: 2,
@@ -73,6 +96,15 @@ export class CodexProvider implements LLMProvider {
     if (Number.isFinite(envConc) && envConc > 0) {
       this.config.maxConcurrency = envConc;
     }
+    const envTimeout = parseCodexTimeoutEnv(process.env[CODEX_TIMEOUT_ENV_VAR]);
+    if (envTimeout !== undefined) {
+      this.config.timeoutMs = envTimeout;
+    }
+  }
+
+  /** Deadline for one `codex exec` call: per-call option, then config/env, then default. */
+  resolveTimeoutMs(options?: { timeoutMs?: number }): number {
+    return options?.timeoutMs ?? this.config.timeoutMs ?? DEFAULT_CODEX_TIMEOUT_MS;
   }
 
   async isAvailable(): Promise<boolean> {
@@ -137,7 +169,7 @@ export class CodexProvider implements LLMProvider {
     }
 
     const start = Date.now();
-    const timeoutMs = options?.timeoutMs ?? this.config.timeoutMs ?? 180000;
+    const timeoutMs = this.resolveTimeoutMs(options);
 
     try {
       const { code, stdout, stderr } = await this.withConcurrency(() =>
