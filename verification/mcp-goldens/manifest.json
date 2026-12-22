@@ -1507,10 +1507,6 @@
                 "why": "a non-boolean force must not promote the store"
               }
             ]
-          },
-          "knownFailure": {
-            "category": "input-validation",
-            "reason": "force: 'not-a-boolean' is treated as truthy and PROMOTES the migration stage (2 -> 3) although the gate is blocked"
           }
         }
       ]

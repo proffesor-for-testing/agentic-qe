@@ -197,8 +197,11 @@ export class RvfStageGate {
     force = false,
   ): { promoted: boolean; newStage: MigrationStage; result: StageGateResult } {
     const result = this.evaluate(currentStage, validator, metrics);
+    // Only a real boolean `true` may bypass the gate (#1680): a truthy
+    // non-boolean such as "false" or 1 from an untyped caller must not.
+    const forced = force === true;
 
-    if (!result.canPromote && !force) {
+    if (!result.canPromote && !forced) {
       this.recordWitness('QUALITY_GATE_FAIL', {
         action: 'stage-promotion-blocked',
         from: currentStage,
@@ -213,13 +216,13 @@ export class RvfStageGate {
     const newStage = result.targetStage;
 
     this.recordWitness(
-      force ? 'QUALITY_GATE_PASS' : 'QUALITY_GATE_PASS',
+      'QUALITY_GATE_PASS',
       {
-        action: force ? 'stage-promotion-forced' : 'stage-promotion-approved',
+        action: forced ? 'stage-promotion-forced' : 'stage-promotion-approved',
         from: currentStage,
         to: newStage,
         checks: result.checks,
-        forced: force,
+        forced,
         summary: result.summary,
       },
     );

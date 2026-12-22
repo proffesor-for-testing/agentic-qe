@@ -609,5 +609,28 @@ describe('RvfStageGate', () => {
         'rvf-stage-gate',
       );
     });
+
+    // #1680: untyped callers (MCP JSON) can pass a truthy non-boolean.
+    it.each([['not-a-boolean'], ['false'], [1], [{}]])(
+      'should NOT bypass a blocked gate when force is the non-boolean %j',
+      (badForce) => {
+        const gate = new RvfStageGate();
+        const mockWitness = { append: vi.fn() };
+        gate.setWitnessChain(mockWitness as any);
+
+        const validator = createMockValidator(0.5, 20); // blocks
+        const { promoted, newStage } = gate.promote(
+          2, validator, createMetrics(), badForce as unknown as boolean,
+        );
+
+        expect(promoted).toBe(false);
+        expect(newStage).toBe(2);
+        expect(mockWitness.append).toHaveBeenCalledWith(
+          'QUALITY_GATE_FAIL',
+          expect.objectContaining({ action: 'stage-promotion-blocked' }),
+          'rvf-stage-gate',
+        );
+      },
+    );
   });
 });
