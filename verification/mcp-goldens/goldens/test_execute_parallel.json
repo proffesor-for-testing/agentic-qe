@@ -58,7 +58,10 @@
         "outcome": "tool-error",
         "payload": {
           "success": false,
-          "error": "r.some is not a function"
+          "error": "Failed to execute tests: testFiles must be an array of test file paths.",
+          "data": {
+            "callerError": true
+          }
         }
       }
     }

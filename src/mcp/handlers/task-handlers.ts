@@ -102,17 +102,27 @@ export async function handleTaskSubmit(
       return { success: false, error: `Task ${result.value} was accepted but its execution status is unavailable.` };
     }
 
-    return {
-      success: true,
-      data: {
-        taskId: result.value,
-        type: params.type,
-        priority: params.priority || 'p1',
-        status: taskStatus.status,
-        error: taskStatus.error,
-        assignedDomain: taskStatus.assignedDomain,
-      },
+    const data = {
+      taskId: result.value,
+      type: params.type,
+      priority: params.priority || 'p1',
+      status: taskStatus.status,
+      error: taskStatus.error,
+      assignedDomain: taskStatus.assignedDomain,
     };
+
+    // #1684: a task that already failed (e.g. its payload failed validation
+    // synchronously) is not a successful submission. The task fields stay in
+    // `data` so a caller can still read the task ID and status.
+    if (taskStatus.status === 'failed') {
+      return {
+        success: false,
+        error: taskStatus.error || `Task ${result.value} failed`,
+        data,
+      };
+    }
+
+    return { success: true, data };
   } catch (error) {
     return {
       success: false,

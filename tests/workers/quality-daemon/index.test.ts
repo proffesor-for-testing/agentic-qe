@@ -383,4 +383,68 @@ describe('QualityDaemon', () => {
       expect(executeSpy.mock.calls[0][1].ciHealth).toBeNull();
     });
   });
+
+  // -------------------------------------------------------------------------
+  // Coverage health (#1624)
+  // -------------------------------------------------------------------------
+
+  describe('coverage health', () => {
+    const snapshot = (line: number, branch: number | null) => ({
+      timestamp: Date.now(),
+      overall: { line, branch, function: null, statement: null },
+      files: {},
+    });
+
+    it('reports coverage health as unknown before anything is measured, not 100', () => {
+      const status = daemon.getStatus();
+      expect(status.coverageHealth).toBeNull();
+      expect(status.coverageHealthReason).toBe('not measured yet');
+    });
+
+    it('stays unknown while no measured coverage snapshot exists', async () => {
+      vi.spyOn(daemon.coverageDelta, 'buildSnapshot').mockResolvedValue(undefined);
+
+      await daemon.start(memory);
+      await vi.advanceTimersByTimeAsync(700);
+
+      expect(vi.mocked(daemon.coverageDelta.buildSnapshot).mock.calls.length).toBeGreaterThan(0);
+      expect(daemon.getStatus().coverageHealth).toBeNull();
+      expect(daemon.getStatus().coverageHealthReason).toBe('not measured yet');
+    });
+
+    it('reports the measured average of the collected metrics once a snapshot exists', async () => {
+      vi.spyOn(daemon.coverageDelta, 'buildSnapshot').mockResolvedValue(snapshot(70, 90));
+
+      await daemon.start(memory);
+      await vi.advanceTimersByTimeAsync(200);
+
+      expect(daemon.getStatus().coverageHealth).toBe(80);
+      expect(daemon.getStatus().coverageHealthReason).toBeUndefined();
+    });
+
+    it('reports unknown, not NaN, for a snapshot with no collected metric', async () => {
+      const empty = { timestamp: Date.now(), overall: { line: null, branch: null, function: null, statement: null }, files: {} };
+      vi.spyOn(daemon.coverageDelta, 'buildSnapshot').mockResolvedValue(empty as never);
+
+      await daemon.start(memory);
+      await vi.advanceTimersByTimeAsync(200);
+
+      expect(daemon.getStatus().coverageHealth).toBeNull();
+      expect(daemon.getStatus().coverageHealthReason).toBe('no coverage metric collected');
+    });
+
+    it('passes an unknown coverage health to the nightly report as null, not 0 or 100', async () => {
+      vi.spyOn(daemon.coverageDelta, 'buildSnapshot').mockResolvedValue(undefined);
+      const executeSpy = vi.spyOn(daemon.nightlyConsolidation, 'execute');
+
+      await daemon.start(memory);
+      daemon.queue.enqueue({
+        id: 'nightly-coverage', priority: 'later', payload: { type: 'nightly', tasks: [] }, createdAt: Date.now(), source: 'test',
+      });
+      await vi.advanceTimersByTimeAsync(300);
+
+      expect(executeSpy).toHaveBeenCalled();
+      expect(executeSpy.mock.calls[0][1].coverageHealth).toBeNull();
+    });
+  });
 });

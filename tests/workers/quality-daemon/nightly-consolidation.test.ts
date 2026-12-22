@@ -131,6 +131,26 @@ describe('NightlyConsolidation', () => {
     expect(report!.ciHealth).toBe(90);
   });
 
+  // #1624: an unknown coverage health must stay unknown in the daily report.
+  it.each([
+    ['null (never measured)', null],
+    ['absent', undefined],
+  ])('keeps coverageHealth unknown in the report when it is %s, not 0 or 100', async (_label, coverageHealth) => {
+    vi.setSystemTime(new Date('2026-04-01T03:00:00'));
+    await consolidation.execute(memory, { ...defaultStats, coverageHealth });
+
+    const report = await memory.get<{ coverageHealth: number | null }>('quality-daemon:nightly:report:2026-04-01');
+    expect(report!.coverageHealth).toBeNull();
+  });
+
+  it('keeps a measured coverageHealth in the report', async () => {
+    vi.setSystemTime(new Date('2026-04-01T03:00:00'));
+    await consolidation.execute(memory, defaultStats);
+
+    const report = await memory.get<{ coverageHealth: number | null }>('quality-daemon:nightly:report:2026-04-01');
+    expect(report!.coverageHealth).toBe(85);
+  });
+
   it('prunes entries older than maxEntryAge', async () => {
     vi.setSystemTime(new Date('2026-04-01T03:00:00'));
 

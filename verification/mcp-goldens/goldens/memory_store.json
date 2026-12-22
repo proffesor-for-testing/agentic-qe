@@ -63,7 +63,7 @@
         "outcome": "tool-error",
         "payload": {
           "success": false,
-          "error": "Failed to store memory: NOT NULL constraint failed: kv_store.value"
+          "error": "Invalid memory_store params: 'key' is required (non-empty string); 'value' is required"
         }
       }
     }

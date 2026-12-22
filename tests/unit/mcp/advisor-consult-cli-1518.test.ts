@@ -94,7 +94,8 @@ describe('advisor_consult runs its own CLI, never `npx aqe` (#1518)', () => {
     expect(call.command).toBe(process.execPath);
     expect(call.args[0]).toMatch(/dist[\\/]cli[\\/]bundle\.js$/);
     expect(call.args.slice(1, 3)).toEqual(['llm', 'advise']);
-    expect(result).toEqual({ advice: 'ok', ran: process.execPath });
+    // #1684: the CLI's fields plus the MCP envelope's boolean success.
+    expect(result).toEqual({ success: true, advice: 'ok', ran: process.execPath });
   });
 
   it('falls back to npx agentic-qe@<own version> when the bundle is missing', async () => {
@@ -127,13 +128,15 @@ describe('advisor_consult runs its own CLI, never `npx aqe` (#1518)', () => {
     state.bundlePresent = true;
     const cliError = { error: 'No enabled LLM provider is available for advisor.', exit_code: 1 };
     state.failWith = { stdout: '', stderr: JSON.stringify(cliError, null, 2) + '\n' };
-    expect(await consult()).toEqual(cliError);
+    // #1684: the CLI's own error fields, plus success: false.
+    expect(await consult()).toEqual({ success: false, ...cliError });
   });
 
   it('keeps the wrapper message when the CLI printed no JSON', async () => {
     state.bundlePresent = true;
     state.failWith = { stdout: '', stderr: 'segfault\n' };
     const result = await consult();
+    expect(result.success).toBe(false);
     expect(String(result.error)).toMatch(/^Command failed: /);
   });
 });

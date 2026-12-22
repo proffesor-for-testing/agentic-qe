@@ -3,7 +3,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { createDaemonCommand, formatCIHealth } from '../../../src/cli/commands/daemon';
+import { createDaemonCommand, formatCIHealth, formatCoverageHealth } from '../../../src/cli/commands/daemon';
 
 describe('Daemon CLI Command', () => {
   it('creates a commander Command with name "daemon"', () => {
@@ -57,6 +57,25 @@ describe('Daemon CLI Command', () => {
 
     it('shows an unknown score before the first check', () => {
       expect(strip(formatCIHealth({ ciHealth: null, ciHealthReason: undefined }))).toBe('unknown (not checked yet)');
+    });
+  });
+
+  // #1624: an unknown coverage health is shown as unknown with its reason, never as a percentage.
+  describe('formatCoverageHealth', () => {
+    const strip = (s: string) => s.replace(/\u001b\[[0-9;]*m/g, '');
+
+    it('shows a measured score as a percentage', () => {
+      expect(strip(formatCoverageHealth({ coverageHealth: 72, coverageHealthReason: undefined }))).toBe('72%');
+    });
+
+    it('shows an unknown score as unknown with the reason', () => {
+      const out = strip(formatCoverageHealth({ coverageHealth: null, coverageHealthReason: 'not measured yet' }));
+      expect(out).toBe('unknown (not measured yet)');
+      expect(out).not.toMatch(/\d+%/);
+    });
+
+    it('defaults the reason when none is given', () => {
+      expect(strip(formatCoverageHealth({ coverageHealth: null, coverageHealthReason: undefined }))).toBe('unknown (not measured yet)');
     });
   });
 });

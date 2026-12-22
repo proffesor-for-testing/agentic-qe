@@ -167,6 +167,12 @@ export async function handleTaskOrchestrate(
     };
   }
 
+  // #1683: name a missing or non-string task instead of failing inside domain
+  // inference. An empty string keeps its own message about inference below.
+  if (typeof params.task !== 'string') {
+    return { success: false, error: "Invalid task_orchestrate params: 'task' is required (a string description)" };
+  }
+
   // #1096: filePaths feeds task payloads (sourceFiles, index paths), so a
   // non-array value is rejected up front with a clear message.
   if (params.filePaths !== undefined) {

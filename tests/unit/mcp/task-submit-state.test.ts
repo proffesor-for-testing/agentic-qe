@@ -21,9 +21,15 @@ describe('task_submit protocol state (#734)', () => {
     const server = new MCPProtocolServer();
     const response = await server['handleToolsCall']({ name: 'task_submit', arguments: { type: 'execute-tests' } });
     const payload = JSON.parse(response.content[0].text);
-    expect(payload.success).toBe(true);
+    // #1684: a task that already failed is a failed call (success: false,
+    // isError), with the task fields still in data.
+    expect(payload.success).toBe(status !== 'failed');
+    expect(response.isError === true).toBe(status === 'failed');
     expect(payload.data.status).toBe(status);
-    if (status === 'failed') expect(payload.data.error).toBe('runner missing');
+    if (status === 'failed') {
+      expect(payload.error).toBe('runner missing');
+      expect(payload.data.error).toBe('runner missing');
+    }
   });
 
   it('does not invent a queued state when the accepted task cannot be found', async () => {

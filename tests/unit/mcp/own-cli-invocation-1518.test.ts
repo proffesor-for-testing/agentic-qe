@@ -7,6 +7,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  advisorError,
+  advisorResultFromStdout,
+  withAdvisorSuccessFlag,
   defaultPackageRoot,
   extractFirstJsonBlock,
   parseCliJsonError,
@@ -116,5 +119,38 @@ describe('CLI output parsing (#1518 parity)', () => {
     expect(parseCliJsonError({ stderr: '{ broken' })).toBeUndefined();
     expect(parseCliJsonError(new Error('x'))).toBeUndefined();
     expect(parseCliJsonError(null)).toBeUndefined();
+  });
+});
+
+// #1684: advisor_consult answers in the MCP envelope: a boolean `success`,
+// with the CLI's own fields kept as they are.
+describe('advisor_consult result envelope (#1684)', () => {
+  it('adds success: true to an advice result and keeps its fields', () => {
+    expect(advisorResultFromStdout('log\n{"advice":"ok","model":"m"}\n')).toEqual({ success: true, advice: 'ok', model: 'm' });
+  });
+
+  it('adds success: false to a CLI error and keeps error and exit_code', () => {
+    expect(withAdvisorSuccessFlag({ error: 'No enabled LLM provider is available for advisor.', exit_code: 1 }))
+      .toEqual({ success: false, error: 'No enabled LLM provider is available for advisor.', exit_code: 1 });
+  });
+
+  it('keeps a success flag the result already has', () => {
+    expect(withAdvisorSuccessFlag({ success: false, advice: 'x' })).toEqual({ success: false, advice: 'x' });
+  });
+
+  it.each([
+    ['empty output', ''],
+    ['log lines only', 'starting\ndone\n'],
+    ['broken JSON', '{ "advice": \n'],
+  ])('reports %s as a failure, never an empty success', (_label, stdout) => {
+    expect(advisorResultFromStdout(stdout)).toEqual({
+      success: false,
+      error: 'advisor_consult: the advisor CLI printed no JSON result',
+    });
+  });
+
+  it('builds a failure from a message', () => {
+    expect(advisorError("advisor_consult: 'task' is required (non-empty string)"))
+      .toEqual({ success: false, error: "advisor_consult: 'task' is required (non-empty string)" });
   });
 });

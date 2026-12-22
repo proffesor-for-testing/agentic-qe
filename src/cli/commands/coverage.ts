@@ -136,7 +136,15 @@ missing coverage evidence.`)
         const format = options.format as OutputFormat;
 
         if (outcome.kind === 'no-sources') {
-          console.log(chalk.yellow('No source files found'));
+          // #1685: a machine-readable format always gets its document: an
+          // honest no-data result, not an empty stdout.
+          if (format === 'json') {
+            emit(toJSON(coverageJson(outcome, threshold, targetPath)));
+          } else if (format === 'markdown') {
+            emit(coverageToMarkdown(coverageJson(outcome, threshold, targetPath) as unknown as CoverageResult));
+          } else {
+            console.log(chalk.yellow('No source files found'));
+          }
           return;
         }
 

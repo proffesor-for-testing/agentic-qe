@@ -62,9 +62,30 @@ function getMemoryBackend(): MemoryBackend | null {
 // Memory Store Handler
 // ============================================================================
 
+/**
+ * #1683: caller errors for malformed memory_store input, named by parameter,
+ * instead of the SQLite or JavaScript error the store would raise.
+ */
+function memoryStoreInputError(params: MemoryStoreParams): string | undefined {
+  const problems: string[] = [];
+  if (typeof params.key !== 'string' || params.key.trim() === '') {
+    problems.push("'key' is required (non-empty string)");
+  }
+  if (params.value === undefined) {
+    problems.push("'value' is required");
+  }
+  if (params.namespace !== undefined && typeof params.namespace !== 'string') {
+    problems.push("'namespace' must be a string");
+  }
+  return problems.length > 0 ? `Invalid memory_store params: ${problems.join('; ')}` : undefined;
+}
+
 export async function handleMemoryStore(
   params: MemoryStoreParams
 ): Promise<ToolResult<MemoryStoreResult>> {
+  const inputError = memoryStoreInputError(params ?? ({} as MemoryStoreParams));
+  if (inputError) return { success: false, error: inputError };
+
   const memory = getMemoryBackend();
   if (!memory) {
     return {
@@ -267,6 +288,14 @@ function isNaturalLanguageQuery(pattern: string): boolean {
 export async function handleMemoryQuery(
   params: MemoryQueryParams
 ): Promise<ToolResult<MemoryQueryResult>> {
+  // #1683: a non-string pattern or namespace is the caller's error, named here
+  // rather than surfacing as a JavaScript error from the matcher.
+  for (const field of ['pattern', 'namespace'] as const) {
+    if (params?.[field] !== undefined && typeof params[field] !== 'string') {
+      return { success: false, error: `Invalid memory_query params: '${field}' must be a string` };
+    }
+  }
+
   const memory = getMemoryBackend();
   if (!memory) {
     return {
