@@ -15,6 +15,7 @@
 
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync } from 'fs';
 import { join, dirname } from 'path';
+import { fileURLToPath } from 'url';
 
 // ============================================================================
 // CONSTANTS
@@ -223,12 +224,13 @@ function runInit(skillName: string): void {
 #
 # Eval-driven development workflow:
 #   1. Review and customize test cases below (look for TODO comments)
-#   2. Run baseline: npx tsx scripts/run-skill-eval.ts --skill ${skillName} --output before.json
-#   3. Improve SKILL.md based on eval failures
+#   2. Run baseline (needs a configured LLM provider, see: aqe eval run --help):
+#      aqe eval run --skill ${skillName} --model <model> --output before.json
+#   3. Improve SKILL.md based on eval failures, then run again with --output after.json
 #   4. Compare: npx tsx scripts/eval-driven-workflow.ts compare before.json after.json
 #
 # Schema: .claude/skills/.validation/schemas/skill-eval.schema.json
-# Runner: scripts/run-skill-eval.ts
+# Runner: aqe eval run (scripts/run-skill-eval.ts only validates the file: --dry-run)
 # =============================================================================
 
 skill: ${skillName}
@@ -465,8 +467,8 @@ metadata:
   console.log('');
   console.log('Next steps:');
   console.log('  1. Review and customize test cases (look for TODO comments)');
-  console.log(`  2. Run baseline: npx tsx scripts/run-skill-eval.ts --skill ${skillName} --output before.json`);
-  console.log('  3. Improve SKILL.md based on eval failures');
+  console.log(`  2. Run baseline (needs a configured LLM provider): aqe eval run --skill ${skillName} --model <model> --output before.json`);
+  console.log('  3. Improve SKILL.md based on eval failures, then run again with --output after.json');
   console.log(`  4. Compare: npx tsx scripts/eval-driven-workflow.ts compare before.json after.json`);
 }
 
@@ -498,6 +500,50 @@ interface EvalRunResult {
   };
 }
 
+/** Per-test result as written by `aqe eval run --output` (ParallelEvalResult.testResults). */
+interface CliTestResult {
+  testId: string;
+  passed: boolean;
+  skipped?: boolean;
+  priority?: string;
+  executionTimeMs?: number;
+}
+
+/**
+ * Accept both result formats: scripts/run-skill-eval.ts (`model_results`) and
+ * `aqe eval run --output` (ParallelEvalResult: `testResults`, `passRate`).
+ * Returns undefined for anything else.
+ */
+export function normalizeRunResult(raw: unknown): EvalRunResult | undefined {
+  const r = raw as Partial<EvalRunResult> & {
+    model?: string;
+    passRate?: number;
+    totalDurationMs?: number;
+    testResults?: CliTestResult[];
+  };
+  if (!r || typeof r !== 'object') return undefined;
+  if (Array.isArray(r.model_results)) return r as EvalRunResult;
+  if (!Array.isArray(r.testResults)) return undefined;
+  const tests = r.testResults;
+  const critical = tests.filter((t) => t.priority === 'critical' && !t.skipped);
+  const passRate = typeof r.passRate === 'number' ? r.passRate : 0;
+  const model: ModelEvalResult = {
+    model: r.model ?? 'unknown',
+    skill: r.skill ?? 'unknown',
+    pass_rate: passRate,
+    critical_pass_rate:
+      critical.length === 0 ? 1 : critical.filter((t) => t.passed).length / critical.length,
+    total_execution_time_ms: r.totalDurationMs ?? 0,
+    test_results: tests.map((t) => ({
+      id: t.testId,
+      passed: t.passed,
+      skipped: t.skipped === true,
+      execution_time_ms: t.executionTimeMs ?? 0,
+    })),
+  };
+  return { skill: model.skill, model_results: [model], summary: { avg_pass_rate: passRate } };
+}
+
 function runCompare(beforePath: string, afterPath: string): void {
   // 1. Read files
   if (!existsSync(beforePath)) {
@@ -512,8 +558,16 @@ function runCompare(beforePath: string, afterPath: string): void {
   let before: EvalRunResult;
   let after: EvalRunResult;
   try {
-    before = JSON.parse(readFileSync(beforePath, 'utf-8'));
-    after = JSON.parse(readFileSync(afterPath, 'utf-8'));
+    const b = normalizeRunResult(JSON.parse(readFileSync(beforePath, 'utf-8')));
+    const a = normalizeRunResult(JSON.parse(readFileSync(afterPath, 'utf-8')));
+    if (!b || !a) {
+      console.error(
+        'Error: Both files must be eval results from `aqe eval run --output` or scripts/run-skill-eval.ts.'
+      );
+      process.exit(1);
+    }
+    before = b;
+    after = a;
   } catch (e) {
     console.error(`Error: Failed to parse JSON: ${e instanceof Error ? e.message : String(e)}`);
     process.exit(1);
@@ -653,9 +707,11 @@ Options:
 Workflow:
   1. npx tsx scripts/eval-driven-workflow.ts init my-skill
   2. Review generated YAML (look for TODO comments)
-  3. npx tsx scripts/run-skill-eval.ts --skill my-skill --output before.json
+  3. aqe eval run --skill my-skill --model <model> --output before.json
+     (needs a configured LLM provider; scripts/run-skill-eval.ts has none and
+     exits 2 unless given --dry-run or --mock, whose results are not evidence)
   4. Edit SKILL.md to improve eval results
-  5. npx tsx scripts/run-skill-eval.ts --skill my-skill --output after.json
+  5. aqe eval run --skill my-skill --model <model> --output after.json
   6. npx tsx scripts/eval-driven-workflow.ts compare before.json after.json
 `);
 }
@@ -701,4 +757,4 @@ function main(): void {
   }
 }
 
-main();
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main();

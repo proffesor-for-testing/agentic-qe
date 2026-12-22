@@ -17,6 +17,7 @@ validation:
   validator_path: scripts/validate-config.json
   eval_path: evals/brutal-honesty-review.yaml
 ---
+
 # Brutal Honesty Review
 
 <default_to_action>

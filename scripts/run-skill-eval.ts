@@ -83,7 +83,7 @@ interface TestInput {
   context?: {
     language?: string;
     framework?: string;
-    environment?: 'development' | 'staging' | 'production';
+    environment?: 'development' | 'ci' | 'staging' | 'production';
   };
   options?: Record<string, unknown>;
 }
@@ -92,7 +92,7 @@ interface ExpectedOutput {
   must_contain?: string[];
   must_not_contain?: string[];
   must_match_regex?: string[];
-  severity_classification?: 'critical' | 'high' | 'medium' | 'low' | 'info';
+  severity_classification?: 'critical' | 'serious' | 'high' | 'medium' | 'low' | 'info';
   finding_count?: { min?: number; max?: number };
   recommendation_count?: { min?: number; max?: number };
   schema_path?: string;

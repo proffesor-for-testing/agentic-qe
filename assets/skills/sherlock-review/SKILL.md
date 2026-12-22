@@ -17,6 +17,7 @@ validation:
   validator_path: scripts/validate-config.json
   eval_path: evals/sherlock-review.yaml
 ---
+
 # Sherlock Review
 
 <default_to_action>
