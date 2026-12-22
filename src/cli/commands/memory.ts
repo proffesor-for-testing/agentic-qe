@@ -296,6 +296,8 @@ Examples:
 
         if (options.json) {
           console.log(JSON.stringify(result, null, 2));
+          // #1681: a refused share exits non-zero in JSON mode too.
+          if (!result.success) await cleanupAndExit(1);
         } else if (result.success && result.data) {
           console.log(chalk.green(`  ✓ Shared knowledge from ${result.data.sourceAgent} to ${result.data.targetAgents.join(', ')}`));
           console.log(chalk.gray(`    Domain: ${result.data.domain}`));

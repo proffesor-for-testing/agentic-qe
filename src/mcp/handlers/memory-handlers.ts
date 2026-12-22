@@ -528,9 +528,34 @@ interface MemoryShareResult {
   domain: string;
 }
 
+/**
+ * #1681: a share needs a source, at least one target, a domain and content.
+ * Without content nothing is shared, so the call is refused, not reported as
+ * shared. Returns the caller error, or null when the parameters are usable.
+ */
+function memoryShareInputError(params: Partial<MemoryShareParams> | undefined): string | null {
+  const p = params ?? {};
+  const nonEmpty = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '';
+  if (!nonEmpty(p.sourceAgentId)) return "Missing required parameter 'sourceAgentId' (non-empty string).";
+  if (!Array.isArray(p.targetAgentIds) || p.targetAgentIds.length === 0 || !p.targetAgentIds.every(nonEmpty)) {
+    return "Missing required parameter 'targetAgentIds' (non-empty array of agent ID strings).";
+  }
+  if (!nonEmpty(p.knowledgeDomain)) return "Missing required parameter 'knowledgeDomain' (non-empty string).";
+  const content = p.knowledgeContent;
+  if (typeof content !== 'object' || content === null || Array.isArray(content) || Object.keys(content).length === 0) {
+    return "Missing required parameter 'knowledgeContent' (non-empty object): there is nothing to share, so nothing was shared.";
+  }
+  return null;
+}
+
 export async function handleMemoryShare(
   params: MemoryShareParams
 ): Promise<ToolResult<MemoryShareResult>> {
+  const inputError = memoryShareInputError(params);
+  if (inputError) {
+    return { success: false, error: inputError };
+  }
+
   const memory = getMemoryBackend();
   if (!memory) {
     return {

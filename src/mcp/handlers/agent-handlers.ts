@@ -203,9 +203,25 @@ export async function handleAgentMetrics(
     };
   }
 
+  // #1681: metrics are only reported for an agent that exists, the same
+  // lookup agent_status uses; an unknown id is not given fleet/host numbers.
+  if (typeof params.agentId !== 'string' || params.agentId.trim() === '') {
+    return {
+      success: false,
+      error: "Missing required parameter 'agentId' (string). Use agent_list to find agent IDs.",
+    };
+  }
+
   const { queen } = getFleetState();
 
   try {
+    if (!queen!.listAllAgents().some((a) => a.id === params.agentId)) {
+      return {
+        success: false,
+        error: `Agent not found: ${params.agentId}`,
+      };
+    }
+
     const health = queen!.getHealth();
     const metrics = queen!.getMetrics();
 

@@ -29,7 +29,7 @@ This MCP tool provides:
 - **Structured JSON output** for HTML report generation
 
 **EXECUTION FLOW**:
-1. Call `qe/qx/analyze` MCP tool for structured analysis
+1. Collect the page evidence first (DOM metrics, accessibility, performance, metadata, console errors), then call `qe/qx/analyze` with it as `context`. The tool does not fetch the target and refuses a call without measured context
 2. Generate HTML report from structured results
 3. Persist patterns to memory
 </mcp_tools>

@@ -92,24 +92,24 @@
                   "height": 1080,
                   "name": "desktop"
                 },
-                "status": "new",
-                "diffPercentage": 0,
+                "status": "not-measured",
+                "diffPercentage": -1,
                 "diffPixels": 0,
-                "screenshotPath": ".visual-tests/baselines/x59f0l_1920x1080_<uuid>.png"
+                "measured": false,
+                "notMeasuredReason": "No screenshot image was captured (no browser capture backend produced .visual-tests/baselines/x59f0l_1920x1080_<uuid>.png); nothing was compared and no baseline was recorded."
               }
             ],
             "summary": {
               "total": 1,
               "passed": 0,
               "failed": 0,
-              "new": 1,
-              "avgDiffPercentage": 0
+              "new": 0,
+              "notMeasured": 1,
+              "avgDiffPercentage": -1
             },
-            "newBaselines": [
-              ".visual-tests/baselines/x59f0l_1920x1080_<uuid>.png"
-            ],
+            "newBaselines": [],
             "recommendations": [
-              "1 new baselines created - review and approve if correct"
+              "1 comparison(s) not measured: no screenshot was captured. Capture screenshots with a browser before comparing."
             ]
           },
           "metadata": {

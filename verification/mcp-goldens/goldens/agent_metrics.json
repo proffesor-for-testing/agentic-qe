@@ -23,28 +23,12 @@
           "agentId": "agent-does-not-exist"
         }
       },
-      "compare": "shape",
+      "compare": "exact",
       "response": {
-        "outcome": "success",
-        "shape": {
-          "data": {
-            "activeAgents": "number",
-            "agentId": "string",
-            "failedAgents": "number",
-            "idleAgents": "number",
-            "resourceStats": {
-              "cpu": "string",
-              "memory": "number"
-            },
-            "taskStats": {
-              "averageDuration": "string",
-              "completed": "number",
-              "failed": "number"
-            },
-            "totalAgents": "number",
-            "utilization": "number"
-          },
-          "success": "boolean"
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Agent not found: agent-does-not-exist"
         }
       }
     },
@@ -53,27 +37,12 @@
         "name": "agent_metrics",
         "arguments": {}
       },
-      "compare": "shape",
+      "compare": "exact",
       "response": {
-        "outcome": "success",
-        "shape": {
-          "data": {
-            "activeAgents": "number",
-            "failedAgents": "number",
-            "idleAgents": "number",
-            "resourceStats": {
-              "cpu": "string",
-              "memory": "number"
-            },
-            "taskStats": {
-              "averageDuration": "string",
-              "completed": "number",
-              "failed": "number"
-            },
-            "totalAgents": "number",
-            "utilization": "number"
-          },
-          "success": "boolean"
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Missing required parameter 'agentId' (string). Use agent_list to find agent IDs."
         }
       }
     }

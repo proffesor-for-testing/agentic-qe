@@ -34,33 +34,10 @@
       },
       "compare": "exact",
       "response": {
-        "outcome": "success",
+        "outcome": "tool-error",
         "payload": {
-          "success": true,
-          "data": {
-            "pipelineId": "<id>",
-            "phases": [
-              {
-                "phaseId": "<id>",
-                "phaseName": "Unit Tests",
-                "totalTests": 0,
-                "passed": 0,
-                "failed": 0,
-                "passRate": 0,
-                "durationMs": "<duration>"
-              }
-            ],
-            "gitAware": {
-              "enabled": false,
-              "selectedTests": 0
-            },
-            "flakyTracking": {
-              "enabled": true
-            },
-            "totalDuration": "<duration>",
-            "ranAllTests": true,
-            "summary": "Executed 1 phases, 0 tests (0 passed, 0 failed) in <n>ms"
-          },
+          "success": false,
+          "error": "No test phase could run: Unit Tests: vitest is not installed in <ROOT> (no node_modules/vitest found); nothing was run and nothing was downloaded. Install vitest in the project to schedule tests.",
           "metadata": {
             "executionTime": "<duration>",
             "timestamp": "<time>",
@@ -105,25 +82,12 @@
         "-F",
         "json"
       ],
-      "exit": 0,
+      "exit": 1,
       "fields": [
         {
-          "cli": "phases[0].totalTests",
-          "mcp": "data.phases[0].totalTests",
-          "value": 0
-        },
-        {
-          "cli": "ranAllTests",
-          "mcp": "data.ranAllTests",
-          "value": true
-        },
-        {
-          "cli": "gitAware",
-          "mcp": "data.gitAware",
-          "value": {
-            "enabled": false,
-            "selectedTests": 0
-          }
+          "cli": "success",
+          "mcp": "success",
+          "value": false
         }
       ]
     }

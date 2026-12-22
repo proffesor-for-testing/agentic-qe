@@ -22,10 +22,12 @@ export function registerRequirementsHandlers(ctx: TaskHandlerContext): void {
 
     try {
       // #1126: list requirement files only inside the project.
+      // #1681: a requirementsPath that does not exist is refused (not-found),
+      // not validated as an empty, completed requirements set.
       let targetPath = process.cwd();
       if (payload.requirementsPath) {
         const confined = await requirePayloadPath('validate-requirements', 'requirementsPath', payload.requirementsPath,
-          { allowDirectory: true, allowMissing: true });
+          { allowDirectory: true });
         if (!confined.success) return confined;
         targetPath = confined.value;
       }

@@ -18,13 +18,17 @@ import { getTestRunnerExecutionError } from '../../shared/test-runner-verdict.js
 import { createVitestJsonReport } from '../../shared/vitest-json-report.js';
 import { runnerFilePath } from '../../shared/test-runner-args.js';
 import { npmCliInvocation } from '../../shared/npm-cli-invocation.js';
+import { findPackageBin } from '../../coordination/handlers/coverage-runner.js';
 
 // ============================================================================
 // Types
 // ============================================================================
 
 export interface VitestConfig {
-  /** Path to vitest binary (default: npx vitest) */
+  /**
+   * Launcher that receives `vitest run ...` (e.g. 'npx'). Default: the
+   * project's installed vitest (node_modules), never a download (#1681).
+   */
   vitestPath?: string;
 
   /** Working directory for test execution */
@@ -124,8 +128,9 @@ export class VitestPhaseExecutor implements PhaseExecutor {
 
   async isReady(): Promise<boolean> {
     try {
-      // Check if vitest is available
-      const result = await this.runCommand('npx', ['vitest', '--version'], 5000);
+      // Check if vitest is available (#1681: installed locally, never downloaded)
+      const { command, args } = this.vitestInvocation(['vitest', '--version']);
+      const result = await this.runCommand(command, args, 5000);
       return result.exitCode === 0;
     } catch {
       return false;
@@ -197,11 +202,8 @@ export class VitestPhaseExecutor implements PhaseExecutor {
     let exitCode: number;
     let stderr: string;
     try {
-      const run = await this.runCommand(
-        this.config.vitestPath || 'npx',
-        [...args, ...report.args],
-        timeoutMs
-      );
+      const { command, args: argv } = this.vitestInvocation([...args, ...report.args]);
+      const run = await this.runCommand(command, argv, timeoutMs);
       exitCode = run.exitCode;
       stderr = run.stderr;
       const currentReport = report.read(run.stdout);
@@ -252,6 +254,20 @@ export class VitestPhaseExecutor implements PhaseExecutor {
     );
     if (executionError) throw executionError;
     return result;
+  }
+
+  /**
+   * #1681: the command for `args` (npx-style, led by 'vitest'). An explicit
+   * vitestPath launcher gets them unchanged; otherwise the project's installed
+   * vitest runs with node. A runner that is not installed is reported, never
+   * fetched with npx: nothing is run and nothing is downloaded.
+   */
+  private vitestInvocation(args: string[]): { command: string; args: string[] } {
+    if (this.config.vitestPath) return { command: this.config.vitestPath, args };
+    const cwd = this.config.cwd || process.cwd();
+    const bin = findPackageBin(cwd, 'vitest');
+    if (!bin) throw new Error(vitestNotInstalledMessage(cwd));
+    return { command: bin, args: args[0] === 'vitest' ? args.slice(1) : args };
   }
 
   private runCommand(
@@ -532,6 +548,12 @@ export class VitestPhaseExecutor implements PhaseExecutor {
       error: error.message,
     };
   }
+}
+
+/** #1681: why a phase could not run when vitest is not installed locally. */
+export function vitestNotInstalledMessage(cwd: string): string {
+  return `vitest is not installed in ${cwd} (no node_modules/vitest found); ` +
+    'nothing was run and nothing was downloaded. Install vitest in the project to schedule tests.';
 }
 
 // ============================================================================

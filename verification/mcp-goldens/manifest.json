@@ -213,25 +213,21 @@
               }
             ]
           },
-          "compare": "shape",
-          "compareWhy": "the fabricated resourceStats.memory is the host process memory and changes every run",
-          "knownFailure": {
-            "category": "fabrication",
-            "reason": "metrics are returned with success: true for an agent that does not exist (agent_status says 'Agent not found'); resourceStats.memory is the host process memory, not agent data"
-          }
+          "compare": "exact"
         },
         {
           "name": "bad-input",
           "kind": "bad-input",
           "args": {},
           "expect": {
-            "outcome": "error"
-          },
-          "compare": "shape",
-          "compareWhy": "resourceStats.memory is host memory and changes every run",
-          "knownFailure": {
-            "category": "input-validation",
-            "reason": "required/typed parameter 'agentId' is not validated: the call succeeds instead of returning a caller error"
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "agentId"
+              }
+            ]
           }
         }
       ]
@@ -1294,12 +1290,14 @@
                 "op": "neq",
                 "value": true,
                 "why": "neither agent exists, so nothing can have been shared"
+              },
+              {
+                "path": "error",
+                "op": "match",
+                "value": "nothing was shared",
+                "why": "no knowledgeContent was given, so there is nothing to share"
               }
             ]
-          },
-          "knownFailure": {
-            "category": "fabrication",
-            "reason": "reports shared: true between agents that do not exist"
           }
         },
         {
@@ -1307,11 +1305,14 @@
           "kind": "bad-input",
           "args": {},
           "expect": {
-            "outcome": "error"
-          },
-          "knownFailure": {
-            "category": "fabrication",
-            "reason": "an empty call (no source, targets or domain) returns success with shared: true"
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "sourceAgentId"
+              }
+            ]
           }
         }
       ]
@@ -2651,25 +2652,15 @@
             "target": "src"
           },
           "expect": {
-            "outcome": "any",
+            "outcome": "error",
             "assert": [
               {
-                "path": "data.problemAnalysis.potentialFailures",
-                "op": "length",
-                "value": 0,
-                "why": "no page or source was analysed"
-              },
-              {
-                "path": "data.impactAnalysis.visible.userFeelings",
-                "op": "length",
-                "value": 0,
-                "why": "no user was observed"
+                "path": "error",
+                "op": "match",
+                "value": "Nothing was analysed",
+                "why": "no page evidence (context) was given, so any score or finding would be invented"
               }
             ]
-          },
-          "knownFailure": {
-            "category": "fabrication",
-            "reason": "for an empty directory target returns overallScore 54/grade F with invented findings ('Missing main content landmark', 'Delighted - Fast load time enhances experience', 'Missing viewport tag affects mobile performance') although no page or source exists"
           }
         },
         {
@@ -2841,21 +2832,23 @@
           "kind": "empty-project",
           "args": {},
           "expect": {
-            "outcome": "any",
+            "outcome": "error",
             "assert": [
               {
                 "path": "success",
                 "op": "eq",
                 "value": false,
                 "why": "vitest is not installed in the project and npm is offline, so no phase could run"
+              },
+              {
+                "path": "error",
+                "op": "match",
+                "value": "nothing was downloaded",
+                "why": "the runner must never be fetched with npx"
               }
             ]
           },
-          "timeoutMs": 120000,
-          "knownFailure": {
-            "category": "fabrication",
-            "reason": "in a project without vitest the scheduler shells out to `npx vitest`: online it silently downloads vitest from the npm registry and runs it; offline the runner cannot start, yet the tool returns success with 'Executed 1 phases, 0 tests (0 passed, 0 failed)' and ranAllTests: true"
-          }
+          "timeoutMs": 120000
         },
         {
           "name": "bad-input",
@@ -2887,16 +2880,16 @@
           "mcpCase": "empty-project",
           "fields": [
             {
-              "cli": "phases[0].totalTests",
-              "mcp": "data.phases[0].totalTests"
-            },
+              "cli": "success",
+              "mcp": "success"
+            }
+          ],
+          "expectExit": 1,
+          "assert": [
             {
-              "cli": "ranAllTests",
-              "mcp": "data.ranAllTests"
-            },
-            {
-              "cli": "gitAware",
-              "mcp": "data.gitAware"
+              "path": "error",
+              "op": "match",
+              "value": "nothing was downloaded"
             }
           ]
         }
@@ -2925,15 +2918,17 @@
                 "path": "data.summary.new",
                 "op": "eq",
                 "value": 0
+              },
+              {
+                "path": "data.comparisons[0].status",
+                "op": "eq",
+                "value": "not-measured",
+                "why": "no screenshot image was captured"
               }
             ]
           },
           "compare": "exact",
-          "normalize": [],
-          "knownFailure": {
-            "category": "fabrication",
-            "reason": "for an unreachable URL (port 9, no browser) reports a 'new' baseline with a screenshotPath and '1 new baselines created': captureScreenshot never takes a screenshot (VisualTesterService builds a path and an estimated load time)"
-          }
+          "normalize": []
         },
         {
           "name": "bad-input",
@@ -3053,13 +3048,18 @@
             "requirementsPath": "docs/missing.md"
           },
           "expect": {
-            "outcome": "any",
+            "outcome": "error",
             "assert": [
               {
                 "path": "success",
                 "op": "eq",
                 "value": false,
                 "why": "a requirements file that does not exist must be reported, not validated as complete"
+              },
+              {
+                "path": "error",
+                "op": "match",
+                "value": "not-found"
               }
             ]
           },
@@ -3068,11 +3068,7 @@
               "path": "data.savedFiles",
               "why": "list of saved result files; names carry a time stamp and random suffix (normalized) and the count is asserted separately"
             }
-          ],
-          "knownFailure": {
-            "category": "fabrication",
-            "reason": "a requirements file that does not exist returns success: true, status 'completed', requirementsAnalyzed: 0, coverage: 0 with no mention that the file is missing"
-          }
+          ]
         },
         {
           "name": "bad-input",
