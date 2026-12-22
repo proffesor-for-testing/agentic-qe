@@ -69,5 +69,34 @@
       }
     }
   },
-  "cli": {}
+  "cli": {
+    "aqe-memory-share-no-content-json": {
+      "argv": [
+        "memory",
+        "share",
+        "--from",
+        "agent-a",
+        "--to",
+        "agent-b",
+        "--domain",
+        "golden",
+        "--content",
+        "{}",
+        "--json"
+      ],
+      "exit": 1,
+      "fields": [
+        {
+          "cli": "success",
+          "mcp": "success",
+          "value": false
+        },
+        {
+          "cli": "error",
+          "mcp": "error",
+          "value": "Missing required parameter 'knowledgeContent' (non-empty object): there is nothing to share, so nothing was shared."
+        }
+      ]
+    }
+  }
 }
