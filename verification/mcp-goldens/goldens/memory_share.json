@@ -1,0 +1,77 @@
+{
+  "tool": "memory_share",
+  "definition": {
+    "description": "Share knowledge from one agent to others within a domain. Example: memory_share({ sourceAgentId: \"a1\", targetAgentIds: [\"a2\",\"a3\"], knowledgeDomain: \"patterns\" })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "sourceAgentId": {
+          "type": "string",
+          "description": "Source agent ID"
+        },
+        "targetAgentIds": {
+          "type": "array",
+          "description": "Target agent IDs",
+          "items": {
+            "type": "string"
+          }
+        },
+        "knowledgeDomain": {
+          "type": "string",
+          "description": "Knowledge domain"
+        }
+      },
+      "required": [
+        "sourceAgentId",
+        "targetAgentIds",
+        "knowledgeDomain"
+      ]
+    }
+  },
+  "cases": {
+    "unknown-agents": {
+      "request": {
+        "name": "memory_share",
+        "arguments": {
+          "sourceAgentId": "agent-a",
+          "targetAgentIds": [
+            "agent-b"
+          ],
+          "knowledgeDomain": "golden"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "shared": true,
+            "sourceAgent": "agent-a",
+            "targetAgents": [
+              "agent-b"
+            ],
+            "domain": "golden"
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "memory_share",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "shared": true
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

@@ -1,0 +1,76 @@
+{
+  "tool": "validation_pipeline",
+  "definition": {
+    "description": "Run structured validation pipeline (13-step requirements validation with gate enforcement and scoring). Example: validation_pipeline({ content: \"# Requirements\\n...\", pipeline: \"requirements\" })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "filePath": {
+          "type": "string",
+          "description": "Path to the document to validate"
+        },
+        "content": {
+          "type": "string",
+          "description": "Inline content to validate (alternative to filePath)"
+        },
+        "pipeline": {
+          "type": "string",
+          "description": "Pipeline type (default: requirements)",
+          "default": "requirements"
+        },
+        "steps": {
+          "type": "array",
+          "description": "Specific step IDs to run (default: all 13)",
+          "items": {
+            "type": "string"
+          }
+        },
+        "continueOnFailure": {
+          "type": "boolean",
+          "description": "Continue past blocking failures",
+          "default": false
+        },
+        "format": {
+          "type": "string",
+          "description": "Output format: markdown or json",
+          "default": "json"
+        }
+      }
+    }
+  },
+  "cases": {
+    "missing-file": {
+      "request": {
+        "name": "validation_pipeline",
+        "arguments": {
+          "filePath": "docs/missing.md"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "File not found: docs/missing.md"
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "validation_pipeline",
+        "arguments": {
+          "filePath": 12345
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Invalid validation_pipeline payload: 'filePath' must be a non-empty path string, got number"
+        }
+      }
+    }
+  },
+  "cli": {}
+}

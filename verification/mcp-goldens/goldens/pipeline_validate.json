@@ -1,0 +1,60 @@
+{
+  "tool": "pipeline_validate",
+  "definition": {
+    "description": "Validate a YAML pipeline definition without loading it. Example: pipeline_validate({ yaml: \"name: test\\nsteps: ...\" })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "yaml": {
+          "type": "string",
+          "description": "YAML pipeline definition to validate"
+        },
+        "variables": {
+          "type": "object",
+          "description": "Variable substitutions for validation"
+        }
+      },
+      "required": [
+        "yaml"
+      ]
+    }
+  },
+  "cases": {
+    "invalid-yaml": {
+      "request": {
+        "name": "pipeline_validate",
+        "arguments": {
+          "yaml": "name: golden\nsteps: []\n"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "valid": false,
+            "errors": [
+              "Missing or invalid required field 'id' (string)"
+            ]
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "pipeline_validate",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Parameter 'yaml' is required and must be a string."
+        }
+      }
+    }
+  },
+  "cli": {}
+}

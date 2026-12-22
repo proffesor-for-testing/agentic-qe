@@ -1,0 +1,48 @@
+{
+  "tool": "team_list",
+  "definition": {
+    "description": "List all active domain teams and their agent counts. Example: team_list({ domain: \"coverage-analysis\" })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "type": "string",
+          "description": "Filter by domain"
+        }
+      }
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "team_list",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": []
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "team_list",
+        "arguments": {
+          "domain": 12345
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": []
+        }
+      }
+    }
+  },
+  "cli": {}
+}

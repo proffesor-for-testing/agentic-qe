@@ -1,0 +1,51 @@
+{
+  "tool": "agent_status",
+  "definition": {
+    "description": "Get detailed status and current task of a specific agent. Example: agent_status({ agentId: \"agent-1\" })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agentId": {
+          "type": "string",
+          "description": "Agent ID"
+        }
+      },
+      "required": [
+        "agentId"
+      ]
+    }
+  },
+  "cases": {
+    "unknown-agent": {
+      "request": {
+        "name": "agent_status",
+        "arguments": {
+          "agentId": "agent-does-not-exist"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Agent not found: agent-does-not-exist"
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "agent_status",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Agent not found: undefined"
+        }
+      }
+    }
+  },
+  "cli": {}
+}

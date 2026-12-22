@@ -1,0 +1,80 @@
+{
+  "tool": "defect_predict",
+  "definition": {
+    "description": "Predict potential defects using AI analysis of code complexity and change history. Saves results (saveResults). Example: defect_predict({ target: \"src/auth/\" })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "string",
+          "description": "Target path"
+        },
+        "saveResults": {
+          "type": "boolean",
+          "description": "Save the prediction under .agentic-qe/results/defects/ (default true). Set false to predict without writing any files under .agentic-qe/results/. The server state store (.agentic-qe/memory.db) is updated either way.",
+          "default": true
+        }
+      },
+      "required": [
+        "target"
+      ]
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "defect_predict",
+        "arguments": {
+          "target": "src"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "taskId": "<id>",
+            "status": "completed",
+            "predictedDefects": [],
+            "riskScore": 0,
+            "recommendations": [
+              "No source files found in src. Ensure the path contains source code files."
+            ],
+            "duration": "<duration>",
+            "savedFiles": "<ignored>",
+            "resultsSaved": true,
+            "resultsNote": "Saved 1 result file(s) under .agentic-qe/results/; see savedFiles. Pass saveResults: false to skip."
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "defect_predict",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "taskId": "<id>",
+            "status": "completed",
+            "predictedDefects": [],
+            "riskScore": 0,
+            "recommendations": [
+              "No source files found in <ROOT>. Ensure the path contains source code files."
+            ],
+            "duration": "<duration>",
+            "savedFiles": "<ignored>",
+            "resultsSaved": true,
+            "resultsNote": "Saved 1 result file(s) under .agentic-qe/results/; see savedFiles. Pass saveResults: false to skip."
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

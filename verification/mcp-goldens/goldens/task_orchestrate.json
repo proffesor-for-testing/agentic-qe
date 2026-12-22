@@ -1,0 +1,106 @@
+{
+  "tool": "task_orchestrate",
+  "definition": {
+    "description": "Orchestrate a high-level QE task across multiple agents with parallel/sequential strategy. Example: task_orchestrate({ task: \"full regression test\", strategy: \"parallel\" })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "string",
+          "description": "Task description"
+        },
+        "strategy": {
+          "type": "string",
+          "description": "Execution strategy",
+          "enum": [
+            "parallel",
+            "sequential",
+            "adaptive"
+          ]
+        },
+        "filePaths": {
+          "type": "array",
+          "description": "Project files the task works on. A security scan or quality assessment runs on these files and is refused without them.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "priority": {
+          "type": "string",
+          "description": "Task priority (default: medium/p2)",
+          "enum": [
+            "p0",
+            "p1",
+            "p2",
+            "p3",
+            "critical",
+            "high",
+            "medium",
+            "low"
+          ]
+        }
+      },
+      "required": [
+        "task"
+      ]
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "task_orchestrate",
+        "arguments": {
+          "task": "Analyze test coverage for src",
+          "strategy": "sequential"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "taskId": "<id>",
+            "type": "analyze-coverage",
+            "priority": "p2",
+            "strategy": "sequential",
+            "status": "submitted",
+            "message": "Task orchestrated: Analyze test coverage for src",
+            "routing": {
+              "tier": 0,
+              "tierName": "Agent Booster",
+              "modelId": "<id>",
+              "executionStrategy": "booster",
+              "complexity": 6,
+              "confidence": 0.55,
+              "useAgentBooster": false,
+              "rationale": "Complexity: 6/100. Tier 0 selected. Complexity score: 6/100 (Tier 0)",
+              "decisionTimeMs": "<duration>"
+            },
+            "learning": {
+              "patternSearch": "vector",
+              "experienceGuidance": {
+                "mode": "vector"
+              }
+            }
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "task_orchestrate",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Failed to orchestrate task: Cannot read properties of undefined (reading 'toLowerCase')"
+        }
+      }
+    }
+  },
+  "cli": {}
+}

@@ -1,0 +1,62 @@
+{
+  "tool": "phase_end",
+  "definition": {
+    "description": "Trigger phase end hooks to store accumulated signals",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "phase": {
+          "type": "string",
+          "description": "QCSD phase name",
+          "enum": [
+            "ideation",
+            "refinement",
+            "development",
+            "cicd",
+            "production"
+          ]
+        },
+        "context": {
+          "type": "object",
+          "description": "Phase result data"
+        }
+      },
+      "required": [
+        "phase"
+      ]
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "phase_end",
+        "arguments": {
+          "phase": "development"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "hooksExecuted": 1
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "phase_end",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "hooksExecuted": 1
+        }
+      }
+    }
+  },
+  "cli": {}
+}

@@ -1,0 +1,107 @@
+{
+  "tool": "qe/learning/dream",
+  "definition": {
+    "description": "Trigger dream cycles for pattern discovery. Dreams find novel associations between patterns through spreading activation, generating actionable insights.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "description": "Action to perform: dream (run cycle), insights (view pending), apply (create pattern), history (view past), status (current state)",
+          "enum": [
+            "dream",
+            "insights",
+            "apply",
+            "history",
+            "status"
+          ]
+        },
+        "durationMs": {
+          "type": "number",
+          "description": "Duration of dream cycle in milliseconds (default: 30000, max: 60000)",
+          "default": 30000
+        },
+        "minPatterns": {
+          "type": "number",
+          "description": "Minimum patterns required to start dreaming (default: 10)",
+          "default": 10
+        },
+        "insightId": {
+          "type": "string",
+          "description": "Insight ID to apply (required for apply action)"
+        },
+        "limit": {
+          "type": "number",
+          "description": "Maximum results to return (default: 20)",
+          "default": 20
+        },
+        "loadFromReasoningBank": {
+          "type": "boolean",
+          "description": "Load patterns from ReasoningBank before dreaming (default: true)",
+          "default": true
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "qe/learning/dream",
+        "arguments": {
+          "action": "status"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "action": "status",
+            "success": true,
+            "status": {
+              "isDreaming": false,
+              "totalCycles": 0,
+              "totalInsights": 0,
+              "pendingInsights": 0
+            }
+          },
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "learning-optimization",
+            "toolName": "qe/learning/dream",
+            "dataSource": "real"
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "qe/learning/dream",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Validation failed: Missing required field: action",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "learning-optimization",
+            "toolName": "qe/learning/dream",
+            "dataSource": "real"
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

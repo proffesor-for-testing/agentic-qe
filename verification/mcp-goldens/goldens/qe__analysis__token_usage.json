@@ -1,0 +1,125 @@
+{
+  "tool": "qe/analysis/token_usage",
+  "definition": {
+    "description": "Analyze token consumption patterns and identify optimization opportunities across agents and domains.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "description": "Type of analysis to perform",
+          "enum": [
+            "session",
+            "agent",
+            "domain",
+            "task",
+            "efficiency",
+            "dashboard"
+          ]
+        },
+        "timeframe": {
+          "type": "string",
+          "description": "Time period to analyze",
+          "enum": [
+            "1h",
+            "24h",
+            "7d",
+            "30d"
+          ]
+        },
+        "agentId": {
+          "type": "string",
+          "description": "Specific agent ID to analyze (for agent operation)"
+        },
+        "domain": {
+          "type": "string",
+          "description": "Specific domain to analyze (for domain operation)",
+          "enum": [
+            "test-generation",
+            "test-execution",
+            "coverage-analysis",
+            "quality-assessment",
+            "defect-intelligence",
+            "requirements-validation",
+            "code-intelligence",
+            "security-compliance",
+            "contract-testing",
+            "visual-accessibility",
+            "chaos-resilience",
+            "learning-optimization"
+          ]
+        }
+      },
+      "required": [
+        "operation"
+      ]
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "qe/analysis/token_usage",
+        "arguments": {
+          "operation": "session"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "operation": "session",
+            "timeframe": "all",
+            "summary": {
+              "totalTokens": 0,
+              "totalCost": "$0.00",
+              "tokensSaved": 0,
+              "savingsPercentage": 0
+            },
+            "breakdown": {},
+            "optimization": {
+              "patternsReused": 0,
+              "cacheHits": 0,
+              "earlyExits": 0,
+              "recommendations": [
+                "No token usage recorded yet. Start executing tasks to track consumption."
+              ]
+            }
+          },
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "learning-optimization",
+            "toolName": "qe/analysis/token_usage",
+            "dataSource": "real"
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "qe/analysis/token_usage",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Validation failed: Missing required field: operation",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "learning-optimization",
+            "toolName": "qe/analysis/token_usage",
+            "dataSource": "real"
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

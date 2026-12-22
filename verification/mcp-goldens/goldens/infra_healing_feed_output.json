@@ -1,0 +1,51 @@
+{
+  "tool": "infra_healing_feed_output",
+  "definition": {
+    "description": "Feed test runner stdout/stderr for automatic infrastructure error detection. Example: infra_healing_feed_output({ output: \"ECONNREFUSED 127.0.0.1:5432\" })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "output": {
+          "type": "string",
+          "description": "Test runner stdout/stderr output"
+        }
+      }
+    }
+  },
+  "cases": {
+    "empty-output": {
+      "request": {
+        "name": "infra_healing_feed_output",
+        "arguments": {
+          "output": ""
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Missing required parameter: output"
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "infra_healing_feed_output",
+        "arguments": {
+          "output": 12345
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "code": "tool_execution_error",
+          "error": "Tool execution failed"
+        }
+      }
+    }
+  },
+  "cli": {}
+}

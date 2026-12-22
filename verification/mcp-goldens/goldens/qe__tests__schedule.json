@@ -1,0 +1,131 @@
+{
+  "tool": "qe/tests/schedule",
+  "definition": {
+    "description": "Schedule and execute tests using phase-based pipeline with git-aware selection and flaky tracking. Runs tests in phases (unit, integration, e2e), selects affected tests from git changes, and tracks flaky tests.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "cwd": {
+          "type": "string",
+          "description": "Working directory for test execution (defaults to project root)"
+        },
+        "gitRef": {
+          "type": "string",
+          "description": "Git ref to compare for affected test selection (e.g., \"main\", \"HEAD~3\")"
+        },
+        "useGitAware": {
+          "type": "boolean",
+          "description": "Enable git-aware test selection to only run affected tests",
+          "default": true
+        },
+        "trackFlaky": {
+          "type": "boolean",
+          "description": "Enable flaky test tracking and quarantine",
+          "default": true
+        }
+      }
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "qe/tests/schedule",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "pipelineId": "<id>",
+            "phases": [
+              {
+                "phaseId": "<id>",
+                "phaseName": "Unit Tests",
+                "totalTests": 0,
+                "passed": 0,
+                "failed": 0,
+                "passRate": 0,
+                "durationMs": "<duration>"
+              }
+            ],
+            "gitAware": {
+              "enabled": false,
+              "selectedTests": 0
+            },
+            "flakyTracking": {
+              "enabled": true
+            },
+            "totalDuration": "<duration>",
+            "ranAllTests": true,
+            "summary": "Executed 1 phases, 0 tests (0 passed, 0 failed) in <n>ms"
+          },
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "test-execution",
+            "toolName": "qe/tests/schedule",
+            "dataSource": "real"
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "qe/tests/schedule",
+        "arguments": {
+          "cwd": 12345
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Validation failed: cwd must be of type string, got number",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "test-execution",
+            "toolName": "qe/tests/schedule",
+            "dataSource": "real"
+          }
+        }
+      }
+    }
+  },
+  "cli": {
+    "aqe-test-schedule-json": {
+      "argv": [
+        "test",
+        "schedule",
+        "-F",
+        "json"
+      ],
+      "exit": 0,
+      "fields": [
+        {
+          "cli": "phases[0].totalTests",
+          "mcp": "data.phases[0].totalTests",
+          "value": 0
+        },
+        {
+          "cli": "ranAllTests",
+          "mcp": "data.ranAllTests",
+          "value": true
+        },
+        {
+          "cli": "gitAware",
+          "mcp": "data.gitAware",
+          "value": {
+            "enabled": false,
+            "selectedTests": 0
+          }
+        }
+      ]
+    }
+  }
+}

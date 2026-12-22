@@ -1,0 +1,89 @@
+{
+  "tool": "qe/quality/gate",
+  "definition": {
+    "description": "Two-gate, three-valued quality verdict (ADR-119): mechanical oracle gate plus a frontier judge grading plus failure-mode verification reach. Returns pass|fail|inconclusive.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "checklistId": {
+          "type": "string",
+          "description": "Pinned ADR-117 anchor checklist id (e.g. \"A1-inRange\")"
+        },
+        "artifact": {
+          "type": "string",
+          "description": "The artifact under judgement (produced test source / spec output)"
+        },
+        "oracle": {
+          "type": "object",
+          "description": "ADR-113 mechanical oracle result. Omit ⇒ mechanical fail (test did not execute)."
+        },
+        "anchorPath": {
+          "type": "string",
+          "description": "Override the frozen anchor path (ADR-117)"
+        },
+        "verificationManifest": {
+          "type": "object",
+          "description": "Hashed, revision-bound failure-mode verification reach manifest (#651)"
+        },
+        "model": {
+          "type": "string",
+          "description": "Frontier judge model id (ADR-111: always frontier-tier)"
+        }
+      },
+      "required": [
+        "checklistId",
+        "artifact"
+      ]
+    }
+  },
+  "cases": {
+    "unknown-checklist": {
+      "request": {
+        "name": "qe/quality/gate",
+        "arguments": {
+          "checklistId": "missing-checklist",
+          "artifact": "src"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Quality gate failed: Unknown checklist id \"missing-checklist\" in anchor <REPO>/verification/anchors/qe-anchor-v1.json. Available: A1-inRange, A2-letterGrade, A3-isBlank, A4-countAbove, A5-parseBool",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "quality-assessment",
+            "toolName": "qe/quality/gate",
+            "dataSource": "fallback"
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "qe/quality/gate",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Validation failed: Missing required field: checklistId; Missing required field: artifact",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "quality-assessment",
+            "toolName": "qe/quality/gate",
+            "dataSource": "real"
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

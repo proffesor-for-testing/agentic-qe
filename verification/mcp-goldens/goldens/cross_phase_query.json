@@ -1,0 +1,67 @@
+{
+  "tool": "cross_phase_query",
+  "definition": {
+    "description": "Query cross-phase signals by loop type with optional filters",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "loop": {
+          "type": "string",
+          "description": "Feedback loop type",
+          "enum": [
+            "strategic",
+            "tactical",
+            "operational",
+            "quality-criteria"
+          ]
+        },
+        "maxAge": {
+          "type": "string",
+          "description": "Maximum signal age (e.g., \"30d\", \"24h\")"
+        },
+        "filter": {
+          "type": "object",
+          "description": "Additional filters"
+        }
+      },
+      "required": [
+        "loop"
+      ]
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "cross_phase_query",
+        "arguments": {
+          "loop": "tactical"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "signals": [],
+          "count": 0
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "cross_phase_query",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "code": "tool_execution_error",
+          "error": "Tool execution failed"
+        }
+      }
+    }
+  },
+  "cli": {}
+}

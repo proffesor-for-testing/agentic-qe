@@ -1,0 +1,51 @@
+{
+  "tool": "task_status",
+  "definition": {
+    "description": "Get detailed status, progress, and result of a specific task. Example: task_status({ taskId: \"abc-123\" })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string",
+          "description": "Task ID"
+        }
+      },
+      "required": [
+        "taskId"
+      ]
+    }
+  },
+  "cases": {
+    "unknown-task": {
+      "request": {
+        "name": "task_status",
+        "arguments": {
+          "taskId": "task-does-not-exist"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Task not found: task-does-not-exist"
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "task_status",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Task not found: undefined"
+        }
+      }
+    }
+  },
+  "cli": {}
+}

@@ -1,0 +1,30 @@
+{
+  "tool": "team_rebalance",
+  "definition": {
+    "description": "Rebalance agents across domain teams based on current load. Example: team_rebalance({})",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "team_rebalance",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "moves": [],
+            "teamsAffected": 0
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

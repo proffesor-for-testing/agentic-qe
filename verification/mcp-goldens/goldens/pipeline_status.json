@@ -1,0 +1,51 @@
+{
+  "tool": "pipeline_status",
+  "definition": {
+    "description": "Read pipeline execution status and parallel composition receipts without raw step outputs.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "executionId": {
+          "type": "string",
+          "description": "Execution ID returned by pipeline_run"
+        }
+      },
+      "required": [
+        "executionId"
+      ]
+    }
+  },
+  "cases": {
+    "unknown-execution": {
+      "request": {
+        "name": "pipeline_status",
+        "arguments": {
+          "executionId": "missing-exec"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Pipeline execution not found: missing-exec"
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "pipeline_status",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Parameter 'executionId' is required and must be a string."
+        }
+      }
+    }
+  },
+  "cli": {}
+}

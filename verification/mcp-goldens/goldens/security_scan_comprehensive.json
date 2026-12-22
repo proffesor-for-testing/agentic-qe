@@ -1,0 +1,207 @@
+{
+  "tool": "security_scan_comprehensive",
+  "definition": {
+    "description": "Run security scans with execution evidence and explicit coverage limitations. Complete means the declared required scope ran, not that all vulnerabilities are absent. Example: security_scan_comprehensive({ target: \"src/\", sast: true })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "sast": {
+          "type": "boolean",
+          "description": "Run SAST scan",
+          "default": true
+        },
+        "dast": {
+          "type": "boolean",
+          "description": "Run DAST scan",
+          "default": false
+        },
+        "target": {
+          "type": "string",
+          "description": "Source file or directory for SAST"
+        },
+        "targetUrl": {
+          "type": "string",
+          "description": "URL for a requested DAST scan"
+        },
+        "dependencies": {
+          "type": "boolean",
+          "description": "Check package.json dependencies against OSV advisories (sends package names and versions to the OSV API). If the lookup fails or is partial, dependencyScan.status is incomplete/failed: advisories could not be checked, which is not zero vulnerabilities.",
+          "default": false
+        },
+        "saveResults": {
+          "type": "boolean",
+          "description": "Save scan results and a report under .agentic-qe/results/security/ (default true). Set false to scan without writing any files under .agentic-qe/results/. The server state store (.agentic-qe/memory.db) is updated either way.",
+          "default": true
+        }
+      }
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "security_scan_comprehensive",
+        "arguments": {
+          "sast": true,
+          "target": "src"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "taskId": "<id>",
+            "status": "unavailable",
+            "vulnerabilities": 0,
+            "critical": 0,
+            "high": 0,
+            "medium": 0,
+            "low": 0,
+            "informational": 0,
+            "topVulnerabilities": [],
+            "findings": [],
+            "recommendations": [
+              "No findings reported; requested analysis is incomplete or unverified. Inspect execution receipts."
+            ],
+            "evidence": {
+              "schemaVersion": 1,
+              "completeness": "none",
+              "requestedFiles": 0,
+              "requestedPaths": [],
+              "duplicateInputs": 0,
+              "files": [],
+              "engines": [
+                {
+                  "id": "<id>",
+                  "requested": true,
+                  "required": false,
+                  "status": "not-run",
+                  "scope": "parent-directory",
+                  "target": "src",
+                  "analyzedFiles": 0,
+                  "ruleIds": [],
+                  "rulesetDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+                  "ruleCoverage": "known",
+                  "errors": [],
+                  "limitations": [
+                    "Manifest name patterns are advisories, not a resolved dependency or version audit."
+                  ]
+                },
+                {
+                  "id": "<id>",
+                  "requested": true,
+                  "required": true,
+                  "status": "not-run",
+                  "scope": "requested-files",
+                  "analyzedFiles": 0,
+                  "ruleIds": [],
+                  "rulesetDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+                  "ruleCoverage": "known",
+                  "errors": [],
+                  "limitations": [
+                    "Generic text patterns do not establish language-specific or dependency vulnerability coverage."
+                  ]
+                },
+                {
+                  "id": "<id>",
+                  "requested": true,
+                  "required": false,
+                  "status": "not-run",
+                  "scope": "requested-files",
+                  "analyzedFiles": 0,
+                  "ruleCoverage": "unknown",
+                  "errors": [],
+                  "limitations": [
+                    "No JS/TS files were available for language-specific SAST."
+                  ]
+                },
+                {
+                  "id": "<id>",
+                  "requested": false,
+                  "required": false,
+                  "status": "disabled",
+                  "scope": "url",
+                  "ruleCoverage": "unknown",
+                  "errors": [],
+                  "limitations": []
+                }
+              ],
+              "limitations": [
+                "Manifest name patterns are advisories, not a resolved dependency or version audit.",
+                "Generic text patterns do not establish language-specific or dependency vulnerability coverage.",
+                "No JS/TS files were available for language-specific SAST."
+              ],
+              "discovery": {
+                "status": "complete",
+                "policy": "aqe-security-source-files@1",
+                "issues": [],
+                "excludedPaths": []
+              }
+            },
+            "limitations": [
+              "Manifest name patterns are advisories, not a resolved dependency or version audit.",
+              "Generic text patterns do not establish language-specific or dependency vulnerability coverage.",
+              "No JS/TS files were available for language-specific SAST."
+            ],
+            "filesScanned": 0,
+            "jstsFilesScanned": 0,
+            "otherFilesScanned": 0,
+            "deepAnalysisPerformed": false,
+            "analysisDepth": "none",
+            "scanTypes": {
+              "sast": true,
+              "dast": false,
+              "dependencies": false
+            },
+            "note": "No verified language-specific SAST ran. Generic pattern matches and partial findings do not establish that the target is free of vulnerabilities.",
+            "duration": "<duration>",
+            "savedFiles": [
+              "<ROOT>/.agentic-qe/results/security/<stamp>_scan.json",
+              "<ROOT>/.agentic-qe/results/security/<stamp>_scan.sarif",
+              "<ROOT>/.agentic-qe/results/security/<stamp>_report.md"
+            ],
+            "resultsSaved": true,
+            "resultsNote": "Saved 3 result file(s) under .agentic-qe/results/; see savedFiles. Pass saveResults: false to skip."
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "security_scan_comprehensive",
+        "arguments": {
+          "sast": "not-a-boolean"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Failed to scan security: sast must be a boolean"
+        }
+      }
+    }
+  },
+  "cli": {
+    "aqe-security-sast-json": {
+      "argv": [
+        "security",
+        "--sast",
+        "-t",
+        "src",
+        "-F",
+        "json"
+      ],
+      "exit": 1,
+      "fields": [
+        {
+          "cli": "vulnerabilities",
+          "mcp": "data.findings",
+          "value": []
+        }
+      ]
+    }
+  }
+}

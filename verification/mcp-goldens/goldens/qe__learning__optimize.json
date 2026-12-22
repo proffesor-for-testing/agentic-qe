@@ -1,0 +1,175 @@
+{
+  "tool": "qe/learning/optimize",
+  "definition": {
+    "description": "Cross-domain learning, pattern recognition, strategy optimization, and knowledge transfer.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "description": "Learning action to perform",
+          "enum": [
+            "learn",
+            "optimize",
+            "transfer",
+            "patterns",
+            "dashboard"
+          ]
+        },
+        "domain": {
+          "type": "string",
+          "description": "Source domain for learning/optimization",
+          "enum": [
+            "test-generation",
+            "test-execution",
+            "coverage-analysis",
+            "quality-assessment",
+            "defect-intelligence",
+            "requirements-validation",
+            "code-intelligence",
+            "security-compliance",
+            "contract-testing",
+            "visual-accessibility",
+            "chaos-resilience",
+            "learning-optimization"
+          ]
+        },
+        "experienceIds": {
+          "type": "array",
+          "description": "Specific experience IDs to learn from",
+          "items": {
+            "type": "string",
+            "description": "Experience ID"
+          }
+        },
+        "targetDomain": {
+          "type": "string",
+          "description": "Target domain for knowledge transfer"
+        },
+        "objective": {
+          "type": "object",
+          "description": "Optimization objective"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "qe/learning/optimize",
+        "arguments": {
+          "action": "dashboard"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "action": "dashboard",
+            "dashboardResult": {
+              "overallLearningRate": null,
+              "totalPatterns": 0,
+              "totalKnowledge": 0,
+              "experiencesLast24h": 0,
+              "topPerformingDomains": [],
+              "evidenceStatus": "insufficient-evidence",
+              "unmeasured": [
+                "overallLearningRate",
+                "topPerformingDomains"
+              ],
+              "learningTrend": [
+                {
+                  "timestamp": "<time>",
+                  "metric": "patterns-learned",
+                  "value": 0
+                },
+                {
+                  "timestamp": "<time>",
+                  "metric": "patterns-learned",
+                  "value": 0
+                },
+                {
+                  "timestamp": "<time>",
+                  "metric": "patterns-learned",
+                  "value": 0
+                },
+                {
+                  "timestamp": "<time>",
+                  "metric": "patterns-learned",
+                  "value": 0
+                },
+                {
+                  "timestamp": "<time>",
+                  "metric": "patterns-learned",
+                  "value": 0
+                },
+                {
+                  "timestamp": "<time>",
+                  "metric": "patterns-learned",
+                  "value": 0
+                },
+                {
+                  "timestamp": "<time>",
+                  "metric": "patterns-learned",
+                  "value": 0
+                }
+              ],
+              "recentMilestones": [],
+              "sona": {
+                "available": true,
+                "stats": {
+                  "totalPatterns": 0,
+                  "uniqueTypes": 0,
+                  "uniqueDomains": 0,
+                  "avgConfidence": 0,
+                  "avgUsage": 0,
+                  "totalSuccesses": 0,
+                  "totalFailures": 0,
+                  "byType": {},
+                  "byDomain": {}
+                }
+              }
+            },
+            "evidenceStatus": "insufficient-evidence"
+          },
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "learning-optimization",
+            "toolName": "qe/learning/optimize",
+            "dataSource": "real"
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "qe/learning/optimize",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Validation failed: Missing required field: action",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "learning-optimization",
+            "toolName": "qe/learning/optimize",
+            "dataSource": "real"
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

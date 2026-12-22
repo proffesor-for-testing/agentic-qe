@@ -1,0 +1,115 @@
+{
+  "tool": "qe/coverage/gaps",
+  "definition": {
+    "description": "Find coverage gaps using O(log n) HNSW vector search. Prioritizes by risk, complexity, or ML confidence using real coverage data.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "string",
+          "description": "Target directory to analyze",
+          "default": "."
+        },
+        "coverageFile": {
+          "type": "string",
+          "description": "Path to coverage report file"
+        },
+        "minRisk": {
+          "type": "number",
+          "description": "Minimum risk score to include (0-1)",
+          "default": 0.3
+        },
+        "limit": {
+          "type": "number",
+          "description": "Maximum number of gaps to return",
+          "default": 20
+        },
+        "prioritization": {
+          "type": "string",
+          "description": "Gap prioritization strategy",
+          "enum": [
+            "complexity",
+            "criticality",
+            "change-frequency",
+            "ml-confidence"
+          ],
+          "default": "complexity"
+        },
+        "includeGhost": {
+          "type": "boolean",
+          "description": "Include ADR-059 ghost intent coverage analysis (detect untested behavioral intents)",
+          "default": false
+        },
+        "language": {
+          "type": "string",
+          "description": "Source language filter (java, csharp, go, rust, kotlin, swift, dart)"
+        },
+        "coverageFormat": {
+          "type": "string",
+          "description": "Coverage format hint",
+          "enum": [
+            "lcov",
+            "json",
+            "jacoco",
+            "dotcover",
+            "tarpaulin",
+            "gocover",
+            "kover",
+            "xcresult"
+          ]
+        }
+      }
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "qe/coverage/gaps",
+        "arguments": {
+          "target": "src"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "No coverage data found by autodiscovery under target 'src'. Run your test suite with coverage enabled, or pass coverageFile pointing to an existing report.",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "coverage-analysis",
+            "toolName": "qe/coverage/gaps",
+            "dataSource": "real"
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "qe/coverage/gaps",
+        "arguments": {
+          "target": 12345
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Validation failed: target must be of type string, got number",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "coverage-analysis",
+            "toolName": "qe/coverage/gaps",
+            "dataSource": "real"
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

@@ -1,0 +1,83 @@
+{
+  "tool": "team_message",
+  "definition": {
+    "description": "Send a typed message between two agents (findings, challenges, alerts). Example: team_message({ from: \"a1\", to: \"a2\", type: \"finding\", payload: { issue: \"flaky test\" } })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string",
+          "description": "Sender agent ID"
+        },
+        "to": {
+          "type": "string",
+          "description": "Recipient agent ID"
+        },
+        "type": {
+          "type": "string",
+          "description": "Message type",
+          "enum": [
+            "task-assignment",
+            "finding",
+            "challenge",
+            "consensus",
+            "alert",
+            "heartbeat",
+            "idle-notification",
+            "completion-report"
+          ]
+        },
+        "payload": {
+          "type": "object",
+          "description": "Message payload"
+        },
+        "domain": {
+          "type": "string",
+          "description": "Override domain context"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "type",
+        "payload"
+      ]
+    }
+  },
+  "cases": {
+    "unknown-sender": {
+      "request": {
+        "name": "team_message",
+        "arguments": {
+          "from": "agent-a",
+          "to": "agent-b",
+          "type": "finding",
+          "payload": {}
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Failed to send message: Unknown sender 'agent-a'. Register the agent first with registerAgent() or createTeam()."
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "team_message",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Invalid message type: 'undefined'. Valid types: task-assignment, finding, challenge, consensus, alert, heartbeat, idle-notification, completion-report"
+        }
+      }
+    }
+  },
+  "cli": {}
+}

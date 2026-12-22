@@ -1,0 +1,93 @@
+{
+  "tool": "qe/mincut/strengthen",
+  "definition": {
+    "description": "Strengthen swarm topology by adding edges between weak and strong vertices.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "targetImprovement": {
+          "type": "number",
+          "description": "Target improvement in MinCut value",
+          "default": 1
+        },
+        "targetVertices": {
+          "type": "array",
+          "description": "Specific vertices to strengthen",
+          "items": {
+            "type": "string",
+            "description": "Vertex ID"
+          }
+        },
+        "apply": {
+          "type": "boolean",
+          "description": "Apply changes (true) or simulate (false)",
+          "default": false
+        }
+      }
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "qe/mincut/strengthen",
+        "arguments": {
+          "apply": false
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "beforeMinCut": 0,
+            "afterMinCut": 1,
+            "improvement": 1,
+            "actionsApplied": [
+              {
+                "type": "add_edge",
+                "source": "domain:defect-intelligence",
+                "target": "domain:test-generation",
+                "weight": 1
+              }
+            ],
+            "applied": false
+          },
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "coordination",
+            "toolName": "qe/mincut/strengthen",
+            "dataSource": "real"
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "qe/mincut/strengthen",
+        "arguments": {
+          "targetImprovement": "not-a-number"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Validation failed: targetImprovement must be of type number, got string",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "coordination",
+            "toolName": "qe/mincut/strengthen",
+            "dataSource": "real"
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

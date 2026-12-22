@@ -1,0 +1,147 @@
+{
+  "tool": "routing_economics",
+  "definition": {
+    "description": "Get economic routing report: tier efficiency, budget status, cost-per-quality analysis, and savings opportunities. Example: routing_economics({ taskComplexity: 0.5 })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "taskComplexity": {
+          "type": "number",
+          "description": "Task complexity score 0-1 for tier scoring (default: 0.5)",
+          "default": 0.5
+        }
+      }
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "routing_economics",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "taskComplexity": 0.5,
+            "tierEfficiency": [
+              {
+                "tier": "sonnet",
+                "qualityScore": 0.75,
+                "estimatedCostUsd": 0.021,
+                "qualityPerDollar": 35.714285714285715,
+                "economicScore": 0.77
+              },
+              {
+                "tier": "haiku",
+                "qualityScore": 0.45000000000000007,
+                "estimatedCostUsd": 0.0035,
+                "qualityPerDollar": 128.57142857142858,
+                "economicScore": 0.6566666666666667
+              },
+              {
+                "tier": "opus",
+                "qualityScore": 0.9,
+                "estimatedCostUsd": 0.105,
+                "qualityPerDollar": 8.571428571428571,
+                "economicScore": 0.54
+              },
+              {
+                "tier": "booster",
+                "qualityScore": 0.09999999999999998,
+                "estimatedCostUsd": 0,
+                "qualityPerDollar": "Infinity",
+                "economicScore": 0.46
+              }
+            ],
+            "currentHourlyCostUsd": 0,
+            "currentDailyCostUsd": 0,
+            "budgetRemaining": {
+              "hourly": null,
+              "daily": null
+            },
+            "recommendation": "Most cost-efficient tier: sonnet (score=0.770, quality=0.75)",
+            "savingsOpportunity": {
+              "usd": 0.10149999999999999,
+              "description": "Switch from opus ($0.1050/task) to haiku ($0.0035/task) for comparable tasks to save ~$0.1015/task"
+            }
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "routing_economics",
+        "arguments": {
+          "taskComplexity": "not-a-number"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "taskComplexity must be a number between 0 and 1, got \"not-a-number\""
+        }
+      }
+    }
+  },
+  "cli": {
+    "aqe-routing-economics-json": {
+      "argv": [
+        "routing",
+        "economics",
+        "--json"
+      ],
+      "exit": 0,
+      "fields": [
+        {
+          "cli": "tierEfficiency",
+          "mcp": "data.tierEfficiency",
+          "value": [
+            {
+              "tier": "sonnet",
+              "qualityScore": 0.75,
+              "estimatedCostUsd": 0.021,
+              "qualityPerDollar": 35.714285714285715,
+              "economicScore": 0.77
+            },
+            {
+              "tier": "haiku",
+              "qualityScore": 0.45000000000000007,
+              "estimatedCostUsd": 0.0035,
+              "qualityPerDollar": 128.57142857142858,
+              "economicScore": 0.6566666666666667
+            },
+            {
+              "tier": "opus",
+              "qualityScore": 0.9,
+              "estimatedCostUsd": 0.105,
+              "qualityPerDollar": 8.571428571428571,
+              "economicScore": 0.54
+            },
+            {
+              "tier": "booster",
+              "qualityScore": 0.09999999999999998,
+              "estimatedCostUsd": 0,
+              "qualityPerDollar": "Infinity",
+              "economicScore": 0.46
+            }
+          ]
+        },
+        {
+          "cli": "recommendation",
+          "mcp": "data.recommendation",
+          "value": "Most cost-efficient tier: sonnet (score=0.770, quality=0.75)"
+        },
+        {
+          "cli": "currentDailyCostUsd",
+          "mcp": "data.currentDailyCostUsd",
+          "value": 0
+        }
+      ]
+    }
+  }
+}

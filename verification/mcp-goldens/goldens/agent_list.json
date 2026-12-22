@@ -1,0 +1,48 @@
+{
+  "tool": "agent_list",
+  "definition": {
+    "description": "List all active agents, optionally filtered by domain. Example: agent_list({ domain: \"test-generation\" })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "type": "string",
+          "description": "Filter by domain"
+        }
+      }
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "agent_list",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": []
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "agent_list",
+        "arguments": {
+          "domain": 12345
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": []
+        }
+      }
+    }
+  },
+  "cli": {}
+}

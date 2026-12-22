@@ -1,0 +1,80 @@
+{
+  "tool": "chaos_test",
+  "definition": {
+    "description": "Chaos resilience request; injects no faults itself (returns not-executed, null resilience, guidance). Saves results (saveResults). Example: chaos_test({ faultType: \"latency\", target: \"api-service\" })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "faultType": {
+          "type": "string",
+          "description": "Type of fault to inject"
+        },
+        "target": {
+          "type": "string",
+          "description": "Target service"
+        },
+        "saveResults": {
+          "type": "boolean",
+          "description": "Save the chaos run results under .agentic-qe/results/chaos/ (default true). Set false to run without writing any files under .agentic-qe/results/. The server state store (.agentic-qe/memory.db) is updated either way.",
+          "default": true
+        }
+      }
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "chaos_test",
+        "arguments": {
+          "faultType": "latency",
+          "target": "src"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "taskId": "<id>",
+            "status": "not-executed",
+            "faultType": "latency",
+            "resilience": null,
+            "note": "Chaos engineering requires infrastructure-level fault injection. Use tools like Chaos Monkey, Litmus, or toxiproxy for real resilience testing. For Node.js apps, consider: nock (HTTP faults), testcontainers (dependency failures).",
+            "duration": "<duration>",
+            "savedFiles": "<ignored>",
+            "resultsSaved": true,
+            "resultsNote": "Saved 1 result file(s) under .agentic-qe/results/; see savedFiles. Pass saveResults: false to skip."
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "chaos_test",
+        "arguments": {
+          "faultType": 12345
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "taskId": "<id>",
+            "status": "not-executed",
+            "faultType": 12345,
+            "resilience": null,
+            "note": "Chaos engineering requires infrastructure-level fault injection. Use tools like Chaos Monkey, Litmus, or toxiproxy for real resilience testing. For Node.js apps, consider: nock (HTTP faults), testcontainers (dependency failures).",
+            "duration": "<duration>",
+            "savedFiles": "<ignored>",
+            "resultsSaved": true,
+            "resultsNote": "Saved 1 result file(s) under .agentic-qe/results/; see savedFiles. Pass saveResults: false to skip."
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

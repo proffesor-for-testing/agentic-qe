@@ -1,0 +1,3902 @@
+{
+  "schemaVersion": "mcp-contract-goldens/v1",
+  "description": "MCP contract goldens: one deterministic, offline request/response golden per advertised MCP tool, run against dist/mcp/bundle.js in a fresh empty fixture project per tool (scripts/mcp-contract-goldens.mjs). Every case is also checked against the generic response contract (JSON-RPC envelope, JSON payload with boolean success, isError === !success, non-empty error text, no stack trace).",
+  "conventions": {
+    "kind": "empty-project = read/analyse an empty project (no source, tests, coverage, memory, patterns); not-found = refer to something that does not exist; bad-input = missing required or wrongly typed parameters; happy-path = a write that must succeed",
+    "expect.outcome": "success | error (tool-error or JSON-RPC error) | any (used with knownFailure when the correct outcome is the thing being asserted)",
+    "compare": "exact (default; the normalized payload must match the golden) | shape (keys and value types only; compareWhy says why) | outcome",
+    "ignore": "paths replaced by <ignored> before comparison, each with a reason",
+    "knownFailure": "a real product bug the golden exposes. The case must keep failing; if it starts passing the check fails until the entry is removed. category: fabrication | input-validation | error-shape | cli-mcp-parity",
+    "skipped": "case or tool not run, with the reason (never silent)",
+    "noBadInput": "why a tool has no bad-input case",
+    "normalization": "responses are normalized before comparison by the rules in scripts/mcp-goldens/normalize.mjs (print them with `node scripts/mcp-contract-goldens.mjs --rules`)",
+    "environment": "each tool runs in a fresh fixture (package.json, empty src/, .git marker) with HOME inside it, AQE_* unset, provider keys blank and npm/Hugging Face offline (scripts/mcp-goldens/client.mjs)",
+    "cli": "CLI-MCP parity: run the CLI in the same fixture after the MCP server exited and compare the listed fields with the named MCP case"
+  },
+  "defaults": {
+    "setup": [
+      {
+        "tool": "fleet_init",
+        "args": {
+          "maxAgents": 2
+        }
+      }
+    ],
+    "timeoutMs": 60000
+  },
+  "tools": {
+    "accessibility_test": {
+      "cases": [
+        {
+          "name": "unreachable-url",
+          "kind": "empty-project",
+          "args": {
+            "url": "http://127.0.0.1:9/"
+          },
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.measured",
+                "op": "eq",
+                "value": false
+              },
+              {
+                "path": "data.status",
+                "op": "eq",
+                "value": "not-measured"
+              },
+              {
+                "path": "data.violations",
+                "op": "length",
+                "value": 0
+              },
+              {
+                "path": "data.passed",
+                "op": "eq",
+                "value": false
+              }
+            ]
+          },
+          "compare": "shape",
+          "compareWhy": "notMeasuredReason carries the local browser error text, which differs by host (browser installed or not)"
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "url"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "advisor_consult": {
+      "cases": [
+        {
+          "name": "no-provider",
+          "kind": "empty-project",
+          "args": {
+            "agent": "qe-test-architect",
+            "task": "review"
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "provider"
+              }
+            ]
+          },
+          "knownFailure": {
+            "category": "error-shape",
+            "reason": "error responses have no boolean 'success' field ({error, exit_code}), unlike every other tool"
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "agent"
+              }
+            ]
+          },
+          "knownFailure": {
+            "category": "error-shape",
+            "reason": "error responses have no boolean 'success' field, unlike every other tool"
+          }
+        }
+      ]
+    },
+    "agent_complete": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {
+            "agentName": "qe-golden",
+            "result": {}
+          },
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "signalsStored",
+                "op": "eq",
+                "value": 0
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error"
+          },
+          "knownFailure": {
+            "category": "input-validation",
+            "reason": "required/typed parameter 'agentName/result' is not validated: the call succeeds instead of returning a caller error"
+          }
+        }
+      ]
+    },
+    "agent_list": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {},
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data",
+                "op": "length",
+                "value": 0,
+                "why": "no agent was spawned"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {
+            "domain": 12345
+          },
+          "expect": {
+            "outcome": "error"
+          },
+          "knownFailure": {
+            "category": "input-validation",
+            "reason": "required/typed parameter 'domain' is not validated: the call succeeds instead of returning a caller error"
+          }
+        }
+      ]
+    },
+    "agent_metrics": {
+      "cases": [
+        {
+          "name": "unknown-agent",
+          "kind": "not-found",
+          "args": {
+            "agentId": "agent-does-not-exist"
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "not found"
+              }
+            ]
+          },
+          "compare": "shape",
+          "compareWhy": "the fabricated resourceStats.memory is the host process memory and changes every run",
+          "knownFailure": {
+            "category": "fabrication",
+            "reason": "metrics are returned with success: true for an agent that does not exist (agent_status says 'Agent not found'); resourceStats.memory is the host process memory, not agent data"
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error"
+          },
+          "compare": "shape",
+          "compareWhy": "resourceStats.memory is host memory and changes every run",
+          "knownFailure": {
+            "category": "input-validation",
+            "reason": "required/typed parameter 'agentId' is not validated: the call succeeds instead of returning a caller error"
+          }
+        }
+      ]
+    },
+    "agent_spawn": {
+      "cases": [
+        {
+          "name": "spawn",
+          "kind": "happy-path",
+          "args": {
+            "domain": "test-generation"
+          },
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.domain",
+                "op": "eq",
+                "value": "test-generation"
+              },
+              {
+                "path": "data.status",
+                "op": "eq",
+                "value": "spawned"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error"
+          },
+          "knownFailure": {
+            "category": "input-validation",
+            "reason": "required/typed parameter 'domain' is not validated: the call succeeds instead of returning a caller error"
+          }
+        }
+      ]
+    },
+    "agent_status": {
+      "cases": [
+        {
+          "name": "unknown-agent",
+          "kind": "not-found",
+          "args": {
+            "agentId": "agent-does-not-exist"
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "not found"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "notMatch",
+                "value": "undefined",
+                "why": "a missing agentId must be named, not echoed as \"undefined\""
+              }
+            ]
+          },
+          "knownFailure": {
+            "category": "input-validation",
+            "reason": "missing required agentId is reported as 'Agent not found: undefined'"
+          }
+        }
+      ]
+    },
+    "aqe_health": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {},
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.memory.totalEntries",
+                "op": "eq",
+                "value": 0
+              },
+              {
+                "path": "data.hnsw.vectorCount",
+                "op": "eq",
+                "value": 0
+              },
+              {
+                "path": "data.loadedPatterns",
+                "op": "eq",
+                "value": 0
+              }
+            ]
+          }
+        }
+      ],
+      "noBadInput": "tool takes no parameters"
+    },
+    "chaos_test": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {
+            "faultType": "latency",
+            "target": "src"
+          },
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.status",
+                "op": "eq",
+                "value": "not-executed"
+              },
+              {
+                "path": "data.resilience",
+                "op": "type",
+                "value": "null",
+                "why": "no fault was injected"
+              }
+            ]
+          },
+          "ignore": [
+            {
+              "path": "data.savedFiles",
+              "why": "list of saved result files; names carry a time stamp and random suffix (normalized) and the count is asserted separately"
+            }
+          ]
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {
+            "faultType": 12345
+          },
+          "expect": {
+            "outcome": "error"
+          },
+          "ignore": [
+            {
+              "path": "data.savedFiles",
+              "why": "list of saved result files; names carry a time stamp and random suffix (normalized) and the count is asserted separately"
+            }
+          ],
+          "knownFailure": {
+            "category": "input-validation",
+            "reason": "required/typed parameter 'faultType' is not validated: the call succeeds instead of returning a caller error"
+          }
+        }
+      ]
+    },
+    "code_impact": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {
+            "target": "src"
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "No source files"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {
+            "target": 12345
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "target"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "code_index": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {
+            "target": "src"
+          },
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.filesIndexed",
+                "op": "eq",
+                "value": 0
+              },
+              {
+                "path": "data.symbolsExtracted",
+                "op": "eq",
+                "value": 0
+              },
+              {
+                "path": "data.relationsFound",
+                "op": "eq",
+                "value": 0
+              }
+            ]
+          },
+          "ignore": [
+            {
+              "path": "data.savedFiles",
+              "why": "list of saved result files; names carry a time stamp and random suffix (normalized) and the count is asserted separately"
+            }
+          ]
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error"
+          },
+          "ignore": [
+            {
+              "path": "data.savedFiles",
+              "why": "list of saved result files; names carry a time stamp and random suffix (normalized) and the count is asserted separately"
+            }
+          ],
+          "knownFailure": {
+            "category": "input-validation",
+            "reason": "required/typed parameter 'target' is not validated: the call succeeds instead of returning a caller error"
+          }
+        }
+      ],
+      "cli": [
+        {
+          "name": "aqe-code-index-json",
+          "argv": [
+            "code",
+            "index",
+            "src",
+            "-F",
+            "json"
+          ],
+          "mcpCase": "empty-project",
+          "fields": [
+            {
+              "cli": "filesIndexed",
+              "mcp": "data.filesIndexed"
+            }
+          ]
+        }
+      ]
+    },
+    "contract_validate": {
+      "cases": [
+        {
+          "name": "missing-contract",
+          "kind": "not-found",
+          "args": {
+            "contractPath": "contracts/missing.json"
+          },
+          "expect": {
+            "outcome": "any",
+            "assert": [
+              {
+                "path": "success",
+                "op": "eq",
+                "value": false,
+                "why": "a contract file that does not exist is a caller error, not a completed validation"
+              }
+            ]
+          },
+          "ignore": [
+            {
+              "path": "data.savedFiles",
+              "why": "list of saved result files; names carry a time stamp and random suffix (normalized) and the count is asserted separately"
+            }
+          ],
+          "knownFailure": {
+            "category": "error-shape",
+            "reason": "a missing contract file returns success: true, status 'completed' with the read error buried in data.error"
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {
+            "contractPath": 12345
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "contractPath"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "coverage_analyze_sublinear": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {
+            "target": "src"
+          },
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.lineCoverage",
+                "op": "type",
+                "value": "null",
+                "why": "no coverage was measured"
+              },
+              {
+                "path": "data.branchCoverage",
+                "op": "type",
+                "value": "null"
+              },
+              {
+                "path": "data.measured",
+                "op": "eq",
+                "value": false
+              },
+              {
+                "path": "data.gaps",
+                "op": "length",
+                "value": 0
+              },
+              {
+                "path": "data.coverageByFile",
+                "op": "length",
+                "value": 0
+              },
+              {
+                "path": "data.totalFiles",
+                "op": "eq",
+                "value": 0
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error"
+          },
+          "knownFailure": {
+            "category": "input-validation",
+            "reason": "required/typed parameter 'target' is not validated: the call succeeds instead of returning a caller error"
+          }
+        }
+      ],
+      "cli": [
+        {
+          "name": "aqe-coverage-json",
+          "argv": [
+            "coverage",
+            "src",
+            "-F",
+            "json"
+          ],
+          "mcpCase": "empty-project",
+          "fields": [
+            {
+              "cli": "measured",
+              "mcp": "data.measured"
+            },
+            {
+              "cli": "lineCoverage",
+              "mcp": "data.lineCoverage"
+            }
+          ],
+          "knownFailure": {
+            "category": "cli-mcp-parity",
+            "reason": "`aqe coverage src -F json` prints no JSON on an empty project (stdout empty, 'No source files found' on stderr, exit 0) while MCP returns a structured no-data result"
+          }
+        }
+      ]
+    },
+    "cross_phase_cleanup": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {},
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "deleted",
+                "op": "eq",
+                "value": 0
+              }
+            ]
+          }
+        }
+      ],
+      "noBadInput": "tool takes no parameters"
+    },
+    "cross_phase_query": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {
+            "loop": "tactical"
+          },
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "signals",
+                "op": "length",
+                "value": 0
+              },
+              {
+                "path": "count",
+                "op": "eq",
+                "value": 0
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error"
+          }
+        }
+      ]
+    },
+    "cross_phase_stats": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {},
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "stats.totalSignals",
+                "op": "eq",
+                "value": 0
+              },
+              {
+                "path": "stats.byLoop",
+                "op": "allZero"
+              }
+            ]
+          }
+        }
+      ],
+      "noBadInput": "tool takes no parameters"
+    },
+    "cross_phase_store": {
+      "cases": [
+        {
+          "name": "store",
+          "kind": "happy-path",
+          "args": {
+            "loop": "tactical",
+            "data": {
+              "note": "golden"
+            }
+          },
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "loop",
+                "op": "eq",
+                "value": "tactical"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error"
+          }
+        }
+      ]
+    },
+    "defect_predict": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {
+            "target": "src"
+          },
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.predictedDefects",
+                "op": "length",
+                "value": 0
+              },
+              {
+                "path": "data.riskScore",
+                "op": "eq",
+                "value": 0
+              }
+            ]
+          },
+          "ignore": [
+            {
+              "path": "data.savedFiles",
+              "why": "list of saved result files; names carry a time stamp and random suffix (normalized) and the count is asserted separately"
+            }
+          ]
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error"
+          },
+          "ignore": [
+            {
+              "path": "data.savedFiles",
+              "why": "list of saved result files; names carry a time stamp and random suffix (normalized) and the count is asserted separately"
+            }
+          ],
+          "knownFailure": {
+            "category": "input-validation",
+            "reason": "required/typed parameter 'target' is not validated: the call succeeds instead of returning a caller error"
+          }
+        }
+      ]
+    },
+    "fleet_health": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {},
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.totalAgents",
+                "op": "eq",
+                "value": 0
+              },
+              {
+                "path": "data.activeAgents",
+                "op": "eq",
+                "value": 0
+              },
+              {
+                "path": "data.runningTasks",
+                "op": "eq",
+                "value": 0
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {
+            "domain": 12345
+          },
+          "expect": {
+            "outcome": "error"
+          },
+          "knownFailure": {
+            "category": "input-validation",
+            "reason": "required/typed parameter 'domain' is not validated: the call succeeds instead of returning a caller error"
+          }
+        }
+      ]
+    },
+    "fleet_init": {
+      "setup": [],
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {
+            "maxAgents": 2
+          },
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.status",
+                "op": "eq",
+                "value": "initialized"
+              },
+              {
+                "path": "data.maxAgents",
+                "op": "eq",
+                "value": 2
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {
+            "topology": 12345
+          },
+          "expect": {
+            "outcome": "error"
+          },
+          "knownFailure": {
+            "category": "input-validation",
+            "reason": "topology is an enum but 12345 is accepted (status 'ready')"
+          }
+        }
+      ]
+    },
+    "fleet_status": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {},
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.agents",
+                "op": "allZero",
+                "why": "no agent was spawned"
+              },
+              {
+                "path": "data.tasks",
+                "op": "allZero",
+                "why": "no task was submitted"
+              },
+              {
+                "path": "data.learning.totalPatterns",
+                "op": "eq",
+                "value": 0
+              },
+              {
+                "path": "data.learning.totalExperiences",
+                "op": "eq",
+                "value": 0
+              },
+              {
+                "path": "data.learning.dreamCycles",
+                "op": "eq",
+                "value": 0
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {
+            "verbose": "not-a-boolean"
+          },
+          "expect": {
+            "outcome": "error"
+          },
+          "knownFailure": {
+            "category": "input-validation",
+            "reason": "required/typed parameter 'verbose' is not validated: the call succeeds instead of returning a caller error"
+          }
+        }
+      ],
+      "cli": [
+        {
+          "name": "aqe-status-json",
+          "argv": [
+            "status",
+            "-F",
+            "json"
+          ],
+          "mcpCase": "empty-project",
+          "fields": [
+            {
+              "cli": "agents.total",
+              "mcp": "data.agents.total"
+            },
+            {
+              "cli": "tasks.pending",
+              "mcp": "data.tasks.pending"
+            },
+            {
+              "cli": "tasks.completed",
+              "mcp": "data.tasks.completed"
+            },
+            {
+              "cli": "tasks.failed",
+              "mcp": "data.tasks.failed"
+            }
+          ]
+        }
+      ]
+    },
+    "format_signals": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {
+            "signals": []
+          },
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "formatted",
+                "op": "eq",
+                "value": ""
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error"
+          }
+        }
+      ]
+    },
+    "infra_healing_feed_output": {
+      "cases": [
+        {
+          "name": "empty-output",
+          "kind": "empty-project",
+          "args": {
+            "output": ""
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "output"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {
+            "output": 12345
+          },
+          "expect": {
+            "outcome": "error"
+          }
+        }
+      ]
+    },
+    "infra_healing_recover": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {
+            "services": [],
+            "rerunTests": false
+          },
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.summary.attempted",
+                "op": "eq",
+                "value": 0
+              },
+              {
+                "path": "data.recoveryResults",
+                "op": "length",
+                "value": 0
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {
+            "services": "not-a-array"
+          },
+          "expect": {
+            "outcome": "error"
+          },
+          "knownFailure": {
+            "category": "input-validation",
+            "reason": "required/typed parameter 'services' is not validated: the call succeeds instead of returning a caller error"
+          }
+        }
+      ]
+    },
+    "infra_healing_status": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {},
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.stats",
+                "op": "allZero"
+              },
+              {
+                "path": "data.failingServices",
+                "op": "length",
+                "value": 0
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {
+            "verbose": "not-a-boolean"
+          },
+          "expect": {
+            "outcome": "error"
+          },
+          "knownFailure": {
+            "category": "input-validation",
+            "reason": "required/typed parameter 'verbose' is not validated: the call succeeds instead of returning a caller error"
+          }
+        }
+      ]
+    },
+    "memory_delete": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {
+            "key": "missing-key",
+            "namespace": "golden"
+          },
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.deleted",
+                "op": "eq",
+                "value": false
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error"
+          },
+          "knownFailure": {
+            "category": "input-validation",
+            "reason": "required/typed parameter 'key' is not validated: the call succeeds instead of returning a caller error"
+          }
+        }
+      ]
+    },
+    "memory_query": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {
+            "pattern": "*",
+            "namespace": "golden"
+          },
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.entries",
+                "op": "length",
+                "value": 0
+              },
+              {
+                "path": "data.total",
+                "op": "eq",
+                "value": 0
+              },
+              {
+                "path": "data.hasMore",
+                "op": "eq",
+                "value": false
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {
+            "pattern": 12345
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "notMatch",
+                "value": "is not a function|Cannot read propert|constraint failed|argument must be of type",
+                "why": "a caller error must name the bad parameter, not a JavaScript/SQL internal"
+              }
+            ]
+          },
+          "knownFailure": {
+            "category": "error-shape",
+            "reason": "bad input surfaces a raw internal error (a.includes is not a function) instead of a caller error naming the parameter"
+          }
+        }
+      ],
+      "cli": [
+        {
+          "name": "aqe-memory-search-json",
+          "argv": [
+            "memory",
+            "search",
+            "--pattern",
+            "*",
+            "--namespace",
+            "golden",
+            "--json"
+          ],
+          "mcpCase": "empty-project",
+          "fields": [
+            {
+              "cli": "success",
+              "mcp": "success"
+            },
+            {
+              "cli": "data",
+              "mcp": "data"
+            }
+          ]
+        }
+      ]
+    },
+    "memory_retrieve": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {
+            "key": "missing-key",
+            "namespace": "golden"
+          },
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.found",
+                "op": "eq",
+                "value": false
+              },
+              {
+                "path": "data.value",
+                "op": "absent"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error"
+          },
+          "knownFailure": {
+            "category": "input-validation",
+            "reason": "required/typed parameter 'key' is not validated: the call succeeds instead of returning a caller error"
+          }
+        }
+      ],
+      "cli": [
+        {
+          "name": "aqe-memory-get-json",
+          "argv": [
+            "memory",
+            "get",
+            "--key",
+            "missing-key",
+            "--namespace",
+            "golden",
+            "--json"
+          ],
+          "mcpCase": "empty-project",
+          "fields": [
+            {
+              "cli": "success",
+              "mcp": "success"
+            },
+            {
+              "cli": "data",
+              "mcp": "data"
+            }
+          ]
+        }
+      ]
+    },
+    "memory_share": {
+      "cases": [
+        {
+          "name": "unknown-agents",
+          "kind": "not-found",
+          "args": {
+            "sourceAgentId": "agent-a",
+            "targetAgentIds": [
+              "agent-b"
+            ],
+            "knowledgeDomain": "golden"
+          },
+          "expect": {
+            "outcome": "any",
+            "assert": [
+              {
+                "path": "data.shared",
+                "op": "neq",
+                "value": true,
+                "why": "neither agent exists, so nothing can have been shared"
+              }
+            ]
+          },
+          "knownFailure": {
+            "category": "fabrication",
+            "reason": "reports shared: true between agents that do not exist"
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error"
+          },
+          "knownFailure": {
+            "category": "fabrication",
+            "reason": "an empty call (no source, targets or domain) returns success with shared: true"
+          }
+        }
+      ]
+    },
+    "memory_store": {
+      "cases": [
+        {
+          "name": "store",
+          "kind": "happy-path",
+          "args": {
+            "key": "golden-key",
+            "value": {
+              "v": 1
+            },
+            "namespace": "golden"
+          },
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.stored",
+                "op": "eq",
+                "value": true
+              },
+              {
+                "path": "data.persisted",
+                "op": "eq",
+                "value": true
+              }
+            ]
+          },
+          "ignore": [
+            {
+              "path": "data.vectorIndex",
+              "why": "indexed or VECTOR_INDEX_UNAVAILABLE depending on whether the optional local embedding model is installed/downloadable on the host"
+            }
+          ]
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "notMatch",
+                "value": "is not a function|Cannot read propert|constraint failed|argument must be of type",
+                "why": "a caller error must name the bad parameter, not a JavaScript/SQL internal"
+              }
+            ]
+          },
+          "knownFailure": {
+            "category": "error-shape",
+            "reason": "bad input surfaces a raw internal error (SQLite: NOT NULL constraint failed: kv_store.value) instead of a caller error naming the parameter"
+          }
+        }
+      ]
+    },
+    "memory_usage": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {},
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.vectors",
+                "op": "eq",
+                "value": 0
+              },
+              {
+                "path": "data.entries",
+                "op": "lte",
+                "value": 1,
+                "why": "only the fleet_init bookkeeping entry exists"
+              }
+            ]
+          }
+        }
+      ],
+      "noBadInput": "tool takes no parameters",
+      "cli": [
+        {
+          "name": "aqe-memory-usage-json",
+          "argv": [
+            "memory",
+            "usage",
+            "--json"
+          ],
+          "mcpCase": "empty-project",
+          "fields": [
+            {
+              "cli": "data.entries",
+              "mcp": "data.entries"
+            },
+            {
+              "cli": "data.vectors",
+              "mcp": "data.vectors"
+            },
+            {
+              "cli": "data.namespaces",
+              "mcp": "data.namespaces"
+            }
+          ]
+        }
+      ]
+    },
+    "migration_check": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {},
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.samplesChecked",
+                "op": "eq",
+                "value": 0
+              },
+              {
+                "path": "data.divergences",
+                "op": "eq",
+                "value": 0
+              }
+            ]
+          }
+        }
+      ],
+      "noBadInput": "tool takes no parameters"
+    },
+    "migration_promote": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {},
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.promoted",
+                "op": "eq",
+                "value": false,
+                "why": "the promotion gate is blocked on an empty store"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {
+            "force": "not-a-boolean"
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "data.promoted",
+                "op": "neq",
+                "value": true,
+                "why": "a non-boolean force must not promote the store"
+              }
+            ]
+          },
+          "knownFailure": {
+            "category": "input-validation",
+            "reason": "force: 'not-a-boolean' is treated as truthy and PROMOTES the migration stage (2 -> 3) although the gate is blocked"
+          }
+        }
+      ]
+    },
+    "migration_status": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {},
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.metrics.totalWrites",
+                "op": "eq",
+                "value": 0
+              },
+              {
+                "path": "data.consistencyHistory.totalChecks",
+                "op": "eq",
+                "value": 0
+              },
+              {
+                "path": "data.gateEvaluation.canPromote",
+                "op": "eq",
+                "value": false
+              }
+            ]
+          }
+        }
+      ],
+      "noBadInput": "tool takes no parameters"
+    },
+    "model_route": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {
+            "task": "Write a unit test for an add function"
+          },
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.tier",
+                "op": "type",
+                "value": "number"
+              },
+              {
+                "path": "data.warnings",
+                "op": "length",
+                "value": 0
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "notMatch",
+                "value": "is not a function|Cannot read propert|constraint failed|argument must be of type",
+                "why": "a caller error must name the bad parameter, not a JavaScript/SQL internal"
+              }
+            ]
+          },
+          "knownFailure": {
+            "category": "error-shape",
+            "reason": "bad input surfaces a raw internal error (Cannot read properties of undefined (reading 'toLowerCase')) instead of a caller error naming the parameter"
+          }
+        }
+      ]
+    },
+    "phase_end": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {
+            "phase": "development"
+          },
+          "expect": {
+            "outcome": "success"
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error"
+          },
+          "knownFailure": {
+            "category": "input-validation",
+            "reason": "required/typed parameter 'phase' is not validated: the call succeeds instead of returning a caller error"
+          }
+        }
+      ]
+    },
+    "phase_start": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {
+            "phase": "development"
+          },
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "totalSignals",
+                "op": "eq",
+                "value": 0
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error"
+          },
+          "knownFailure": {
+            "category": "input-validation",
+            "reason": "required/typed parameter 'phase' is not validated: the call succeeds instead of returning a caller error"
+          }
+        }
+      ]
+    },
+    "pipeline_approve": {
+      "cases": [
+        {
+          "name": "unknown-execution",
+          "kind": "not-found",
+          "args": {
+            "executionId": "missing-exec",
+            "stepId": "s1"
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "not found"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "executionId"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "pipeline_list": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {},
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.pipelines",
+                "op": "minLength",
+                "value": 1,
+                "why": "built-in workflow definitions are listed; none were registered by the caller"
+              }
+            ]
+          }
+        }
+      ],
+      "noBadInput": "tool takes no parameters"
+    },
+    "pipeline_load": {
+      "cases": [
+        {
+          "name": "invalid-yaml",
+          "kind": "bad-input",
+          "args": {
+            "yaml": "name: golden\nsteps: []\n"
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "'id'"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "yaml"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "pipeline_reject": {
+      "cases": [
+        {
+          "name": "unknown-execution",
+          "kind": "not-found",
+          "args": {
+            "executionId": "missing-exec",
+            "stepId": "s1"
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "not found"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "executionId"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "pipeline_run": {
+      "cases": [
+        {
+          "name": "unknown-pipeline",
+          "kind": "not-found",
+          "args": {
+            "pipelineId": "missing-pipeline"
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "not found"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "pipelineId"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "pipeline_status": {
+      "cases": [
+        {
+          "name": "unknown-execution",
+          "kind": "not-found",
+          "args": {
+            "executionId": "missing-exec"
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "not found"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "executionId"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "pipeline_validate": {
+      "cases": [
+        {
+          "name": "invalid-yaml",
+          "kind": "bad-input",
+          "args": {
+            "yaml": "name: golden\nsteps: []\n"
+          },
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.valid",
+                "op": "eq",
+                "value": false
+              },
+              {
+                "path": "data.errors",
+                "op": "minLength",
+                "value": 1
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "yaml"
+              }
+            ]
+          }
+        }
+      ],
+      "cli": []
+    },
+    "qe/analysis/token_usage": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {
+            "operation": "session"
+          },
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.summary.totalTokens",
+                "op": "eq",
+                "value": 0
+              },
+              {
+                "path": "data.summary.tokensSaved",
+                "op": "eq",
+                "value": 0
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "operation"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "qe/code/c4": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {
+            "action": "generate",
+            "projectPath": "."
+          },
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.generateResult.componentsDetected",
+                "op": "eq",
+                "value": 0
+              },
+              {
+                "path": "data.generateResult.relationshipsDetected",
+                "op": "eq",
+                "value": 0
+              },
+              {
+                "path": "data.generateResult.confidence.level",
+                "op": "eq",
+                "value": "low"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "action"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "qe/coherence/audit": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {},
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.contradictionCount",
+                "op": "eq",
+                "value": 0
+              },
+              {
+                "path": "data.hotspots",
+                "op": "length",
+                "value": 0
+              },
+              {
+                "path": "data.totalPatterns",
+                "op": "lte",
+                "value": 2,
+                "why": "the two built-in seed patterns (AAA Unit Test, Risk-Based Coverage) are written asynchronously after boot, so 1 or 2 are visible depending on timing"
+              }
+            ]
+          },
+          "ignore": [
+            {
+              "path": "data.totalPatterns",
+              "why": "the two built-in seed patterns (AAA Unit Test, Risk-Based Coverage) are written asynchronously after boot, so 1 or 2 are visible depending on timing"
+            },
+            {
+              "path": "data.scannedPatterns",
+              "why": "the two built-in seed patterns (AAA Unit Test, Risk-Based Coverage) are written asynchronously after boot, so 1 or 2 are visible depending on timing"
+            }
+          ]
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {
+            "namespace": 12345
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "namespace"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "qe/coherence/check": {
+      "cases": [
+        {
+          "name": "no-nodes",
+          "kind": "empty-project",
+          "args": {
+            "nodes": []
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "At least one node"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "nodes"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "qe/coherence/collapse": {
+      "cases": [
+        {
+          "name": "no-agents",
+          "kind": "empty-project",
+          "args": {
+            "swarmState": {}
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "At least one agent"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "swarmState"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "qe/coherence/consensus": {
+      "cases": [
+        {
+          "name": "no-votes",
+          "kind": "empty-project",
+          "args": {
+            "votes": []
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "At least one vote"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "votes"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "qe/coverage/gaps": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {
+            "target": "src"
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "No coverage data"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {
+            "target": 12345
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "target"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "qe/embeddings/compare": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {
+            "text1": "hello",
+            "text2": "world"
+          },
+          "expect": {
+            "outcome": "success"
+          },
+          "skipped": "needs the all-MiniLM-L6-v2 ONNX model, which @huggingface/transformers downloads from the Hugging Face hub on first use (network; not available offline)"
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "text1"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "qe/embeddings/generate": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {
+            "text": "hello"
+          },
+          "expect": {
+            "outcome": "success"
+          },
+          "skipped": "needs the all-MiniLM-L6-v2 ONNX model, which @huggingface/transformers downloads from the Hugging Face hub on first use (network; not available offline)"
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "text"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "qe/embeddings/search": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {
+            "query": "hello"
+          },
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.results",
+                "op": "length",
+                "value": 0
+              }
+            ]
+          },
+          "skipped": "needs the all-MiniLM-L6-v2 ONNX model, which @huggingface/transformers downloads from the Hugging Face hub on first use (network; not available offline)"
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "query"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "qe/embeddings/stats": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {},
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.totalGenerated",
+                "op": "eq",
+                "value": 0
+              },
+              {
+                "path": "data.vectorsStored",
+                "op": "eq",
+                "value": 0
+              }
+            ]
+          }
+        }
+      ],
+      "noBadInput": "tool takes no parameters"
+    },
+    "qe/embeddings/store": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {
+            "text": "hello",
+            "id": "golden-1"
+          },
+          "expect": {
+            "outcome": "success"
+          },
+          "skipped": "needs the all-MiniLM-L6-v2 ONNX model, which @huggingface/transformers downloads from the Hugging Face hub on first use (network; not available offline)"
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "text"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "qe/learning/dream": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {
+            "action": "status"
+          },
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.status.totalCycles",
+                "op": "eq",
+                "value": 0
+              },
+              {
+                "path": "data.status.totalInsights",
+                "op": "eq",
+                "value": 0
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "action"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "qe/learning/optimize": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {
+            "action": "dashboard"
+          },
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.dashboardResult.totalPatterns",
+                "op": "eq",
+                "value": 0
+              },
+              {
+                "path": "data.dashboardResult.overallLearningRate",
+                "op": "type",
+                "value": "null"
+              },
+              {
+                "path": "data.dashboardResult.evidenceStatus",
+                "op": "eq",
+                "value": "insufficient-evidence"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "action"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "qe/mincut/analyze": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {},
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.minCutValue",
+                "op": "eq",
+                "value": 0
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {
+            "weaknessThreshold": "not-a-number"
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "weaknessThreshold"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "qe/mincut/health": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {},
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.topology.vertexCount",
+                "op": "type",
+                "value": "number"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {
+            "agents": "not-a-array"
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "agents"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "qe/mincut/strengthen": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {
+            "apply": false
+          },
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.applied",
+                "op": "eq",
+                "value": false
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {
+            "targetImprovement": "not-a-number"
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "targetImprovement"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "qe/planning/goap_execute": {
+      "cases": [
+        {
+          "name": "unknown-plan",
+          "kind": "not-found",
+          "args": {
+            "planId": "missing-plan",
+            "dryRun": true
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "Plan not found"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "planId"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "qe/planning/goap_plan": {
+      "cases": [
+        {
+          "name": "unknown-goal",
+          "kind": "not-found",
+          "args": {
+            "goal": "improve coverage"
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "Unknown goal"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "goal"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "qe/planning/goap_status": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {
+            "type": "plans"
+          },
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.data.plans",
+                "op": "length",
+                "value": 0
+              },
+              {
+                "path": "data.data.count",
+                "op": "eq",
+                "value": 0
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "type"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "qe/quality/gate": {
+      "cases": [
+        {
+          "name": "unknown-checklist",
+          "kind": "not-found",
+          "args": {
+            "checklistId": "missing-checklist",
+            "artifact": "src"
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "Unknown checklist"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "checklistId"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "qe/qx/analyze": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {
+            "target": "src"
+          },
+          "expect": {
+            "outcome": "any",
+            "assert": [
+              {
+                "path": "data.problemAnalysis.potentialFailures",
+                "op": "length",
+                "value": 0,
+                "why": "no page or source was analysed"
+              },
+              {
+                "path": "data.impactAnalysis.visible.userFeelings",
+                "op": "length",
+                "value": 0,
+                "why": "no user was observed"
+              }
+            ]
+          },
+          "knownFailure": {
+            "category": "fabrication",
+            "reason": "for an empty directory target returns overallScore 54/grade F with invented findings ('Missing main content landmark', 'Delighted - Fast load time enhances experience', 'Missing viewport tag affects mobile performance') although no page or source exists"
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "target"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "qe/requirements/quality-criteria": {
+      "cases": [
+        {
+          "name": "no-epic",
+          "kind": "empty-project",
+          "args": {
+            "assessmentName": "golden",
+            "action": "analyze"
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "epicPath or epicContent"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "assessmentName"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "qe/security/url-validate": {
+      "cases": [
+        {
+          "name": "clean-url",
+          "kind": "happy-path",
+          "args": {
+            "url": "https://example.com/"
+          },
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.urlSecurity.valid",
+                "op": "eq",
+                "value": true
+              },
+              {
+                "path": "data.piiExposure.found",
+                "op": "eq",
+                "value": false
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "url"
+              }
+            ]
+          }
+        }
+      ],
+      "cli": [
+        {
+          "name": "aqe-security-url-validate-json",
+          "argv": [
+            "security",
+            "--url-validate",
+            "https://example.com/",
+            "-F",
+            "json"
+          ],
+          "mcpCase": "clean-url",
+          "fields": [
+            {
+              "cli": "urlSecurity",
+              "mcp": "data.urlSecurity"
+            },
+            {
+              "cli": "piiExposure",
+              "mcp": "data.piiExposure"
+            },
+            {
+              "cli": "summary",
+              "mcp": "data.summary"
+            }
+          ]
+        }
+      ]
+    },
+    "qe/tests/load": {
+      "cases": [
+        {
+          "name": "too-short",
+          "kind": "bad-input",
+          "args": {
+            "mockMode": true,
+            "durationMs": 100,
+            "targetAgents": 1
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "durationMs"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {
+            "targetAgents": "not-a-number"
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "targetAgents"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "qe/tests/schedule": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {},
+          "expect": {
+            "outcome": "any",
+            "assert": [
+              {
+                "path": "success",
+                "op": "eq",
+                "value": false,
+                "why": "vitest is not installed in the project and npm is offline, so no phase could run"
+              }
+            ]
+          },
+          "timeoutMs": 120000,
+          "knownFailure": {
+            "category": "fabrication",
+            "reason": "in a project without vitest the scheduler shells out to `npx vitest`: online it silently downloads vitest from the npm registry and runs it; offline the runner cannot start, yet the tool returns success with 'Executed 1 phases, 0 tests (0 passed, 0 failed)' and ranAllTests: true"
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {
+            "cwd": 12345
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "cwd"
+              }
+            ]
+          }
+        }
+      ],
+      "cli": [
+        {
+          "name": "aqe-test-schedule-json",
+          "argv": [
+            "test",
+            "schedule",
+            "-F",
+            "json"
+          ],
+          "mcpCase": "empty-project",
+          "fields": [
+            {
+              "cli": "phases[0].totalTests",
+              "mcp": "data.phases[0].totalTests"
+            },
+            {
+              "cli": "ranAllTests",
+              "mcp": "data.ranAllTests"
+            },
+            {
+              "cli": "gitAware",
+              "mcp": "data.gitAware"
+            }
+          ]
+        }
+      ]
+    },
+    "qe/visual/compare": {
+      "cases": [
+        {
+          "name": "unreachable-url",
+          "kind": "empty-project",
+          "args": {
+            "urls": [
+              "http://127.0.0.1:9/"
+            ]
+          },
+          "expect": {
+            "outcome": "any",
+            "assert": [
+              {
+                "path": "data.newBaselines",
+                "op": "length",
+                "value": 0,
+                "why": "no screenshot can be taken of an unreachable URL"
+              },
+              {
+                "path": "data.summary.new",
+                "op": "eq",
+                "value": 0
+              }
+            ]
+          },
+          "compare": "exact",
+          "normalize": [],
+          "knownFailure": {
+            "category": "fabrication",
+            "reason": "for an unreachable URL (port 9, no browser) reports a 'new' baseline with a screenshotPath and '1 new baselines created': captureScreenshot never takes a screenshot (VisualTesterService builds a path and an estimated load time)"
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "urls"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "qe/workflows/browser-load": {
+      "cases": [
+        {
+          "name": "missing-template",
+          "kind": "not-found",
+          "args": {
+            "templateName": "login-flow"
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "template not found"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {
+            "workflowYaml": 12345
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "workflowYaml"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "quality_assess": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {
+            "target": "src"
+          },
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.evidenceStatus",
+                "op": "eq",
+                "value": "insufficient-evidence"
+              },
+              {
+                "path": "data.passed",
+                "op": "eq",
+                "value": false
+              },
+              {
+                "path": "data.qualityScore",
+                "op": "eq",
+                "value": -1,
+                "why": "-1 = not measured"
+              },
+              {
+                "path": "data.gateEvaluated",
+                "op": "eq",
+                "value": false
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {
+            "runGate": "not-a-boolean"
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "runGate"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "requirements_validate": {
+      "cases": [
+        {
+          "name": "missing-file",
+          "kind": "not-found",
+          "args": {
+            "requirementsPath": "docs/missing.md"
+          },
+          "expect": {
+            "outcome": "any",
+            "assert": [
+              {
+                "path": "success",
+                "op": "eq",
+                "value": false,
+                "why": "a requirements file that does not exist must be reported, not validated as complete"
+              }
+            ]
+          },
+          "ignore": [
+            {
+              "path": "data.savedFiles",
+              "why": "list of saved result files; names carry a time stamp and random suffix (normalized) and the count is asserted separately"
+            }
+          ],
+          "knownFailure": {
+            "category": "fabrication",
+            "reason": "a requirements file that does not exist returns success: true, status 'completed', requirementsAnalyzed: 0, coverage: 0 with no mention that the file is missing"
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {
+            "requirementsPath": 12345
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "requirementsPath"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "routing_economics": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {},
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.currentHourlyCostUsd",
+                "op": "eq",
+                "value": 0
+              },
+              {
+                "path": "data.currentDailyCostUsd",
+                "op": "eq",
+                "value": 0
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {
+            "taskComplexity": "not-a-number"
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "taskComplexity"
+              }
+            ]
+          }
+        }
+      ],
+      "cli": [
+        {
+          "name": "aqe-routing-economics-json",
+          "argv": [
+            "routing",
+            "economics",
+            "--json"
+          ],
+          "mcpCase": "empty-project",
+          "fields": [
+            {
+              "cli": "tierEfficiency",
+              "mcp": "data.tierEfficiency"
+            },
+            {
+              "cli": "recommendation",
+              "mcp": "data.recommendation"
+            },
+            {
+              "cli": "currentDailyCostUsd",
+              "mcp": "data.currentDailyCostUsd"
+            }
+          ]
+        }
+      ]
+    },
+    "routing_metrics": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {},
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.stats.totalRouted",
+                "op": "eq",
+                "value": 0
+              },
+              {
+                "path": "data.modelRouterMetrics.totalDecisions",
+                "op": "eq",
+                "value": 0
+              },
+              {
+                "path": "data.modelRouterMetrics.outcomeStats.successRate",
+                "op": "type",
+                "value": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {
+            "includeLog": "not-a-boolean"
+          },
+          "expect": {
+            "outcome": "error"
+          },
+          "knownFailure": {
+            "category": "input-validation",
+            "reason": "required/typed parameter 'includeLog' is not validated: the call succeeds instead of returning a caller error"
+          }
+        }
+      ]
+    },
+    "security_scan_comprehensive": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {
+            "sast": true,
+            "target": "src"
+          },
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.vulnerabilities",
+                "op": "eq",
+                "value": 0
+              },
+              {
+                "path": "data.findings",
+                "op": "length",
+                "value": 0
+              },
+              {
+                "path": "data.topVulnerabilities",
+                "op": "length",
+                "value": 0
+              },
+              {
+                "path": "data.status",
+                "op": "neq",
+                "value": "completed",
+                "why": "nothing was scanned, so the scan must not claim completion"
+              },
+              {
+                "path": "data.evidence.completeness",
+                "op": "eq",
+                "value": "none"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {
+            "sast": "not-a-boolean"
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "sast"
+              }
+            ]
+          }
+        }
+      ],
+      "cli": [
+        {
+          "name": "aqe-security-sast-json",
+          "argv": [
+            "security",
+            "--sast",
+            "-t",
+            "src",
+            "-F",
+            "json"
+          ],
+          "mcpCase": "empty-project",
+          "expectExit": 1,
+          "fields": [
+            {
+              "cli": "vulnerabilities",
+              "mcp": "data.findings"
+            }
+          ],
+          "assert": [
+            {
+              "path": "status",
+              "op": "eq",
+              "value": "not-run"
+            }
+          ]
+        }
+      ]
+    },
+    "session_cache_stats": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {},
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.size",
+                "op": "eq",
+                "value": 0
+              },
+              {
+                "path": "data.hits",
+                "op": "eq",
+                "value": 0
+              },
+              {
+                "path": "data.estimatedTokensSaved",
+                "op": "eq",
+                "value": 0
+              }
+            ]
+          }
+        }
+      ],
+      "noBadInput": "tool takes no parameters"
+    },
+    "task_cancel": {
+      "cases": [
+        {
+          "name": "unknown-task",
+          "kind": "not-found",
+          "args": {
+            "taskId": "task-does-not-exist"
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "not found"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "notMatch",
+                "value": "undefined",
+                "why": "a missing taskId must be named, not echoed as \"undefined\""
+              }
+            ]
+          },
+          "knownFailure": {
+            "category": "input-validation",
+            "reason": "missing required taskId is reported as 'Task not found: undefined'"
+          }
+        }
+      ]
+    },
+    "task_list": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {},
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data",
+                "op": "length",
+                "value": 0,
+                "why": "no task was submitted"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {
+            "status": 12345
+          },
+          "expect": {
+            "outcome": "error"
+          },
+          "knownFailure": {
+            "category": "input-validation",
+            "reason": "required/typed parameter 'status' is not validated: the call succeeds instead of returning a caller error"
+          }
+        }
+      ]
+    },
+    "task_orchestrate": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {
+            "task": "Analyze test coverage for src",
+            "strategy": "sequential"
+          },
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.status",
+                "op": "eq",
+                "value": "submitted"
+              },
+              {
+                "path": "data.type",
+                "op": "eq",
+                "value": "analyze-coverage"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "notMatch",
+                "value": "is not a function|Cannot read propert|constraint failed|argument must be of type",
+                "why": "a caller error must name the bad parameter, not a JavaScript/SQL internal"
+              }
+            ]
+          },
+          "knownFailure": {
+            "category": "error-shape",
+            "reason": "bad input surfaces a raw internal error (Cannot read properties of undefined (reading 'toLowerCase')) instead of a caller error naming the parameter"
+          }
+        }
+      ]
+    },
+    "task_status": {
+      "cases": [
+        {
+          "name": "unknown-task",
+          "kind": "not-found",
+          "args": {
+            "taskId": "task-does-not-exist"
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "not found"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "notMatch",
+                "value": "undefined",
+                "why": "a missing taskId must be named, not echoed as \"undefined\""
+              }
+            ]
+          },
+          "knownFailure": {
+            "category": "input-validation",
+            "reason": "missing required taskId is reported as 'Task not found: undefined'"
+          }
+        }
+      ]
+    },
+    "task_submit": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {
+            "type": "generate-tests",
+            "payload": {
+              "sourceFiles": []
+            }
+          },
+          "expect": {
+            "outcome": "any",
+            "assert": [
+              {
+                "path": "success",
+                "op": "eq",
+                "value": false,
+                "why": "the task failed validation synchronously; a failed task must not be reported as success"
+              }
+            ]
+          },
+          "knownFailure": {
+            "category": "error-shape",
+            "reason": "a task that failed synchronously (status 'failed', 'Invalid generate-tests payload') is returned with success: true"
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "task type"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "team_broadcast": {
+      "cases": [
+        {
+          "name": "no-team",
+          "kind": "not-found",
+          "args": {
+            "domain": "test-generation",
+            "type": "alert",
+            "payload": {}
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "No team found"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "message type"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "team_health": {
+      "cases": [
+        {
+          "name": "no-team",
+          "kind": "not-found",
+          "args": {
+            "domain": "test-generation"
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "No team found"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "notMatch",
+                "value": "undefined",
+                "why": "a missing domain must be named, not echoed as \"undefined\""
+              }
+            ]
+          },
+          "knownFailure": {
+            "category": "input-validation",
+            "reason": "missing required domain is reported as 'No team found for domain: undefined'"
+          }
+        }
+      ]
+    },
+    "team_list": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {},
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data",
+                "op": "length",
+                "value": 0,
+                "why": "no team exists"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {
+            "domain": 12345
+          },
+          "expect": {
+            "outcome": "error"
+          },
+          "knownFailure": {
+            "category": "input-validation",
+            "reason": "required/typed parameter 'domain' is not validated: the call succeeds instead of returning a caller error"
+          }
+        }
+      ]
+    },
+    "team_message": {
+      "cases": [
+        {
+          "name": "unknown-sender",
+          "kind": "not-found",
+          "args": {
+            "from": "agent-a",
+            "to": "agent-b",
+            "type": "finding",
+            "payload": {}
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "Unknown sender"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "message type"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "team_rebalance": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {},
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.moves",
+                "op": "length",
+                "value": 0
+              },
+              {
+                "path": "data.teamsAffected",
+                "op": "eq",
+                "value": 0
+              }
+            ]
+          }
+        }
+      ],
+      "noBadInput": "tool takes no parameters"
+    },
+    "team_scale": {
+      "cases": [
+        {
+          "name": "no-team",
+          "kind": "not-found",
+          "args": {
+            "domain": "test-generation",
+            "targetSize": 1
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "No domain team"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {},
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "notMatch",
+                "value": "'undefined'",
+                "why": "a missing domain must be named, not echoed as \"undefined\""
+              }
+            ]
+          },
+          "knownFailure": {
+            "category": "input-validation",
+            "reason": "missing required domain/targetSize is reported as \"No domain team found for 'undefined'\""
+          }
+        }
+      ]
+    },
+    "test_execute_parallel": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {
+            "testFiles": []
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "No test files"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {
+            "testFiles": "not-a-array"
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "notMatch",
+                "value": "is not a function|Cannot read propert|constraint failed|argument must be of type",
+                "why": "a caller error must name the bad parameter, not a JavaScript/SQL internal"
+              }
+            ]
+          },
+          "knownFailure": {
+            "category": "error-shape",
+            "reason": "bad input surfaces a raw internal error (r.some is not a function) instead of a caller error naming the parameter"
+          }
+        }
+      ]
+    },
+    "test_generate_enhanced": {
+      "cases": [
+        {
+          "name": "empty-project",
+          "kind": "empty-project",
+          "args": {
+            "sourceFiles": []
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "sourceFiles"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {
+            "sourceCode": 12345
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "notMatch",
+                "value": "is not a function|Cannot read propert|constraint failed|argument must be of type",
+                "why": "a caller error must name the bad parameter, not a JavaScript/SQL internal"
+              }
+            ]
+          },
+          "knownFailure": {
+            "category": "error-shape",
+            "reason": "bad input surfaces a raw internal error (Node fs: The \"data\" argument must be of type string ...) instead of a caller error naming the parameter"
+          }
+        }
+      ]
+    },
+    "validation_pipeline": {
+      "cases": [
+        {
+          "name": "missing-file",
+          "kind": "not-found",
+          "args": {
+            "filePath": "docs/missing.md"
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "not found"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bad-input",
+          "kind": "bad-input",
+          "args": {
+            "filePath": 12345
+          },
+          "expect": {
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "filePath"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

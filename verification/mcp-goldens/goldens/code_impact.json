@@ -1,0 +1,83 @@
+{
+  "tool": "code_impact",
+  "definition": {
+    "description": "Analyze change impact: impacted files, risk level and candidate tests, with discovery status. Run code_index first. Example: code_impact({ target: \"src/auth.ts\" })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "string",
+          "description": "File or directory to analyze, expanded as `aqe code impact <target>` does (up to 10 source files, 2 levels deep). Pass this or changedFiles."
+        },
+        "changedFiles": {
+          "type": "array",
+          "description": "Changed file paths inside the project (a changeset; deleted files are accepted). Pass this or target.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "depth": {
+          "type": "number",
+          "description": "Transitive impact depth, 1-10",
+          "default": 3
+        },
+        "includeTests": {
+          "type": "boolean",
+          "description": "Run static test discovery (CLI --include-tests). Hypergraph candidates are added either way; testDiscovery.summary says which ran.",
+          "default": false
+        }
+      }
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "code_impact",
+        "arguments": {
+          "target": "src"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "No source files to analyze in src",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "code-intelligence",
+            "toolName": "code_impact",
+            "dataSource": "real"
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "code_impact",
+        "arguments": {
+          "target": 12345
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Invalid code_impact payload: 'target' must be a non-empty path string, got number",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "code-intelligence",
+            "toolName": "code_impact",
+            "dataSource": "real"
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

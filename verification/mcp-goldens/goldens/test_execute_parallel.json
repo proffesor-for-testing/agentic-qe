@@ -1,0 +1,67 @@
+{
+  "tool": "test_execute_parallel",
+  "definition": {
+    "description": "Execute test files in parallel with automatic retry on flaky failures. Saves results (saveResults). Example: test_execute_parallel({ testFiles: [\"tests/auth.test.ts\"], parallel: true })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "testFiles": {
+          "type": "array",
+          "description": "Nonempty list of concrete test file paths (relative to the project working directory or absolute). Expand glob patterns before calling; glob patterns are rejected.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "parallel": {
+          "type": "boolean",
+          "description": "Enable parallel execution",
+          "default": true
+        },
+        "projectRoot": {
+          "type": "string",
+          "description": "Optional directory inside the project to run every test file from (for example a monorepo package with its own vitest/jest config); relative testFiles are then relative to it. When omitted, each test file runs from its nearest directory with a vitest/jest config, never above the project root, even when a root config also lists that package in its projects. Either way the runner (jest or vitest) is the one the config of that directory sets up. Python test files (*.py) run with pytest (`python -m pytest`, or the interpreter in AQE_PYTHON) from their nearest pytest config (pytest.ini, pyproject.toml, setup.cfg, tox.ini). Paths outside the project, including through symlinks, are rejected."
+        },
+        "saveResults": {
+          "type": "boolean",
+          "description": "Save the run results under .agentic-qe/results/other/ (default true). Set false to run the tests without writing any files under .agentic-qe/results/. The server state store (.agentic-qe/memory.db) is updated either way.",
+          "default": true
+        }
+      }
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "test_execute_parallel",
+        "arguments": {
+          "testFiles": []
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "No test files specified. Provide testFiles array with paths to test files."
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "test_execute_parallel",
+        "arguments": {
+          "testFiles": "not-a-array"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "r.some is not a function"
+        }
+      }
+    }
+  },
+  "cli": {}
+}

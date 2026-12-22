@@ -1,0 +1,55 @@
+{
+  "tool": "format_signals",
+  "definition": {
+    "description": "Format cross-phase signals for injection into agent prompts",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "signals": {
+          "type": "array",
+          "description": "Signals to format",
+          "items": {
+            "type": "object"
+          }
+        }
+      },
+      "required": [
+        "signals"
+      ]
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "format_signals",
+        "arguments": {
+          "signals": []
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "formatted": ""
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "format_signals",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "code": "tool_execution_error",
+          "error": "Tool execution failed"
+        }
+      }
+    }
+  },
+  "cli": {}
+}

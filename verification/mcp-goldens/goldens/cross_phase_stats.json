@@ -1,0 +1,43 @@
+{
+  "tool": "cross_phase_stats",
+  "definition": {
+    "description": "Get cross-phase memory statistics (total signals, by loop, by namespace)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "cross_phase_stats",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "stats": {
+            "totalSignals": 0,
+            "byLoop": {
+              "strategic": 0,
+              "tactical": 0,
+              "operational": 0,
+              "quality-criteria": 0
+            },
+            "byNamespace": {
+              "qcsd/strategic": 0,
+              "qcsd/tactical": 0,
+              "qcsd/operational": 0,
+              "qcsd/quality-criteria": 0
+            },
+            "oldestSignal": null,
+            "newestSignal": null
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

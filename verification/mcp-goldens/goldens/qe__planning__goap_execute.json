@@ -1,0 +1,83 @@
+{
+  "tool": "qe/planning/goap_execute",
+  "definition": {
+    "description": "Execute a GOAP plan. Each action dispatches to a real domain API method when the action is marked implemented and a kernel is available (run fleet_init first); actions with no real implementation, or with no domain/kernel available, fail with a specific reason rather than reporting a fabricated success. Supports dry-run mode to preview the plan without executing anything.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "planId": {
+          "type": "string",
+          "description": "ID of plan to execute (from goap_plan result)"
+        },
+        "dryRun": {
+          "type": "boolean",
+          "description": "Simulate execution without spawning agents (default: false)",
+          "default": false
+        },
+        "stepByStep": {
+          "type": "boolean",
+          "description": "Execute one step at a time (default: false)",
+          "default": false
+        },
+        "maxRetries": {
+          "type": "number",
+          "description": "Max retries per failed step (default: 2)",
+          "default": 2
+        }
+      },
+      "required": [
+        "planId"
+      ]
+    }
+  },
+  "cases": {
+    "unknown-plan": {
+      "request": {
+        "name": "qe/planning/goap_execute",
+        "arguments": {
+          "planId": "missing-plan",
+          "dryRun": true
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Plan not found: missing-plan. Create a plan first using goap_plan.",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "coordination",
+            "toolName": "qe/planning/goap_execute",
+            "dataSource": "real"
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "qe/planning/goap_execute",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Validation failed: Missing required field: planId",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "coordination",
+            "toolName": "qe/planning/goap_execute",
+            "dataSource": "real"
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

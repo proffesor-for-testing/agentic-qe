@@ -1,0 +1,69 @@
+{
+  "tool": "contract_validate",
+  "definition": {
+    "description": "Validate API contracts for breaking changes against consumers. Saves results (saveResults). Example: contract_validate({ contractPath: \"api/openapi.yaml\" })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "contractPath": {
+          "type": "string",
+          "description": "Path to contract file"
+        },
+        "saveResults": {
+          "type": "boolean",
+          "description": "Save the validation results under .agentic-qe/results/contracts/ (default true). Set false to validate without writing any files under .agentic-qe/results/. The server state store (.agentic-qe/memory.db) is updated either way.",
+          "default": true
+        }
+      }
+    }
+  },
+  "cases": {
+    "missing-contract": {
+      "request": {
+        "name": "contract_validate",
+        "arguments": {
+          "contractPath": "contracts/missing.json"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "taskId": "<id>",
+            "status": "completed",
+            "valid": false,
+            "breakingChanges": [],
+            "warnings": [],
+            "error": "Could not read or parse contract file: Cannot read contracts/missing.json: not-found",
+            "duration": "<duration>",
+            "savedFiles": "<ignored>",
+            "resultsSaved": true,
+            "resultsNote": "Saved 1 result file(s) under .agentic-qe/results/; see savedFiles. Pass saveResults: false to skip."
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "contract_validate",
+        "arguments": {
+          "contractPath": 12345
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Invalid validate-contracts payload: 'contractPath' must be a non-empty path string, got number",
+          "data": {
+            "callerError": true
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

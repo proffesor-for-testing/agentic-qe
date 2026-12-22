@@ -1,0 +1,94 @@
+{
+  "tool": "code_index",
+  "definition": {
+    "description": "Index source code into the knowledge graph for dependency and impact analysis. Saves results (saveResults). Example: code_index({ target: \"src/\" })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "string",
+          "description": "Target path"
+        },
+        "saveResults": {
+          "type": "boolean",
+          "description": "Save the index results under .agentic-qe/results/code-index/ (default true). Set false to index without writing any files under .agentic-qe/results/. The server state store (.agentic-qe/memory.db) is updated either way.",
+          "default": true
+        }
+      },
+      "required": [
+        "target"
+      ]
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "code_index",
+        "arguments": {
+          "target": "src"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "taskId": "<id>",
+            "status": "completed",
+            "filesIndexed": 0,
+            "symbolsExtracted": 0,
+            "relationsFound": 0,
+            "duration": "<duration>",
+            "savedFiles": "<ignored>",
+            "resultsSaved": true,
+            "resultsNote": "Saved 1 result file(s) under .agentic-qe/results/; see savedFiles. Pass saveResults: false to skip."
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "code_index",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "taskId": "<id>",
+            "status": "completed",
+            "filesIndexed": 0,
+            "symbolsExtracted": 0,
+            "relationsFound": 0,
+            "duration": "<duration>",
+            "savedFiles": "<ignored>",
+            "resultsSaved": true,
+            "resultsNote": "Saved 1 result file(s) under .agentic-qe/results/; see savedFiles. Pass saveResults: false to skip."
+          }
+        }
+      }
+    }
+  },
+  "cli": {
+    "aqe-code-index-json": {
+      "argv": [
+        "code",
+        "index",
+        "src",
+        "-F",
+        "json"
+      ],
+      "exit": 0,
+      "fields": [
+        {
+          "cli": "filesIndexed",
+          "mcp": "data.filesIndexed",
+          "value": 0
+        }
+      ]
+    }
+  }
+}

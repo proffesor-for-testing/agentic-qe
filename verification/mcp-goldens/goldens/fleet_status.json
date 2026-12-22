@@ -1,0 +1,136 @@
+{
+  "tool": "fleet_status",
+  "definition": {
+    "description": "Get fleet status: agents, tasks, health, and learning stats. Example: fleet_status({ verbose: true })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "verbose": {
+          "type": "boolean",
+          "description": "Include detailed information",
+          "default": false
+        }
+      }
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "fleet_status",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "status": "healthy",
+            "uptime": "<duration>",
+            "agents": {
+              "total": 0,
+              "active": 0,
+              "idle": 0
+            },
+            "tasks": {
+              "pending": 0,
+              "running": 0,
+              "completed": 0,
+              "failed": 0
+            },
+            "teams": {
+              "active": 0,
+              "totalAgentsInTeams": "<duration>",
+              "healthyCount": 0
+            },
+            "learning": {
+              "totalPatterns": 0,
+              "totalExperiences": 0,
+              "totalTrajectories": 0,
+              "vectorCount": 0,
+              "experienceApplications": 0,
+              "dreamCycles": 0,
+              "embeddingDimension": 384
+            }
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "fleet_status",
+        "arguments": {
+          "verbose": "not-a-boolean"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "status": "healthy",
+            "uptime": "<duration>",
+            "agents": {
+              "total": 0,
+              "active": 0,
+              "idle": 0
+            },
+            "tasks": {
+              "pending": 0,
+              "running": 0,
+              "completed": 0,
+              "failed": 0
+            },
+            "teams": {
+              "active": 0,
+              "totalAgentsInTeams": "<duration>",
+              "healthyCount": 0
+            },
+            "learning": {
+              "totalPatterns": 0,
+              "totalExperiences": 0,
+              "totalTrajectories": 0,
+              "vectorCount": 0,
+              "experienceApplications": 0,
+              "dreamCycles": 0,
+              "embeddingDimension": 384
+            }
+          }
+        }
+      }
+    }
+  },
+  "cli": {
+    "aqe-status-json": {
+      "argv": [
+        "status",
+        "-F",
+        "json"
+      ],
+      "exit": 0,
+      "fields": [
+        {
+          "cli": "agents.total",
+          "mcp": "data.agents.total",
+          "value": 0
+        },
+        {
+          "cli": "tasks.pending",
+          "mcp": "data.tasks.pending",
+          "value": 0
+        },
+        {
+          "cli": "tasks.completed",
+          "mcp": "data.tasks.completed",
+          "value": 0
+        },
+        {
+          "cli": "tasks.failed",
+          "mcp": "data.tasks.failed",
+          "value": 0
+        }
+      ]
+    }
+  }
+}

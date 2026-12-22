@@ -1,0 +1,99 @@
+{
+  "tool": "model_route",
+  "definition": {
+    "description": "Route a task to the optimal model tier (0=Booster through 4=Opus) based on complexity analysis. Example: model_route({ task: \"refactor auth module\", domain: \"code-intelligence\" })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "string",
+          "description": "Task description to analyze"
+        },
+        "codeContext": {
+          "type": "string",
+          "description": "Optional code context for complexity analysis"
+        },
+        "filePaths": {
+          "type": "array",
+          "description": "Optional file paths involved",
+          "items": {
+            "type": "string"
+          }
+        },
+        "manualTier": {
+          "type": "number",
+          "description": "Manual tier override (0-4)"
+        },
+        "isCritical": {
+          "type": "boolean",
+          "description": "Mark as critical task (allows budget overrides)"
+        },
+        "agentType": {
+          "type": "string",
+          "description": "Agent type making the request"
+        },
+        "domain": {
+          "type": "string",
+          "description": "Domain context"
+        }
+      },
+      "required": [
+        "task"
+      ]
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "model_route",
+        "arguments": {
+          "task": "Write a unit test for an add function"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "tier": 1,
+            "tierName": "Haiku",
+            "modelId": "<id>",
+            "executionStrategy": "haiku",
+            "useAgentBooster": false,
+            "complexity": {
+              "overall": 15,
+              "code": 0,
+              "reasoning": 0,
+              "scope": 0
+            },
+            "confidence": 0.5,
+            "rationale": "Complexity: 15/100. Tier 1 selected. Complexity score: 15/100 (Tier 1)",
+            "warnings": [],
+            "budget": {
+              "allowed": true,
+              "wasDowngraded": false,
+              "estimatedCostUsd": 0.001
+            },
+            "decisionTimeMs": "<duration>"
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "model_route",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Failed to route task: Cannot read properties of undefined (reading 'toLowerCase')"
+        }
+      }
+    }
+  },
+  "cli": {}
+}
