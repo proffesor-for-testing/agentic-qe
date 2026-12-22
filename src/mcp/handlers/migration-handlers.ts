@@ -103,15 +103,24 @@ export async function handleMigrationCheck(): Promise<MigrationCheckResult> {
  * Attempt to promote to the next migration stage.
  * Evaluates stage gate criteria and records result in witness chain.
  *
- * @param params.force - Skip gate checks (force promotion)
+ * @param params.force - Skip gate checks (force promotion). Must be a boolean;
+ *   any other value is rejected before the store is touched (#1680).
  */
 export async function handleMigrationPromote(
-  params: { force?: boolean } = {},
+  params: { force?: unknown } = {},
 ): Promise<MigrationPromoteResult> {
+  const force = params?.force;
+  if (force !== undefined && force !== null && typeof force !== 'boolean') {
+    return {
+      success: false,
+      data: null,
+      error: `force must be a boolean (got ${typeof force}); the migration stage was not changed`,
+    };
+  }
   try {
     const coord = await getCoordinator();
     const { promoted, previousStage, newStage, result } = coord.promote(
-      params.force ?? false,
+      force === true,
     );
     return {
       success: true,
