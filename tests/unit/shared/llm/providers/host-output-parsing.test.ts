@@ -5,11 +5,13 @@
  * Fixtures (tests/fixtures/eval-hosts/, no live calls were made):
  * - claude-code-result.json: field names/nesting copied from a real
  *   `claude -p --output-format json` result (Claude Code 2.1.x); values replaced.
- * - codex-exec-events.jsonl: `codex exec --json` stdout. Event names come from
- *   the codex-cli 0.179.0 binary; usage fields follow the Codex exec event
- *   schema. Not yet checked against a captured live run.
- * - codex-session-rollout.jsonl: line types/fields copied from a real
- *   codex-cli 0.179.0 session log; values replaced.
+ * - codex-exec-live-0.179.0.jsonl: stdout of one live `codex exec --json` run
+ *   (codex-cli 0.179.0, ChatGPT subscription, 2026-12-22); only the thread id
+ *   is replaced.
+ * - codex-session-rollout.jsonl: the session log of that same run, cut down to
+ *   the line types AQE reads; ids replaced, other fields dropped.
+ * - codex-exec-events-tools.jsonl: synthetic stream in the live format, adding
+ *   command_execution and mcp_tool_call items (the live run used no tools).
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
@@ -102,14 +104,29 @@ describe('ClaudeCodeProvider.generate with recorded output', () => {
 });
 
 describe('parseCodexExecEvents', () => {
-  it('should_readThreadIdUsageAndToolCalls', () => {
-    const events = parseCodexExecEvents(fixture('codex-exec-events.jsonl'));
+  it('should_readThreadIdAndEveryUsageField_fromALiveCapture', () => {
+    const events = parseCodexExecEvents(fixture('codex-exec-live-0.179.0.jsonl'));
+
+    expect(events.threadId).toBe(THREAD_ID);
+    expect(events.usage).toEqual({
+      inputTokens: 22326,
+      cachedInputTokens: 11648,
+      cacheWriteInputTokens: 0,
+      outputTokens: 5,
+    });
+    expect(events.toolCalls).toEqual([]);
+    expect(events.errors).toEqual([]);
+    expect(events.unparsedLines).toBe(0);
+  });
+
+  it('should_readToolCalls_fromCommandAndMcpItems', () => {
+    const events = parseCodexExecEvents(fixture('codex-exec-events-tools.jsonl'));
 
     expect(events.threadId).toBe(THREAD_ID);
     expect(events.usage).toEqual({
       inputTokens: 21450,
       cachedInputTokens: 19200,
-      cacheWriteInputTokens: null,
+      cacheWriteInputTokens: 0,
       outputTokens: 388,
     });
     expect(events.toolCalls).toEqual([
@@ -146,8 +163,9 @@ describe('readCodexSession', () => {
 
     const session = readCodexSession(THREAD_ID, [started], home);
 
-    expect(session?.model).toBe('gpt-6.3-astra');
-    expect(session?.usage?.cacheWriteInputTokens).toBe(1024);
+    expect(session?.model).toBe('gpt-6.1-sol');
+    expect(session?.usage?.cacheWriteInputTokens).toBe(0);
+    expect(session?.usage?.cachedInputTokens).toBe(11648);
   });
 
   it('should_readACompressedSessionLog', () => {
@@ -158,7 +176,7 @@ describe('readCodexSession', () => {
       zstd(Buffer.from(fixture('codex-session-rollout.jsonl')))
     );
 
-    expect(readCodexSession(THREAD_ID, [started], home)?.model).toBe('gpt-6.3-astra');
+    expect(readCodexSession(THREAD_ID, [started], home)?.model).toBe('gpt-6.1-sol');
   });
 
   it('should_refuseAThreadIdThatIsNotAUuid', () => {
@@ -180,14 +198,14 @@ describe('readCodexSession', () => {
 });
 
 describe('buildCodexResult', () => {
-  const events = parseCodexExecEvents(fixture('codex-exec-events.jsonl'));
+  const events = parseCodexExecEvents(fixture('codex-exec-live-0.179.0.jsonl'));
   const session = { ...parseCodexSessionLog(fixture('codex-session-rollout.jsonl')), path: '/x' };
 
   it('should_reportServedModelFromTheSessionLog_notCodexDefault', () => {
     const r = buildCodexResult(events, session, null, 'prompt', 'answer');
 
-    expect(r.model).toBe('gpt-6.3-astra');
-    expect(r.host.servedModel).toBe('gpt-6.3-astra');
+    expect(r.model).toBe('gpt-6.1-sol');
+    expect(r.host.servedModel).toBe('gpt-6.1-sol');
     expect(r.host.servedModelSource).toBe('host-session-log');
   });
 
@@ -195,10 +213,23 @@ describe('buildCodexResult', () => {
     const r = buildCodexResult(events, session, null, 'p'.repeat(4000), 'answer');
 
     expect(r.host.tokensSource).toBe('host-output');
-    expect(r.usage.promptTokens).toBe(21450);
-    expect(r.host.cacheReadTokens).toBe(19200);
-    expect(r.host.cacheWriteTokens).toBe(1024);
-    expect(r.host.toolCalls).toHaveLength(2);
+    expect(r.usage.promptTokens).toBe(22326);
+    expect(r.usage.completionTokens).toBe(5);
+    expect(r.host.cacheReadTokens).toBe(11648);
+    expect(r.host.cacheWriteTokens).toBe(0);
+    expect(r.host.tokensNote).toBeUndefined();
+    expect(r.host.toolCalls).toEqual([]);
+  });
+
+  it('should_noteAMissingCacheWriteCount_when_anOlderCodexOmitsIt', () => {
+    const older = parseCodexExecEvents(
+      '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":4,"output_tokens":2}}'
+    );
+
+    const r = buildCodexResult(older, null, null, 'p', 'a');
+
+    expect(r.host.cacheWriteTokens).toBeNull();
+    expect(r.host.tokensNote).toMatch(/cache_write_input_tokens/);
   });
 
   it('should_reportNoShadowCost_withAReason', () => {
@@ -261,7 +292,7 @@ describe('CodexProvider.generate with recorded output', () => {
         'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done',
         'cat > /dev/null',
         'printf "%s" "Fixture answer" > "$out"',
-        `cat '${path.join(FIXTURES, 'codex-exec-events.jsonl')}'`,
+        `cat '${path.join(FIXTURES, 'codex-exec-live-0.179.0.jsonl')}'`,
       ].join('\n'),
       { mode: 0o755 }
     );
@@ -271,8 +302,8 @@ describe('CodexProvider.generate with recorded output', () => {
 
     expect(fs.readFileSync(argsFile, 'utf8')).toContain('--json');
     expect(res.content).toBe('Fixture answer');
-    expect(res.model).toBe('gpt-6.3-astra');
-    expect(res.usage.promptTokens).toBe(21450);
+    expect(res.model).toBe('gpt-6.1-sol');
+    expect(res.usage.promptTokens).toBe(22326);
     expect(res.host?.tokensSource).toBe('host-output');
     expect(res.cost.totalCost).toBe(0);
   });

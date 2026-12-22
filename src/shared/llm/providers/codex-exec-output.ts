@@ -4,11 +4,12 @@
  *
  * Two sources, both produced by the Codex CLI itself:
  *
- * 1. `codex exec --json` stdout: one JSON event per line. Event names
- *    (`thread.started`, `turn.completed`, `turn.failed`, `item.completed`, ...)
- *    are taken from the codex-cli 0.179.0 binary; `turn.completed.usage`
- *    carries `input_tokens`, `cached_input_tokens`, `output_tokens`. These
- *    events do not name the model.
+ * 1. `codex exec --json` stdout: one JSON event per line (`thread.started`,
+ *    `turn.started`, `item.completed`, `turn.completed`, `turn.failed`, ...).
+ *    Checked against a live codex-cli 0.179.0 run (2026-12-22):
+ *    `turn.completed.usage` carries `input_tokens`, `cached_input_tokens`,
+ *    `cache_write_input_tokens`, `output_tokens`, `reasoning_output_tokens`.
+ *    These events do not name the model.
  * 2. The session log Codex writes for every thread:
  *    `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<time>-<thread_id>.jsonl`
  *    (older logs are compressed to `.jsonl.zst`). Its `turn_context` and
