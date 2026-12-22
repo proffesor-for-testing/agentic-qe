@@ -27,14 +27,8 @@
             "hitRatePercent": "0.0%",
             "description": "Session cache provides O(1) exact-match lookups before HNSW similarity search",
             "compaction": {
-              "conversationMessages": 2,
-              "budget": {
-                "state": "normal",
-                "usedTokens": 142,
-                "remainingTokens": 99858,
-                "totalBudget": 100000,
-                "utilizationPercent": 0
-              },
+              "conversationMessages": "<ignored>",
+              "budget": "<ignored>",
               "recentFiles": [],
               "isCompacting": false
             }

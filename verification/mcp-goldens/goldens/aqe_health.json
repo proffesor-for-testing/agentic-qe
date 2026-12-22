@@ -32,7 +32,7 @@
               "vectorCount": 0
             },
             "ghostPatterns": {
-              "total": 0,
+              "total": 2,
               "withoutEmbeddings": 0,
               "sampleGhostIds": []
             },

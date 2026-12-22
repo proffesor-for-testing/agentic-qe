@@ -80,6 +80,29 @@ async function listTools() {
   }
 }
 
+async function runSetupCall(server, step) {
+  const classified = classifyResponse(await server.callTool(step.tool, step.args ?? {}));
+  return classified.outcome === 'success' ? undefined : `${step.tool}: ${JSON.stringify(classified.payload).slice(0, 300)}`;
+}
+
+/**
+ * Poll a read-only tool until `waitFor` holds, so background work started at
+ * boot (the two built-in seed patterns and their vectors, written once the
+ * embedding model has loaded) has finished before the case runs. A timeout
+ * is a setup failure, never a silent pass.
+ */
+async function waitForSettled(server, step) {
+  const deadline = Date.now() + (step.timeoutMs ?? 60_000);
+  let last;
+  while (Date.now() < deadline) {
+    last = classifyResponse(await server.callTool(step.tool, step.args ?? {}));
+    if (last.outcome === 'success' && runAssertions(last.payload, [step.waitFor]).length === 0) return undefined;
+    await new Promise(resolve => setTimeout(resolve, step.pollMs ?? 250));
+  }
+  return `settle: ${step.tool} did not reach ${JSON.stringify(step.waitFor)} within ${step.timeoutMs ?? 60_000}ms` +
+    ` (${step.why ?? ''}); last: ${JSON.stringify(last?.payload).slice(0, 300)}`;
+}
+
 /** Run all cases of one tool in a fresh fixture; returns raw observations. */
 async function observeTool(tool, spec, defaults) {
   const root = createEmptyFixture(fixtureParent());
@@ -88,8 +111,8 @@ async function observeTool(tool, spec, defaults) {
   try {
     await server.initialize();
     for (const step of spec.setup ?? defaults.setup) {
-      const classified = classifyResponse(await server.callTool(step.tool, step.args ?? {}));
-      if (classified.outcome !== 'success') observations.setupErrors.push(`${step.tool}: ${JSON.stringify(classified.payload).slice(0, 300)}`);
+      const error = step.waitFor ? await waitForSettled(server, step) : await runSetupCall(server, step);
+      if (error) observations.setupErrors.push(error);
     }
     for (const testCase of spec.cases ?? []) {
       if (testCase.skipped) continue;

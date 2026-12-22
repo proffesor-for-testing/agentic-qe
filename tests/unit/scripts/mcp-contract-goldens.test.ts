@@ -170,7 +170,7 @@ describe('committed manifest', () => {
       for (const c of [...spec.cases, ...(spec.cli ?? [])]) {
         if (c.skipped !== undefined) expect(c.skipped.length, `${tool}/${c.name}`).toBeGreaterThan(10);
         if (c.knownFailure) {
-          expect(['fabrication', 'input-validation', 'error-shape', 'cli-mcp-parity']).toContain(c.knownFailure.category);
+          expect(['fabrication', 'input-validation', 'error-shape', 'cli-mcp-parity', 'dual-write-divergence']).toContain(c.knownFailure.category);
           expect(c.knownFailure.reason.length, `${tool}/${c.name}`).toBeGreaterThan(20);
         }
         if (c.compare === 'shape') expect(c.compareWhy?.length, `${tool}/${c.name}`).toBeGreaterThan(10);

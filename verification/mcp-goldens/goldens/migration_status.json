@@ -66,7 +66,7 @@
               "summary": "Blocked: consistency-checks-count failed"
             },
             "engineStatus": {
-              "sqliteVectorCount": 0,
+              "sqliteVectorCount": 2,
               "rvfAvailable": true,
               "rvfVectorCount": 0,
               "rvfDeadSpaceRatio": 0

@@ -20,11 +20,20 @@
           "success": true,
           "data": {
             "timestamp": "<time>",
-            "samplesChecked": 0,
-            "divergences": 0,
-            "divergenceRate": 0,
-            "details": [],
-            "deadSpaceRatio": null,
+            "samplesChecked": 2,
+            "divergences": 2,
+            "divergenceRate": 1,
+            "details": [
+              {
+                "patternId": "<id>",
+                "issue": "missing-in-rvf"
+              },
+              {
+                "patternId": "<id>",
+                "issue": "missing-in-rvf"
+              }
+            ],
+            "deadSpaceRatio": 0,
             "compactionTriggered": false
           }
         }

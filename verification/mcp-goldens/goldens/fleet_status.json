@@ -44,7 +44,7 @@
               "healthyCount": 0
             },
             "learning": {
-              "totalPatterns": 0,
+              "totalPatterns": 2,
               "totalExperiences": 0,
               "totalTrajectories": 0,
               "vectorCount": 0,
@@ -88,7 +88,7 @@
               "healthyCount": 0
             },
             "learning": {
-              "totalPatterns": 0,
+              "totalPatterns": 2,
               "totalExperiences": 0,
               "totalTrajectories": 0,
               "vectorCount": 0,

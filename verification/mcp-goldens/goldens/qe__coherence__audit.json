@@ -40,8 +40,8 @@
         "payload": {
           "success": true,
           "data": {
-            "totalPatterns": "<ignored>",
-            "scannedPatterns": "<ignored>",
+            "totalPatterns": 2,
+            "scannedPatterns": 2,
             "contradictionCount": 0,
             "globalEnergy": 0,
             "hotspots": [],
