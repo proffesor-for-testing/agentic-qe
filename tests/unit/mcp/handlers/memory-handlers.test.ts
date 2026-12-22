@@ -582,6 +582,27 @@ describe('Memory Handlers', { timeout: 30000 }, () => {
       expect(result.data!.domain).toBe('test-domain');
     });
 
+    it('should store the content where memory_retrieve reads it, between ids outside the fleet (#1681)', async () => {
+      const result = await handleMemoryShare({
+        sourceAgentId: 'agent-a',
+        targetAgentIds: ['agent-b'],
+        knowledgeDomain: 'golden',
+        knowledgeContent: { pattern: 'retry flaky network calls' },
+      });
+
+      expect(result.success).toBe(true);
+      expect(result.data).toMatchObject({ shared: true, stored: true, namespace: 'agent-knowledge' });
+      expect(result.data!.note).toMatch(/No agent is notified/);
+
+      const read = await handleMemoryRetrieve({ key: result.data!.key, namespace: result.data!.namespace });
+      expect(read.success).toBe(true);
+      expect(read.data!.found).toBe(true);
+      expect(read.data!.value).toMatchObject({
+        source: 'agent-a', targets: ['agent-b'], domain: 'golden',
+        content: { pattern: 'retry flaky network calls' },
+      });
+    });
+
     // #1681: a share with no target or no content shares nothing, so it is a
     // caller error, never shared: true.
     it('should refuse empty target agents (#1681)', async () => {

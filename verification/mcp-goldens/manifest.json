@@ -1301,6 +1301,48 @@
           }
         },
         {
+          "name": "stores-content",
+          "kind": "happy-path",
+          "args": {
+            "sourceAgentId": "agent-a",
+            "targetAgentIds": [
+              "agent-b"
+            ],
+            "knowledgeDomain": "golden",
+            "knowledgeContent": {
+              "pattern": "retry flaky network calls"
+            }
+          },
+          "expect": {
+            "outcome": "success",
+            "assert": [
+              {
+                "path": "data.stored",
+                "op": "eq",
+                "value": true,
+                "why": "the content was written to memory"
+              },
+              {
+                "path": "data.namespace",
+                "op": "eq",
+                "value": "agent-knowledge"
+              },
+              {
+                "path": "data.note",
+                "op": "match",
+                "value": "No agent is notified",
+                "why": "a share stores knowledge; it does not deliver it to agents"
+              }
+            ]
+          },
+          "ignore": [
+            {
+              "path": "data.key",
+              "why": "time stamp and random UUID; the stored value is read back by the CLI parity case"
+            }
+          ]
+        },
+        {
           "name": "bad-input",
           "kind": "bad-input",
           "args": {},
@@ -1342,6 +1384,33 @@
             {
               "cli": "error",
               "mcp": "error"
+            }
+          ]
+        },
+        {
+          "name": "aqe-memory-search-shared-json",
+          "argv": [
+            "memory",
+            "search",
+            "--pattern",
+            "shared:golden:*",
+            "--namespace",
+            "agent-knowledge",
+            "--json"
+          ],
+          "mcpCase": "stores-content",
+          "fields": [],
+          "assert": [
+            {
+              "path": "data.total",
+              "op": "eq",
+              "value": 1,
+              "why": "the shared knowledge was persisted under agent-knowledge and is found again"
+            },
+            {
+              "path": "data.entries[0].key",
+              "op": "match",
+              "value": "^shared:golden:"
             }
           ]
         }

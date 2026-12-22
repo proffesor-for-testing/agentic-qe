@@ -54,6 +54,40 @@
         }
       }
     },
+    "stores-content": {
+      "request": {
+        "name": "memory_share",
+        "arguments": {
+          "sourceAgentId": "agent-a",
+          "targetAgentIds": [
+            "agent-b"
+          ],
+          "knowledgeDomain": "golden",
+          "knowledgeContent": {
+            "pattern": "retry flaky network calls"
+          }
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "shared": true,
+            "stored": true,
+            "key": "<ignored>",
+            "namespace": "agent-knowledge",
+            "note": "Stored in memory, addressed to the target agent ids. No agent is notified; read it with memory_retrieve({ key, namespace }).",
+            "sourceAgent": "agent-a",
+            "targetAgents": [
+              "agent-b"
+            ],
+            "domain": "golden"
+          }
+        }
+      }
+    },
     "bad-input": {
       "request": {
         "name": "memory_share",
@@ -97,6 +131,19 @@
           "value": "Missing required parameter 'knowledgeContent' (non-empty object): there is nothing to share, so nothing was shared."
         }
       ]
+    },
+    "aqe-memory-search-shared-json": {
+      "argv": [
+        "memory",
+        "search",
+        "--pattern",
+        "shared:golden:*",
+        "--namespace",
+        "agent-knowledge",
+        "--json"
+      ],
+      "exit": 0,
+      "fields": []
     }
   }
 }

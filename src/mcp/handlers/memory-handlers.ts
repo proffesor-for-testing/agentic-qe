@@ -522,11 +522,21 @@ interface MemoryShareParams {
 }
 
 interface MemoryShareResult {
+  /** Kept for compatibility: true when the knowledge was stored. */
   shared: boolean;
+  /** #1681: the knowledge was written to memory under key/namespace. */
+  stored: boolean;
+  key: string;
+  namespace: string;
+  /** #1681: what a share does and does not do (no agent is notified). */
+  note: string;
   sourceAgent: string;
   targetAgents: string[];
   domain: string;
 }
+
+/** Namespace memory_share writes to; read with memory_retrieve({ key, namespace }). */
+const SHARE_NAMESPACE = 'agent-knowledge';
 
 /**
  * #1681: a share needs a source, at least one target, a domain and content.
@@ -614,9 +624,9 @@ export async function handleMemoryShare(
       }
     }
 
-    await memory.set(sharedKey, sharedContent, {
-      namespace: 'agent-knowledge',
-    });
+    // #1681: stored the way memory_store stores (`<namespace>:<key>`), so the
+    // shared knowledge can be read back with memory_retrieve / memory_query.
+    await memory.set(`${SHARE_NAMESPACE}:${sharedKey}`, sharedContent);
 
     // ADR-058: Register pattern after successful share
     if (isMemoryWriteGateEnabled()) {
@@ -629,6 +639,11 @@ export async function handleMemoryShare(
       success: true,
       data: {
         shared: true,
+        stored: true,
+        key: sharedKey,
+        namespace: SHARE_NAMESPACE,
+        note: 'Stored in memory, addressed to the target agent ids. No agent is notified; ' +
+          'read it with memory_retrieve({ key, namespace }).',
         sourceAgent: params.sourceAgentId,
         targetAgents: params.targetAgentIds,
         domain: params.knowledgeDomain,
