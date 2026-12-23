@@ -56,6 +56,10 @@
     "./skills/qe-court/referee": {
       "import": "./dist/skills/qe-court/referee.js",
       "types": "./dist/skills/qe-court/referee.d.ts"
+    },
+    "./agent-eval": {
+      "import": "./dist/domains/agent-testing/index.js",
+      "types": "./dist/domains/agent-testing/index.d.ts"
     }
   },
   "bin": {
