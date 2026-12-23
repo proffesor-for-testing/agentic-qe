@@ -27,7 +27,7 @@ npx agentic-qe platform setup antigravity
 npx agentic-qe platform verify antigravity
 ```
 
-This creates a project-scoped Antigravity plugin under `.agents/plugins/agentic-qe/` that Antigravity automatically discovers when opening the workspace.
+This creates a self-contained, auto-discovered Antigravity workspace plugin under `.agents/plugins/agentic-qe/` containing the workspace-rooted MCP server, behavioral rules, lifecycle hooks, all 11 specialized QE agents, and 14 QE skills (5 workflow + 9 core QE skills).
 
 ## What's Included
 

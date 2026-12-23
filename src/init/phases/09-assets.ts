@@ -48,6 +48,7 @@ export interface AssetsResult {
   antigravityComponents?: {
     manifest: { status: string; error?: string };
     hooks: { status: string; error?: string };
+    agents: { status: string; error?: string };
     skills: { status: string; error?: string };
   };
 }
@@ -435,6 +436,7 @@ export class AssetsPhase extends BasePhase<AssetsResult> {
       antigravityComponents = {
         manifest: res.components.manifest,
         hooks: res.components.hooks,
+        agents: res.components.agents,
         skills: res.components.skills,
       };
       if (res.mcpConfigured) platformsConfigured.push('antigravity');
@@ -443,6 +445,7 @@ export class AssetsPhase extends BasePhase<AssetsResult> {
       if (res.mcpConfigured) context.services.log(`  Antigravity MCP: ${res.configPath}`);
       if (res.rulesInstalled) context.services.log(`  Antigravity rules: ${res.rulesPath}`);
       if (res.hooksConfigured) context.services.log(`  Antigravity hooks: ${res.hooksPath}`);
+      if (res.agentsInstalled > 0) context.services.log(`  Antigravity agents: ${res.agentsInstalled} installed`);
       if (res.skillsInstalled > 0) context.services.log(`  Antigravity skills: ${res.skillsInstalled} installed`);
     }
 

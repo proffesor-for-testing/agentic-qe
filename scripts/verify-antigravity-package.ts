@@ -3,6 +3,10 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import {
+  ANTIGRAVITY_CORE_AGENTS,
+  ANTIGRAVITY_CORE_SKILLS,
+} from '../src/init/antigravity-installer.js';
 import { selectCodexSkills } from '../src/init/codex-skill-manifest.js';
 import { createPlatformConfigGenerator } from '../src/init/platform-config-generator.js';
 import { extractGuidanceToolNames, extractRegisteredToolNames } from './verify-codex-package.js';
@@ -34,6 +38,20 @@ export function verifyAntigravityPackage(
     const required = `.agents/skills/${skill.name}/SKILL.md`;
     if (!files.has(required)) {
       errors.push(`missing curated Antigravity skill asset: ${required}`);
+    }
+  }
+
+  for (const skillName of ANTIGRAVITY_CORE_SKILLS) {
+    const required = `assets/skills/${skillName}/SKILL.md`;
+    if (!files.has(required)) {
+      errors.push(`missing core Antigravity QE skill asset: ${required}`);
+    }
+  }
+
+  for (const agent of ANTIGRAVITY_CORE_AGENTS) {
+    const required = `assets/agents/v3/${agent.name}.md`;
+    if (!files.has(required)) {
+      errors.push(`missing core Antigravity QE agent asset: ${required}`);
     }
   }
 
@@ -69,7 +87,10 @@ function main(): void {
 
   for (const error of result.errors) console.error(`FAIL: ${error}`);
   console.log(
-    `Checked ${result.checkedFiles} packed files, ${selectCodexSkills({ includeRuflo: false }).length} curated skills, `
+    `Checked ${result.checkedFiles} packed files, `
+    + `${selectCodexSkills({ includeRuflo: false }).length} workflow skills, `
+    + `${ANTIGRAVITY_CORE_SKILLS.length} core QE skills, `
+    + `${ANTIGRAVITY_CORE_AGENTS.length} core QE agents, `
     + `${REQUIRED_HOOK_ASSETS.length} hook assets, and ${result.guidanceTools.length} guidance tools.`,
   );
   process.exitCode = result.errors.length > 0 ? 1 : 0;

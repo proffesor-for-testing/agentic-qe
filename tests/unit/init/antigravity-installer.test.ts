@@ -9,9 +9,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  ANTIGRAVITY_CORE_AGENTS,
+  ANTIGRAVITY_CORE_SKILLS,
   ANTIGRAVITY_PLUGIN_DIR,
   createAntigravityInstaller,
   detectAntigravityWorkspace,
+  withAntigravityAgentModel,
 } from '../../../src/init/antigravity-installer.js';
 import { verifyPlatformConfiguration } from '../../../src/cli/commands/platform.js';
 
@@ -36,12 +39,14 @@ describe('AntigravityInstaller', () => {
     expect(result.mcpConfigured).toBe(true);
     expect(result.rulesInstalled).toBe(true);
     expect(result.hooksConfigured).toBe(true);
-    expect(result.skillsInstalled).toBe(5);
+    expect(result.agentsInstalled).toBe(ANTIGRAVITY_CORE_AGENTS.length);
+    expect(result.skillsInstalled).toBe(5 + ANTIGRAVITY_CORE_SKILLS.length);
 
     expect(result.components.manifest.status).toBe('installed');
     expect(result.components.mcp.status).toBe('installed');
     expect(result.components.rules.status).toBe('installed');
     expect(result.components.hooks.status).toBe('installed');
+    expect(result.components.agents.status).toBe('installed');
     expect(result.components.skills.status).toBe('installed');
 
     const pluginDir = join(tempDir, ANTIGRAVITY_PLUGIN_DIR);
@@ -69,7 +74,13 @@ describe('AntigravityInstaller', () => {
 
     expect(existsSync(join(pluginDir, 'hooks', 'aqe-antigravity-hook.cjs'))).toBe(true);
     expect(existsSync(join(pluginDir, 'hooks', 'aqe-runtime.cjs'))).toBe(true);
+    expect(existsSync(join(pluginDir, 'agents', 'qe-test-architect.md'))).toBe(true);
+    expect(readFileSync(join(pluginDir, 'agents', 'qe-test-architect.md'), 'utf-8')).toMatch(/^model: pro$/m);
+    expect(readFileSync(join(pluginDir, 'agents', 'qe-coverage-specialist.md'), 'utf-8')).toMatch(/^model: flash$/m);
     expect(existsSync(join(pluginDir, 'skills', 'aqe-test-change', 'SKILL.md'))).toBe(true);
+    expect(existsSync(join(pluginDir, 'skills', 'qe-test-generation', 'SKILL.md'))).toBe(true);
+    expect(existsSync(join(pluginDir, 'skills', 'qe-test-generation', '.DS_Store'))).toBe(false);
+    expect(existsSync(join(pluginDir, 'skills', 'mutation-testing', 'run-history.json'))).toBe(false);
   });
 
   it('supports database-free mode (AQE_MEMORY_BACKEND=memory, no AQE_MEMORY_PATH)', async () => {
@@ -153,14 +164,28 @@ describe('AntigravityInstaller', () => {
         'Lifecycle hooks',
         'Hook adapter',
         'Hook runtime',
+        'QE agents',
         'QE skills',
       ]),
     );
+
+    rmSync(join(result.pluginDir, 'agents', 'qe-test-architect.md'));
+    const missingAgent = verifyPlatformConfiguration(tempDir, 'antigravity');
+    expect(missingAgent.passed).toBe(false);
+    expect(missingAgent.checks.find((c) => c.label === 'QE agents')?.passed).toBe(false);
 
     rmSync(join(result.pluginDir, 'hooks', 'aqe-runtime.cjs'));
     const failed = verifyPlatformConfiguration(tempDir, 'antigravity');
     expect(failed.passed).toBe(false);
     expect(failed.checks.find((c) => c.label === 'Hook runtime')?.passed).toBe(false);
+  });
+
+  it('withAntigravityAgentModel injects or replaces the model tier in YAML frontmatter', () => {
+    const inserted = withAntigravityAgentModel('---\nname: qe-test\ndomain: test\n---\nbody\n', 'pro');
+    expect(inserted).toBe('---\nname: qe-test\ndomain: test\nmodel: pro\n---\nbody\n');
+
+    const replaced = withAntigravityAgentModel('---\nname: qe-test\nmodel: opus\n---\nbody\n', 'flash');
+    expect(replaced).toBe('---\nname: qe-test\nmodel: flash\n---\nbody\n');
   });
 });
 

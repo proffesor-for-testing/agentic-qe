@@ -1,0 +1,11 @@
+{
+  "name": "agentic-qe",
+  "version": "3.16.1",
+  "description": "Agentic Quality Engineering workspace plugin — MCP tools, QE behavioral rules, lifecycle hooks, 11 specialized QE agents, and 14 QE skills for Google Antigravity.",
+  "author": {
+    "name": "Agentic QE",
+    "url": "https://github.com/proffesor-for-testing/agentic-qe"
+  },
+  "homepage": "https://github.com/proffesor-for-testing/agentic-qe",
+  "repository": "https://github.com/proffesor-for-testing/agentic-qe"
+}

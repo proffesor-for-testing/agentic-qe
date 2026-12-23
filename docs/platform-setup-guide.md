@@ -418,7 +418,8 @@ This creates a self-contained, auto-discovered Antigravity workspace plugin unde
 - `.agents/plugins/agentic-qe/mcp_config.json` — stdio MCP server configuration with `cwd: "${PLUGIN_ROOT}/../../.."` so `process.cwd()` and `.agentic-qe/memory.db` resolve to the workspace root (supports `--no-database` and `--no-mcp`)
 - `.agents/plugins/agentic-qe/rules/AGENTS.md` — consolidated QE behavioral rules (no collision with Codex root `AGENTS.md`)
 - `.agents/plugins/agentic-qe/hooks.json` + `hooks/` — native Antigravity camelCase lifecycle hooks (`SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`, `Stop`) with per-event deduplication
-- `.agents/plugins/agentic-qe/skills/` — curated AQE skills (`aqe-plan-quality`, `aqe-plan-work`, `aqe-research`, `aqe-review-quality`, `aqe-test-change`)
+- `.agents/plugins/agentic-qe/agents/` — 11 specialized QE agents (`qe-test-architect`, `qe-fleet-commander`, `qe-security-scanner`, `qe-chaos-engineer`, `qe-regression-analyzer`, `qe-requirements-validator` on `pro`; `qe-coverage-specialist`, `qe-flaky-hunter`, `qe-performance-tester`, `qe-quality-gate`, `qe-tdd-specialist` on `flash`)
+- `.agents/plugins/agentic-qe/skills/` — 14 QE skills: 5 workflow skills (`aqe-plan-quality`, `aqe-plan-work`, `aqe-research`, `aqe-review-quality`, `aqe-test-change`) + 9 core QE skills (`qe-test-generation`, `qe-coverage-analysis`, `qe-test-execution`, `qe-chaos-resilience`, `qe-quality-assessment`, `chaos-engineering-resilience`, `mutation-testing`, `risk-based-testing`, `tdd-london-chicago`)
 
 ### Standalone Fleet Plugin
 
