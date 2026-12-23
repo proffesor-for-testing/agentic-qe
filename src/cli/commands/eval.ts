@@ -11,7 +11,7 @@
  *   aqe eval report --skill <skill> [--format json|markdown]
  */
 
-import { Command } from 'commander';
+import { Command, InvalidArgumentError } from 'commander';
 import chalk from 'chalk';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -58,7 +58,8 @@ interface EvalCommandOptions {
   parallel: boolean;
   workers: number;
   batchSize: number;
-  timeout: number;
+  /** Per-case timeout (ms). Undefined = the provider's own default applies. */
+  timeout?: number;
   retry: boolean;
   output: string;
   verbose: boolean;
@@ -404,6 +405,22 @@ async function initializeRunner(): Promise<{
   const runner = createParallelEvalRunner(learner);
 
   return { runner, learner, reasoningBank };
+}
+
+/**
+ * Parse `--timeout <ms>`: a positive whole number of milliseconds. Throws a
+ * commander InvalidArgumentError so the CLI prints a clear error and exits.
+ */
+export function parseTimeoutMs(value: string): number {
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    throw new InvalidArgumentError(`must be a positive whole number of milliseconds, got "${value}".`);
+  }
+  const ms = Number(trimmed);
+  if (!Number.isSafeInteger(ms) || ms <= 0) {
+    throw new InvalidArgumentError(`must be greater than 0 milliseconds, got "${value}".`);
+  }
+  return ms;
 }
 
 /** #1549: default root for eval run records (JSONL, one line per trial). */
@@ -820,7 +837,11 @@ export function createEvalCommand(): Command {
     .option('-p, --parallel', 'Enable parallel execution', false)
     .option('-w, --workers <n>', 'Number of parallel workers', parseInt, 5)
     .option('-b, --batch-size <n>', 'Test cases per batch', parseInt, 4)
-    .option('-t, --timeout <ms>', 'Timeout per test case (ms)', parseInt, 30000)
+    .option(
+      '-t, --timeout <ms>',
+      "Timeout per test case (ms) (default: provider's own timeout)",
+      parseTimeoutMs
+    )
     .option('--no-retry', 'Disable retry of failed tests')
     .option('-o, --output <path>', 'Output file path for results')
     .option('-v, --verbose', 'Show progress during execution', false)
