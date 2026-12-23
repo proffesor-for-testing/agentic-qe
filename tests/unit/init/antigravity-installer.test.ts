@@ -51,6 +51,7 @@ describe('AntigravityInstaller', () => {
 
     const mcpConfig = JSON.parse(readFileSync(join(pluginDir, 'mcp_config.json'), 'utf-8'));
     expect(mcpConfig.mcpServers['agentic-qe'].command).toBe('npx');
+    expect(mcpConfig.mcpServers['agentic-qe'].cwd).toBe('${PLUGIN_ROOT}/../../..');
     expect(mcpConfig.mcpServers['agentic-qe'].env.AQE_MEMORY_PATH).toBe('.agentic-qe/memory.db');
     expect(mcpConfig.mcpServers['agentic-qe'].env.AQE_V3_MODE).toBe('true');
 

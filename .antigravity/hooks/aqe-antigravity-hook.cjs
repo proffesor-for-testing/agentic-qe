@@ -16,8 +16,116 @@
  */
 
 const { spawnSync } = require('node:child_process');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+
+const DEDUP_MAX_ENTRIES = 128;
+const DEDUP_MAX_BYTES = 65536;
+
+function ensureRealDir(dir) {
+  try {
+    let st;
+    try { st = fs.lstatSync(dir); } catch (e) {
+      if (!e || e.code !== 'ENOENT') return false;
+      fs.mkdirSync(dir, { recursive: true });
+      st = fs.lstatSync(dir);
+    }
+    return st.isDirectory() && !st.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+function buildDedupKey(subcommand, input) {
+  const convId = typeof input.conversationId === 'string' && input.conversationId.trim()
+    ? input.conversationId.trim()
+    : '';
+  const artifactDir = typeof input.artifactDirectoryPath === 'string' && input.artifactDirectoryPath.trim()
+    ? input.artifactDirectoryPath.trim()
+    : '';
+  if (!convId || !artifactDir) return null;
+
+  if (subcommand === 'session-start') {
+    return `${subcommand}:${convId}`;
+  }
+  if (subcommand === 'route') {
+    const inv = typeof input.invocationNum === 'number' ? input.invocationNum : 0;
+    const steps = typeof input.initialNumSteps === 'number' ? input.initialNumSteps : '';
+    const promptHash = crypto
+      .createHash('sha256')
+      .update(typeof input.lastUserInput === 'string' ? input.lastUserInput : '')
+      .digest('hex')
+      .slice(0, 12);
+    return `${subcommand}:${convId}:${inv}:${steps}:${promptHash}`;
+  }
+  if (
+    subcommand === 'pre-command' ||
+    subcommand === 'pre-edit' ||
+    subcommand === 'post-command' ||
+    subcommand === 'post-edit'
+  ) {
+    const toolId = input.toolCall && typeof input.toolCall === 'object' && typeof input.toolCall.id === 'string'
+      ? input.toolCall.id.trim()
+      : '';
+    if (!toolId) return null;
+    return `${subcommand}:${convId}:${toolId}`;
+  }
+  if (subcommand === 'stop') {
+    const execNum = typeof input.executionNum === 'number' ? input.executionNum : 0;
+    const reason = typeof input.terminationReason === 'string' ? input.terminationReason : '';
+    return `${subcommand}:${convId}:${execNum}:${reason}`;
+  }
+  return null;
+}
+
+function dedupStatePath(input) {
+  if (!input || typeof input.artifactDirectoryPath !== 'string' || !input.artifactDirectoryPath.trim()) {
+    return null;
+  }
+  return path.join(input.artifactDirectoryPath.trim(), 'scratch', '.aqe-hook-dedup.json');
+}
+
+function readDedupEntry(stateFile, key) {
+  if (!stateFile || !key) return null;
+  try {
+    const st = fs.lstatSync(stateFile);
+    if (!st.isFile() || st.isSymbolicLink() || st.size > DEDUP_MAX_BYTES) return null;
+    const data = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+    return Object.prototype.hasOwnProperty.call(data, key) ? data[key] : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeDedupEntry(stateFile, key, response) {
+  if (!stateFile || !key) return;
+  try {
+    const dir = path.dirname(stateFile);
+    if (!ensureRealDir(dir)) return;
+    let data = {};
+    try {
+      const st = fs.lstatSync(stateFile);
+      if (st.isFile() && !st.isSymbolicLink() && st.size <= DEDUP_MAX_BYTES) {
+        const parsed = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) data = parsed;
+      }
+    } catch { /* start fresh */ }
+    data[key] = response;
+    const keys = Object.keys(data);
+    if (keys.length > DEDUP_MAX_ENTRIES) {
+      for (const oldKey of keys.slice(0, keys.length - DEDUP_MAX_ENTRIES)) {
+        delete data[oldKey];
+      }
+    }
+    const tmp = `${stateFile}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(data), { flag: 'wx' });
+    fs.renameSync(tmp, stateFile);
+  } catch {
+    // Best-effort only: dedup must never block or fail a hook.
+  }
+}
 
 function readStdin() {
   try {
@@ -296,6 +404,24 @@ function main() {
     process.exit(0);
   }
 
+  // When both the global `aqe` plugin and a workspace `.agents/plugins/agentic-qe`
+  // plugin are enabled, Antigravity executes both hook entries sequentially for
+  // the same event. Deduplicate per (conversationId, subcommand, event key) in
+  // artifactDirectoryPath/scratch/ so guidance and outcomes are never doubled.
+  const dedupFile = dedupStatePath(input);
+  const dedupKey = buildDedupKey(subcommand, input);
+  const prior = readDedupEntry(dedupFile, dedupKey);
+  if (prior !== null) {
+    if (subcommand === 'pre-command' || subcommand === 'pre-edit') {
+      writeJson(prior && typeof prior === 'object' ? prior : { decision: 'allow' });
+    } else if (subcommand === 'stop') {
+      writeJson({ decision: 'allow' });
+    } else {
+      writeJson({});
+    }
+    process.exit(0);
+  }
+
   const adapterTimeout = Number(process.env.AQE_ANTIGRAVITY_HOOK_TIMEOUT_MS) || 25000;
   const runtimeTimeout = Number(process.env.AQE_HOOK_TIMEOUT_MS)
     || Math.max(1000, adapterTimeout - 3000);
@@ -322,7 +448,9 @@ function main() {
   if (subcommand === 'stop') {
     runAqe('post-route', [], payload);
     runAqe('session-end', ['--save-state'], payload);
-    writeJson({ decision: 'allow' });
+    const out = { decision: 'allow' };
+    writeDedupEntry(dedupFile, dedupKey, out);
+    writeJson(out);
     process.exit(0);
   }
 
@@ -332,6 +460,7 @@ function main() {
   const result = runAqe(subcommand, extraArgs, payload);
 
   if (subcommand === 'session-start' || subcommand === 'post-command' || subcommand === 'post-edit') {
+    writeDedupEntry(dedupFile, dedupKey, {});
     writeJson({});
     process.exit(0);
   }
@@ -346,12 +475,16 @@ function main() {
   }
 
   if (subcommand === 'route') {
-    writeJson(formatRouteInjection(parsed));
+    const out = formatRouteInjection(parsed);
+    writeDedupEntry(dedupFile, dedupKey, {});
+    writeJson(out);
     process.exit(0);
   }
 
   if (subcommand === 'pre-command' || subcommand === 'pre-edit') {
-    writeJson(formatPreToolDecision(parsed));
+    const out = formatPreToolDecision(parsed);
+    writeDedupEntry(dedupFile, dedupKey, out);
+    writeJson(out);
     process.exit(0);
   }
 
@@ -365,6 +498,7 @@ module.exports = {
   formatRouteInjection,
   formatPreToolDecision,
   defaultFailOpen,
+  buildDedupKey,
 };
 
 if (require.main === module) {

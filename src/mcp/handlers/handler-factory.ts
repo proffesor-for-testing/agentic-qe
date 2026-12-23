@@ -30,6 +30,7 @@ import {
 } from '../../learning/usage-outcome.js';
 import { redactLogText } from '../../logging/redaction.js';
 import { sanitizePatternDescription, sanitizePatternName } from '../../shared/security/untrusted-text.js';
+import { findProjectRoot } from '../../kernel/project-root.js';
 
 // ============================================================================
 // Types
@@ -563,7 +564,7 @@ async function getLearningEngine(): Promise<import('../../learning/aqe-learning-
     const memory = kernel.memory;
 
     const engine = createAQELearningEngine(memory, {
-      projectRoot: process.cwd(),
+      projectRoot: findProjectRoot(),
       enableClaudeFlow: false, // Don't need Claude Flow for pattern search
     });
 

@@ -72,13 +72,14 @@ describe('PlatformConfigGenerator', () => {
       expect(config.content).toContain('agentic-qe');
     });
 
-    it('antigravity config returns JSON with mcpServers inside workspace plugin', () => {
+    it('antigravity config returns JSON with mcpServers inside workspace plugin rooted at workspace cwd', () => {
       const config = generator.generateMcpConfig('antigravity');
       expect(config.format).toBe('json');
       expect(config.path).toBe('.agents/plugins/agentic-qe/mcp_config.json');
       const parsed = JSON.parse(config.content);
       expect(parsed).toHaveProperty('mcpServers');
       expect(parsed.mcpServers).toHaveProperty('agentic-qe');
+      expect(parsed.mcpServers['agentic-qe'].cwd).toBe('${PLUGIN_ROOT}/../../..');
     });
 
     it('all JSON configs include agentic-qe server entry', () => {
