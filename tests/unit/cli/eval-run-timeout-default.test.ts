@@ -25,6 +25,17 @@ import {
   CODEX_TIMEOUT_ENV_VAR,
   DEFAULT_CODEX_TIMEOUT_MS,
 } from '../../../src/shared/llm/providers/codex.js';
+import { DEFAULT_AZURE_OPENAI_CONFIG } from '../../../src/shared/llm/providers/azure-openai.js';
+import { DEFAULT_BEDROCK_CONFIG } from '../../../src/shared/llm/providers/bedrock.js';
+import { DEFAULT_CLAUDE_CODE_CONFIG } from '../../../src/shared/llm/providers/claude-code.js';
+import { DEFAULT_CLAUDE_CONFIG } from '../../../src/shared/llm/providers/claude.js';
+import { DEFAULT_COGNITUM_CONFIG } from '../../../src/shared/llm/providers/cognitum.js';
+import { DEFAULT_GEMINI_CONFIG } from '../../../src/shared/llm/providers/gemini.js';
+import { DEFAULT_OLLAMA_CONFIG } from '../../../src/shared/llm/providers/ollama.js';
+import { computeAdaptiveTimeoutMs } from '../../../src/shared/llm/providers/ollama-timeout.js';
+import { DEFAULT_OPENAI_CONFIG } from '../../../src/shared/llm/providers/openai.js';
+import { DEFAULT_OPENROUTER_CONFIG } from '../../../src/shared/llm/providers/openrouter.js';
+import { DEFAULT_EXTERNAL_CLI_TIMEOUT_MS } from '../../../src/shared/llm/providers/external-cli.js';
 
 // ----------------------------------------------------------------------------
 // CLI flag parsing
@@ -205,5 +216,35 @@ describe('ParallelEvalRunner per-case timeout', () => {
     );
     await runner.runEvalParallel('slow-skill', 'm');
     expect(deadlines).toEqual([2000]);
+  });
+});
+
+// ----------------------------------------------------------------------------
+// With no per-case override, no provider may wait forever
+// ----------------------------------------------------------------------------
+
+describe('provider default timeouts (no --timeout given)', () => {
+  const finitePositive = (ms: unknown) =>
+    typeof ms === 'number' && Number.isFinite(ms) && ms > 0;
+
+  it.each([
+    ['azure-openai', DEFAULT_AZURE_OPENAI_CONFIG.timeoutMs],
+    ['bedrock', DEFAULT_BEDROCK_CONFIG.timeoutMs],
+    ['claude-code', DEFAULT_CLAUDE_CODE_CONFIG.timeoutMs],
+    ['claude', DEFAULT_CLAUDE_CONFIG.timeoutMs],
+    ['codex', new CodexProvider().resolveTimeoutMs(undefined)],
+    ['cognitum', DEFAULT_COGNITUM_CONFIG.timeoutMs],
+    ['gemini', DEFAULT_GEMINI_CONFIG.timeoutMs],
+    ['ollama', DEFAULT_OLLAMA_CONFIG.timeoutMs],
+    ['openai', DEFAULT_OPENAI_CONFIG.timeoutMs],
+    ['openrouter', DEFAULT_OPENROUTER_CONFIG.timeoutMs],
+    ['external-cli', DEFAULT_EXTERNAL_CLI_TIMEOUT_MS],
+  ])('%s has a finite default timeout', (_name, ms) => {
+    expect(finitePositive(ms)).toBe(true);
+  });
+
+  it('ollama adaptive timeout stays finite for huge or zero token counts', () => {
+    expect(finitePositive(computeAdaptiveTimeoutMs(Number.MAX_SAFE_INTEGER))).toBe(true);
+    expect(finitePositive(computeAdaptiveTimeoutMs(0, 0))).toBe(true);
   });
 });
