@@ -48,14 +48,19 @@ do_backup() {
   final="$DEST/memory-$stamp.db"
 
   # Consistent snapshot from a read-only connection (safe with concurrent writers).
+  # Never leave a partial snapshot behind, whatever step fails.
+  trap 'rm -f "$inflight"' RETURN
   if ! sqlite3 "file:$DB?mode=ro" "VACUUM INTO '$inflight';" 2>>"$LOG"; then
     logline "ERROR: VACUUM INTO failed"; rm -f "$inflight"; return 3
   fi
 
   # Verify BEFORE promoting — never let a bad backup replace a good one.
-  chk="$(sqlite3 "$inflight" "PRAGMA integrity_check;" 2>>"$LOG" | head -1)"
+  # integrity_check(1) returns at most one line: piping a multi-line failure into
+  # `head -1` died with SIGPIPE under pipefail (rc 141) before the ALERT was raised,
+  # leaving a silent failure and an orphan .inflight file.
+  chk="$(sqlite3 "$inflight" "PRAGMA integrity_check(1);" 2>>"$LOG" || true)"
   if [ "$chk" != "ok" ]; then
-    logline "ALERT: backup integrity FAILED ($chk) — discarding, keeping prior good backups"
+    logline "ALERT: backup integrity FAILED (${chk//$'\n'/ }) — discarding, keeping prior good backups"
     rm -f "$inflight"; : >"$ALERT"; return 11
   fi
   pat="$(sqlite3 "$inflight" "SELECT COUNT(*) FROM qe_patterns;" 2>/dev/null || echo '?')"
@@ -86,7 +91,7 @@ do_list() {
 do_restore() {
   local src="$1"
   [ -f "$src" ] || { echo "ERROR: backup not found: $src" >&2; return 2; }
-  local chk; chk="$(sqlite3 "$src" "PRAGMA integrity_check;" 2>/dev/null | head -1)"
+  local chk; chk="$(sqlite3 "$src" "PRAGMA integrity_check(1);" 2>/dev/null || true)"
   [ "$chk" = "ok" ] || { echo "ERROR: backup fails integrity_check ($chk); refusing to restore" >&2; return 3; }
   # Back up the CURRENT db before overwriting (data-protection rule).
   if [ -f "$DB" ]; then

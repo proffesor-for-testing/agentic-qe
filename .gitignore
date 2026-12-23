@@ -140,6 +140,10 @@ coordination/orchestration/*
 .agentic-qe/data/learning/state.json
 .agentic-qe/data/improvement/state.json
 .agentic-qe/a11y-scans/
+# Local learnings explorer (vendored upstream page + exported workspace learnings)
+.agentic-qe/learnings-explorer/
+# Learning-DB backups, pre-repair originals and archive id lists (personal data)
+.agentic-qe/backups/
 data/
 !src/adapters/a2ui/data/
 test-projects/
