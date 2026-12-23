@@ -219,8 +219,8 @@ export interface ResponsiveVisualAuditReport {
     viewport: Viewport;
     /** -1 when no diff was computed, e.g. a new baseline (#1228). */
     diffPercentage: number;
-    /** `new`: no baseline existed, so nothing was compared. */
-    status: 'passed' | 'failed' | 'new';
+    /** `new`: no baseline existed, so nothing was compared. `not-measured`: no screenshot or no measured diff (#1696). */
+    status: 'passed' | 'failed' | 'new' | 'not-measured';
   }>;
   recommendations: string[];
 }

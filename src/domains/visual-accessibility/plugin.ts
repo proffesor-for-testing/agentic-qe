@@ -686,12 +686,17 @@ export class VisualAccessibilityPlugin extends BaseDomainPlugin {
               failed: result.value.failed,
               totalTests: result.value.totalTests,
               newBaselines: result.value.newBaselines,
+              // #1696: tests with no captured screenshot or measured diff
+              notMeasured: result.value.notMeasured ?? 0,
+              status: result.value.status,
+              ...(result.value.message ? { message: result.value.message } : {}),
               duration: result.value.duration,
               results: result.value.results.map(r => ({
                 url: r.url,
                 viewport: `${r.viewport.width}x${r.viewport.height}`,
                 status: r.status,
                 diffPercentage: r.diff?.diffPercentage,
+                ...(r.notMeasuredReason ? { notMeasuredReason: r.notMeasuredReason } : {}),
               })),
             });
           }

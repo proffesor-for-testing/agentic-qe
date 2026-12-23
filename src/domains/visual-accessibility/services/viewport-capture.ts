@@ -7,7 +7,7 @@
  * Browser Integration:
  * - Supports both agent-browser and Vibium for browser automation
  * - Prefers agent-browser for device emulation capabilities
- * - Falls back to Vibium or simulated capture when unavailable
+ * - Falls back to Vibium; with neither, viewports are reported not captured (#1696)
  *
  * @module domains/visual-accessibility/services/viewport-capture
  */
@@ -22,6 +22,7 @@ import type {
   VibiumClient,
   ScreenshotOptions as VibiumScreenshotOptions,
 } from '../../../integrations/vibium/types.js';
+import { compareCapturedImages } from './visual-capture-evidence.js';
 import { toErrorMessage, toError } from '../../../shared/error-utils.js';
 import {
   getBrowserClientForUseCase,
@@ -663,7 +664,7 @@ export class ViewportCaptureService implements IViewportCaptureService {
    * Priority order for capture:
    * 1. agent-browser (if preferAgentBrowser is true and available)
    * 2. Vibium (if available and has active session)
-   * 3. Simulated capture (fallback)
+   * 3. Otherwise not captured (#1696): success false, nothing stored
    */
   async captureAtViewport(
     url: string,
@@ -698,8 +699,8 @@ export class ViewportCaptureService implements IViewportCaptureService {
         }
       }
 
-      // Fall back to simulated capture
-      return await this.captureSimulated(url, viewport, options, startTime);
+      // #1696: no simulated capture
+      return this.notCaptured(url, viewport, startTime);
     } catch (error) {
       const captureTimeMs = Date.now() - startTime;
       return ok({
@@ -767,17 +768,17 @@ export class ViewportCaptureService implements IViewportCaptureService {
 
       const comparisonThreshold = threshold ?? this.config.comparisonThreshold;
 
-      // Calculate similarity based on metadata and viewport differences
-      const similarity = this.calculateSimilarity(screenshot1, screenshot2);
-      const differencePercent = (1 - similarity) * 100;
-      const matches = differencePercent <= comparisonThreshold * 100;
+      // #1696: compare the images, not metadata. Only byte-identical images are
+      // measured; a missing image or differing bytes are not measured.
+      const diff = await compareCapturedImages(screenshot1, screenshot2);
+      if (!diff.success) return err(diff.error);
 
       const result: ScreenshotComparisonResult = {
         screenshot1Id,
         screenshot2Id,
-        similarity,
-        differencePercent,
-        matches,
+        similarity: 1,
+        differencePercent: 0,
+        matches: true,
         threshold: comparisonThreshold,
         comparedAt: new Date(),
       };
@@ -991,38 +992,23 @@ export class ViewportCaptureService implements IViewportCaptureService {
   }
 
   /**
-   * Simulated capture (when Vibium is not available)
+   * #1696: no browser backend produced an image. This used to "simulate" a
+   * capture (a delay, a made-up path, a stored record, success: true); it now
+   * reports the viewport as not captured and stores nothing.
    */
-  private async captureSimulated(
+  private notCaptured(
     url: string,
     viewport: Viewport,
-    options: SingleCaptureOptions | undefined,
     startTime: number
-  ): Promise<Result<ViewportCaptureResult, Error>> {
-    // Simulate capture delay based on viewport size
-    const simulatedDelay = this.calculateSimulatedDelay(url, viewport);
-    await new Promise((resolve) => setTimeout(resolve, Math.min(simulatedDelay, 100)));
-
-    const captureTimeMs = Date.now() - startTime;
-
-    // Create screenshot metadata
-    const screenshot = this.createScreenshot(
-      url,
-      viewport,
-      undefined,
-      options?.fullPage ?? this.config.fullPageDefault,
-      captureTimeMs
-    );
-
-    // Store screenshot
-    await this.storeScreenshot(screenshot);
-
+  ): Result<ViewportCaptureResult, Error> {
     return ok({
       viewport,
-      screenshot,
+      screenshot: this.createPlaceholderScreenshot(url, viewport),
       timestamp: new Date(),
-      captureTimeMs,
-      success: true,
+      captureTimeMs: Date.now() - startTime,
+      success: false,
+      error: `Screenshot not captured for ${url} at ${viewport.width}x${viewport.height}: ` +
+        'no browser capture backend (agent-browser or an active Vibium session) produced an image.',
     });
   }
 
@@ -1065,26 +1051,6 @@ export class ViewportCaptureService implements IViewportCaptureService {
    */
   private createPlaceholderScreenshot(url: string, viewport: Viewport): Screenshot {
     return this.createScreenshot(url, viewport, undefined, false, 0);
-  }
-
-  /**
-   * Calculate simulated capture delay based on URL and viewport
-   */
-  private calculateSimulatedDelay(url: string, viewport: Viewport): number {
-    const urlHash = this.hashUrl(url);
-    const hashNum = parseInt(urlHash.substring(0, 6), 36);
-
-    // Base delay
-    let delay = 200;
-
-    // Larger viewports take longer
-    const pixelCount = viewport.width * viewport.height;
-    delay += Math.floor(pixelCount / 100000) * 50;
-
-    // Add deterministic variance
-    delay += (hashNum + viewport.width) % 200;
-
-    return Math.max(100, Math.min(delay, 2000));
   }
 
   /**
@@ -1276,38 +1242,6 @@ export class ViewportCaptureService implements IViewportCaptureService {
     score += Math.min(smoothShifts.length * 2, 10);
 
     return Math.max(0, Math.min(100, score));
-  }
-
-  /**
-   * Calculate similarity between screenshots
-   */
-  private calculateSimilarity(s1: Screenshot, s2: Screenshot): number {
-    let similarity = 1.0;
-
-    // Same URL is a good start
-    if (s1.url !== s2.url) {
-      similarity -= 0.3;
-    }
-
-    // Viewport differences reduce similarity
-    const widthDiff = Math.abs(s1.viewport.width - s2.viewport.width);
-    const heightDiff = Math.abs(s1.viewport.height - s2.viewport.height);
-    const viewportDiff = (widthDiff + heightDiff) / 1000;
-    similarity -= Math.min(viewportDiff, 0.3);
-
-    // Different device types
-    if (s1.viewport.isMobile !== s2.viewport.isMobile) {
-      similarity -= 0.2;
-    }
-
-    // Time difference (older comparisons less reliable)
-    const timeDiffMs = Math.abs(
-      s1.timestamp.getTime() - s2.timestamp.getTime()
-    );
-    const hoursDiff = timeDiffMs / (1000 * 60 * 60);
-    similarity -= Math.min(hoursDiff * 0.01, 0.1);
-
-    return Math.max(0, Math.min(1, similarity));
   }
 
   /**

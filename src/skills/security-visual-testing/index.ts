@@ -202,7 +202,7 @@ export class SecurityVisualTestingSkill implements ISecurityVisualTestingSkill {
       // so each screenshot is reported as not scanned, never as free of PII.
       if (this.config.pii.enabled && options.detectPII !== false) {
         for (const url of secureUrls) {
-          const screenshot = visualReport.results.find((r) => r.url === url)?.screenshot.path.value ?? '';
+          const screenshot = visualReport.results.find((r) => r.url === url)?.screenshot?.path.value ?? '';
           const detection = await this.detectPII(screenshot);
           if (detection.success) piiDetections.push(detection.value);
         }
@@ -354,11 +354,12 @@ export class SecurityVisualTestingSkill implements ISecurityVisualTestingSkill {
       const visualReport = visualResult.value;
 
       // Extract viewport-specific results
-      const screenshots = visualReport.results.map((result) => ({
+      // #1696: only screenshots that were captured
+      const screenshots = visualReport.results.flatMap((result) => result.screenshot ? [{
         viewport: result.viewport,
         path: result.screenshot.path.value,
         timestamp: result.screenshot.timestamp,
-      }));
+      }] : []);
 
       // #1228: a missing diff is -1 and a new baseline is `new`, not a 0% pass or a failure
       const visualRegressions = visualReport.results.map((result) => ({

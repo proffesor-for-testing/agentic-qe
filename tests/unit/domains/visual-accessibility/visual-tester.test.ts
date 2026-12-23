@@ -1,9 +1,17 @@
 /**
  * Agentic QE v3 - Visual Tester Service Unit Tests
+ *
+ * #1696: the service has no browser capture backend. Captures are refused
+ * (never metadata with an invented path and load time), and compare() only
+ * measures real images on disk.
  */
 
-import { describe, it, expect, beforeEach, vi, afterEach} from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { VisualTesterService, VisualTesterConfig } from '../../../../src/domains/visual-accessibility/services/visual-tester';
+import { FilePath } from '../../../../src/shared/value-objects';
 import { MemoryBackend, StoreOptions, VectorSearchResult } from '../../../../src/kernel/interfaces';
 import { Screenshot, Viewport } from '../../../../src/domains/visual-accessibility/interfaces';
 
@@ -56,6 +64,7 @@ class MockMemoryBackend implements MemoryBackend {
 describe('VisualTesterService', () => {
   let service: VisualTesterService;
   let mockMemory: MockMemoryBackend;
+  let imageDir: string;
 
   const defaultViewport: Viewport = {
     width: 1280,
@@ -65,316 +74,223 @@ describe('VisualTesterService', () => {
     hasTouch: false,
   };
 
+  const mobileViewport: Viewport = {
+    width: 375,
+    height: 667,
+    deviceScaleFactor: 2,
+    isMobile: true,
+    hasTouch: true,
+  };
+
+  /** A screenshot record whose image is (or is not) on disk. */
+  function screenshot(id: string, bytes: string | null, viewport: Viewport = defaultViewport): Screenshot {
+    const path = join(imageDir, `${id}.png`);
+    if (bytes !== null) writeFileSync(path, bytes);
+    return {
+      id,
+      url: 'https://example.com',
+      viewport,
+      timestamp: new Date(),
+      path: FilePath.create(path),
+      metadata: { browser: 'chromium', os: process.platform, fullPage: false, loadTime: 120 },
+    };
+  }
+
   beforeEach(() => {
     mockMemory = new MockMemoryBackend();
     service = new VisualTesterService({ memory: mockMemory });
+    imageDir = mkdtempSync(join(tmpdir(), 'aqe-visual-tester-1696-'));
   });
 
   afterEach(() => {
-    // Reset state to prevent leaks between tests
+    rmSync(imageDir, { recursive: true, force: true });
   });
 
-  describe('captureScreenshot', () => {
-    it('should capture screenshot with default viewport', async () => {
+  describe('captureScreenshot (#1696: no capture backend)', () => {
+    it('should refuse to capture instead of inventing a screenshot', async () => {
       const result = await service.captureScreenshot('https://example.com');
 
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(result.value.url).toBe('https://example.com');
-        expect(result.value.viewport.width).toBe(1280);
-        expect(result.value.viewport.height).toBe(720);
-        expect(result.value.id).toBeDefined();
-        expect(result.value.timestamp).toBeInstanceOf(Date);
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error.name).toBe('ScreenshotNotCapturedError');
+        expect((result.error as Error & { code?: string }).code).toBe('SCREENSHOT_NOT_CAPTURED');
+        expect(result.error.message).toMatch(/not captured/i);
+        expect(result.error.message).toContain('1280x720');
       }
     });
 
-    it('should capture screenshot with custom viewport', async () => {
-      const customViewport: Viewport = {
-        width: 375,
-        height: 667,
-        deviceScaleFactor: 2,
-        isMobile: true,
-        hasTouch: true,
-      };
+    it('should name the requested viewport in the refusal', async () => {
+      const result = await service.captureScreenshot('https://example.com', { viewport: mobileViewport, fullPage: true });
 
-      const result = await service.captureScreenshot('https://example.com', {
-        viewport: customViewport,
-      });
-
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(result.value.viewport).toEqual(customViewport);
-      }
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error.message).toContain('375x667');
     });
 
-    it('should capture full page screenshot when fullPage option is true', async () => {
-      const result = await service.captureScreenshot('https://example.com', {
-        fullPage: true,
-      });
+    it('should store nothing in memory when nothing was captured', async () => {
+      await service.captureScreenshot('https://example.com');
+      await service.captureScreenshot('https://example.com', { viewport: mobileViewport });
 
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(result.value.metadata.fullPage).toBe(true);
-      }
+      expect(mockMemory.getAll().size).toBe(0);
     });
 
-    it('should store screenshot metadata in memory', async () => {
+    it('should still refuse when a Vibium client is set (its wrapper cannot honour the viewport)', async () => {
+      service.setVibiumClient({ isAvailable: async () => true } as never);
+
       const result = await service.captureScreenshot('https://example.com');
 
-      expect(result.success).toBe(true);
-      if (result.success) {
-        const stored = await mockMemory.get<Screenshot>(
-          `visual-accessibility:screenshot:${result.value.id}`
-        );
-        expect(stored).toBeDefined();
-        expect(stored?.url).toBe('https://example.com');
-      }
-    });
-
-    it('should generate unique IDs for each screenshot', async () => {
-      const result1 = await service.captureScreenshot('https://example.com');
-      const result2 = await service.captureScreenshot('https://example.com');
-
-      expect(result1.success).toBe(true);
-      expect(result2.success).toBe(true);
-      if (result1.success && result2.success) {
-        expect(result1.value.id).not.toBe(result2.value.id);
-      }
-    });
-
-    it('should include browser and OS metadata', async () => {
-      const result = await service.captureScreenshot('https://example.com');
-
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(result.value.metadata.browser).toBe('chromium');
-        expect(result.value.metadata.os).toBeDefined();
-      }
+      expect(result.success).toBe(false);
     });
   });
 
-  describe('captureElement', () => {
-    it('should capture element with selector', async () => {
-      const result = await service.captureElement(
-        'https://example.com',
-        '.main-content'
-      );
-
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(result.value.url).toBe('https://example.com');
-        expect(result.value.metadata.selector).toBe('.main-content');
-        expect(result.value.metadata.fullPage).toBe(false);
-      }
-    });
-
-    it('should use default viewport for element capture', async () => {
+  describe('captureElement (#1696: no capture backend)', () => {
+    it('should refuse to capture an element and store nothing', async () => {
       const result = await service.captureElement('https://example.com', '#header');
 
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(result.value.viewport.width).toBe(1280);
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error.message).toContain('#header');
+        expect(result.error.message).toMatch(/not captured/i);
       }
-    });
-
-    it('should store element screenshot in memory', async () => {
-      const result = await service.captureElement('https://example.com', '#footer');
-
-      expect(result.success).toBe(true);
-      if (result.success) {
-        const stored = await mockMemory.get<Screenshot>(
-          `visual-accessibility:screenshot:${result.value.id}`
-        );
-        expect(stored).toBeDefined();
-        expect(stored?.metadata.selector).toBe('#footer');
-      }
+      expect(mockMemory.getAll().size).toBe(0);
     });
   });
 
-  describe('setBaseline', () => {
-    it('should set screenshot as baseline', async () => {
-      const captureResult = await service.captureScreenshot('https://example.com');
-      expect(captureResult.success).toBe(true);
-      if (!captureResult.success) return;
+  describe('setBaseline / getBaseline', () => {
+    it('should store a captured screenshot as baseline under URL and viewport', async () => {
+      const shot = screenshot('base-1', 'png-bytes');
 
-      const result = await service.setBaseline(captureResult.value);
+      const result = await service.setBaseline(shot);
 
       expect(result.success).toBe(true);
-      if (result.success) {
-        expect(result.value).toBeDefined();
-        expect(typeof result.value).toBe('string');
-      }
+      const keys = Array.from(mockMemory.getAll().keys());
+      expect(keys.some((k) => k.includes('baseline'))).toBe(true);
+      expect(keys).toContain('visual-accessibility:screenshot:base-1');
     });
 
-    it('should store baseline with URL and viewport key', async () => {
-      const captureResult = await service.captureScreenshot('https://example.com');
-      expect(captureResult.success).toBe(true);
-      if (!captureResult.success) return;
-
-      await service.setBaseline(captureResult.value);
-
-      const stored = mockMemory.getAll();
-      const baselineKeys = Array.from(stored.keys()).filter((k) =>
-        k.includes('baseline')
-      );
-      expect(baselineKeys.length).toBeGreaterThan(0);
-    });
-  });
-
-  describe('getBaseline', () => {
-    it('should retrieve existing baseline', async () => {
-      const captureResult = await service.captureScreenshot('https://example.com');
-      expect(captureResult.success).toBe(true);
-      if (!captureResult.success) return;
-
-      await service.setBaseline(captureResult.value);
+    it('should retrieve an existing baseline', async () => {
+      await service.setBaseline(screenshot('base-1', 'png-bytes'));
 
       const baseline = await service.getBaseline('https://example.com', defaultViewport);
 
-      expect(baseline).not.toBeNull();
-      expect(baseline?.url).toBe('https://example.com');
+      expect(baseline?.id).toBe('base-1');
     });
 
     it('should return null for non-existent baseline', async () => {
-      const baseline = await service.getBaseline(
-        'https://nonexistent.com',
-        defaultViewport
-      );
+      const baseline = await service.getBaseline('https://nonexistent.com', defaultViewport);
 
       expect(baseline).toBeNull();
     });
 
     it('should differentiate baselines by viewport', async () => {
-      const mobileViewport: Viewport = {
-        width: 375,
-        height: 667,
-        deviceScaleFactor: 2,
-        isMobile: true,
-        hasTouch: true,
-      };
+      await service.setBaseline(screenshot('desktop', 'a', defaultViewport));
+      await service.setBaseline(screenshot('mobile', 'b', mobileViewport));
 
-      // Create desktop baseline
-      const desktopResult = await service.captureScreenshot('https://example.com', {
-        viewport: defaultViewport,
-      });
-      expect(desktopResult.success).toBe(true);
-      if (desktopResult.success) {
-        await service.setBaseline(desktopResult.value);
-      }
+      const desktop = await service.getBaseline('https://example.com', defaultViewport);
+      const mobile = await service.getBaseline('https://example.com', mobileViewport);
 
-      // Create mobile baseline
-      const mobileResult = await service.captureScreenshot('https://example.com', {
-        viewport: mobileViewport,
-      });
-      expect(mobileResult.success).toBe(true);
-      if (mobileResult.success) {
-        await service.setBaseline(mobileResult.value);
-      }
-
-      const desktopBaseline = await service.getBaseline('https://example.com', defaultViewport);
-      const mobileBaseline = await service.getBaseline('https://example.com', mobileViewport);
-
-      expect(desktopBaseline).not.toBeNull();
-      expect(mobileBaseline).not.toBeNull();
-      expect(desktopBaseline?.id).not.toBe(mobileBaseline?.id);
+      expect(desktop?.id).toBe('desktop');
+      expect(mobile?.id).toBe('mobile');
     });
   });
 
-  describe('compare', () => {
-    it('should compare screenshot against baseline', async () => {
-      // Create and set baseline
-      const baselineCapture = await service.captureScreenshot('https://example.com');
-      expect(baselineCapture.success).toBe(true);
-      if (!baselineCapture.success) return;
+  describe('compare (#1696: only real images are measured)', () => {
+    it('should return error for non-existent baseline', async () => {
+      const result = await service.compare(screenshot('current', 'png'), 'missing-baseline');
 
-      await service.setBaseline(baselineCapture.value);
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error.message).toContain('Baseline not found');
+    });
 
-      // Capture new screenshot
-      const newCapture = await service.captureScreenshot('https://example.com');
-      expect(newCapture.success).toBe(true);
-      if (!newCapture.success) return;
+    it('should report byte-identical images as identical with a 0% diff', async () => {
+      await service.setBaseline(screenshot('base', 'same-bytes'));
 
-      const result = await service.compare(newCapture.value, baselineCapture.value.id);
+      const result = await service.compare(screenshot('current', 'same-bytes'), 'base');
 
       expect(result.success).toBe(true);
       if (result.success) {
-        expect(result.value.baselineId).toBe(baselineCapture.value.id);
-        expect(result.value.comparisonId).toBe(newCapture.value.id);
-        expect(typeof result.value.diffPercentage).toBe('number');
-        expect(result.value.diffPercentage).toBeGreaterThanOrEqual(0);
-        expect(result.value.status).toBeDefined();
+        expect(result.value.status).toBe('identical');
+        expect(result.value.diffPercentage).toBe(0);
+        expect(result.value.diffPixels).toBe(0);
+        expect(result.value.regions).toEqual([]);
+        expect(result.value.diffImagePath).toBeUndefined();
       }
     });
 
-    it('should return error for non-existent baseline', async () => {
-      const captureResult = await service.captureScreenshot('https://example.com');
-      expect(captureResult.success).toBe(true);
-      if (!captureResult.success) return;
+    it('should store a measured diff in memory', async () => {
+      await service.setBaseline(screenshot('base', 'same-bytes'));
 
-      const result = await service.compare(captureResult.value, 'non-existent-id');
+      await service.compare(screenshot('current', 'same-bytes'), 'base');
+
+      expect(mockMemory.getAll().has('visual-accessibility:diff:base_current')).toBe(true);
+    });
+
+    it('should not measure images that differ (no pixel-diff backend), and store no diff', async () => {
+      await service.setBaseline(screenshot('base', 'old-bytes'));
+
+      const result = await service.compare(screenshot('current', 'new-bytes'), 'base');
 
       expect(result.success).toBe(false);
       if (!result.success) {
-        expect(result.error.message).toContain('Baseline not found');
+        expect(result.error.name).toBe('VisualDiffNotMeasuredError');
+        expect(result.error.message).toMatch(/no pixel-diff backend/);
       }
+      expect(mockMemory.getAll().has('visual-accessibility:diff:base_current')).toBe(false);
     });
 
-    it('should return valid diff status', async () => {
-      const baselineCapture = await service.captureScreenshot('https://example.com');
-      expect(baselineCapture.success).toBe(true);
-      if (!baselineCapture.success) return;
+    it('should not measure when the screenshot image does not exist', async () => {
+      await service.setBaseline(screenshot('base', 'bytes'));
 
-      await service.setBaseline(baselineCapture.value);
+      const result = await service.compare(screenshot('current', null), 'base');
 
-      const newCapture = await service.captureScreenshot('https://example.com');
-      expect(newCapture.success).toBe(true);
-      if (!newCapture.success) return;
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error.message).toMatch(/Screenshot current image .* does not exist/);
+    });
 
-      const result = await service.compare(newCapture.value, baselineCapture.value.id);
+    it('should not measure when the baseline image does not exist', async () => {
+      await service.setBaseline(screenshot('base', null));
+
+      const result = await service.compare(screenshot('current', 'bytes'), 'base');
+
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error.message).toMatch(/Baseline base image .* does not exist/);
+    });
+  });
+
+  describe('compareWithBrowser (#1696: no deterministic fallback)', () => {
+    it('should not invent a diff when no browser is available and images differ', async () => {
+      await service.setBaseline(screenshot('base', 'old'));
+
+      const result = await service.compareWithBrowser(screenshot('current', 'new'), 'base');
+
+      expect(result.success).toBe(false);
+    });
+
+    it('should not invent a diff when the browser comparison fails', async () => {
+      service.setVibiumClient({
+        isAvailable: async () => true,
+        compareScreenshots: async () => ({ success: false, error: new Error('boom') }),
+      } as never);
+      await service.setBaseline(screenshot('base', 'old'));
+
+      const result = await service.compareWithBrowser(screenshot('current', 'new'), 'base');
+
+      expect(result.success).toBe(false);
+    });
+
+    it('should only report a diff image path that the browser comparison wrote', async () => {
+      service.setVibiumClient({
+        isAvailable: async () => true,
+        compareScreenshots: async () => ({
+          success: true,
+          value: { matches: false, differencePercent: 40, diffRegions: [], comparedAt: new Date() },
+        }),
+      } as never);
+      await service.setBaseline(screenshot('base', 'old'));
+
+      const result = await service.compareWithBrowser(screenshot('current', 'new'), 'base');
 
       expect(result.success).toBe(true);
-      if (result.success) {
-        expect(['identical', 'acceptable', 'changed', 'failed']).toContain(
-          result.value.status
-        );
-      }
-    });
-
-    it('should include diff regions when differences exist', async () => {
-      const baselineCapture = await service.captureScreenshot('https://example.com');
-      expect(baselineCapture.success).toBe(true);
-      if (!baselineCapture.success) return;
-
-      await service.setBaseline(baselineCapture.value);
-
-      const newCapture = await service.captureScreenshot('https://example.com');
-      expect(newCapture.success).toBe(true);
-      if (!newCapture.success) return;
-
-      const result = await service.compare(newCapture.value, baselineCapture.value.id);
-
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(Array.isArray(result.value.regions)).toBe(true);
-      }
-    });
-
-    it('should store diff result in memory', async () => {
-      const baselineCapture = await service.captureScreenshot('https://example.com');
-      expect(baselineCapture.success).toBe(true);
-      if (!baselineCapture.success) return;
-
-      await service.setBaseline(baselineCapture.value);
-
-      const newCapture = await service.captureScreenshot('https://example.com');
-      expect(newCapture.success).toBe(true);
-      if (!newCapture.success) return;
-
-      await service.compare(newCapture.value, baselineCapture.value.id);
-
-      const stored = mockMemory.getAll();
-      const diffKeys = Array.from(stored.keys()).filter((k) => k.includes('diff'));
-      expect(diffKeys.length).toBeGreaterThan(0);
+      if (result.success) expect(result.value.diffImagePath).toBeUndefined();
     });
   });
 
@@ -388,29 +304,18 @@ describe('VisualTesterService', () => {
 
       const customService = new VisualTesterService({ memory: mockMemory }, customConfig);
 
-      // Service should be created with custom config
       expect(customService).toBeDefined();
     });
 
-    it('should use custom default viewport', async () => {
-      const customConfig: Partial<VisualTesterConfig> = {
-        defaultViewport: {
-          width: 1920,
-          height: 1080,
-          deviceScaleFactor: 1,
-          isMobile: false,
-          hasTouch: false,
-        },
-      };
+    it('should name the custom default viewport when refusing a capture', async () => {
+      const customService = new VisualTesterService({ memory: mockMemory }, {
+        defaultViewport: { width: 1920, height: 1080, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
+      });
 
-      const customService = new VisualTesterService({ memory: mockMemory }, customConfig);
       const result = await customService.captureScreenshot('https://example.com');
 
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(result.value.viewport.width).toBe(1920);
-        expect(result.value.viewport.height).toBe(1080);
-      }
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error.message).toContain('1920x1080');
     });
   });
 });

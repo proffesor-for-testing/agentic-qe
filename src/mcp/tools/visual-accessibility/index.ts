@@ -277,7 +277,9 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
           // measured: nothing is compared and no baseline is recorded.
           const notMeasuredReason = captureResult.success
             ? screenshotNotCapturedReason(captureResult.value.path.value)
-            : `Screenshot capture failed: ${captureResult.error.message}`;
+            : captureResult.error.name === 'ScreenshotNotCapturedError'
+              ? captureResult.error.message // #1696: already says what was not captured and why
+              : `Screenshot capture failed: ${captureResult.error.message}`;
           if (notMeasuredReason || !captureResult.success) {
             comparisons.push({
               url,
