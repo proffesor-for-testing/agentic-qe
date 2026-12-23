@@ -9,7 +9,7 @@
  * - Confidence decay over time
  */
 
-import type { Database as DatabaseType } from 'better-sqlite3';
+import type { SqliteDatabase as DatabaseType } from '../shared/sqlite-types.js';
 import { PROMOTION_THRESHOLD, type QEPattern, type QEDomain, type QEPatternType } from './qe-patterns.js';
 import { AsymmetricLearningEngine, type AsymmetricLearningConfig } from './asymmetric-learning.js';
 import { safeJsonParse } from '../shared/safe-json.js';
@@ -27,6 +27,13 @@ import type { WitnessChain } from '../audit/witness-chain.js';
 import type { TemporalCompressionService, CompressedVector } from '../integrations/ruvector/temporal-compression.js';
 import { isTemporalCompressionEnabled } from '../integrations/ruvector/feature-flags.js';
 import { writeWhenUnlockedOn } from '../shared/sqlite-write-queue.js';
+import {
+  OBSERVED_EXPERIENCE_SQL,
+  LEGACY_HOOK_USAGE_SQL,
+  isLegacyHookDerivedPattern,
+  observedPromotionCounts,
+  type LegacyHookUsage,
+} from './hook-outcome-provenance.js';
 
 const logger = LoggerFactory.create('pattern-lifecycle');
 
@@ -290,9 +297,11 @@ export class PatternLifecycleManager {
         GROUP_CONCAT(DISTINCT agent) as actions,
         MAX(started_at) as latest_at
       FROM captured_experiences
-      WHERE started_at >= ?
+      -- #1606: started_at is ISO text or datetime('now') text by writer
+      WHERE julianday(started_at) >= julianday(?)
         AND quality >= ?
         AND agent != 'cli-hook'
+        AND ${OBSERVED_EXPERIENCE_SQL}
       GROUP BY domain
       HAVING COUNT(*) >= ?
       ORDER BY avg_reward DESC
@@ -533,8 +542,16 @@ Pattern extracted from ${exp.count} successful experiences.`;
 
     const avgReward = pattern.qualityScore;
     const meetsReward = avgReward >= this.config.promotionRewardThreshold;
-    const meetsOccurrences = pattern.usageCount >= this.config.promotionMinOccurrences;
-    const meetsSuccessRate = pattern.successRate >= this.config.promotionMinSuccessRate;
+    // #1501: only observed uses count. Uses the task-bridge fan-out wrote
+    // from the hooks' constant success are left out, and a pattern
+    // consolidated from legacy hook experiences has no observed uses at all.
+    const observed = observedPromotionCounts({
+      ...pattern,
+      legacyHookUsage: this.getLegacyHookUsage(patternId),
+    });
+    const meetsOccurrences = !isLegacyHookDerivedPattern(pattern)
+      && observed.usageCount >= this.config.promotionMinOccurrences;
+    const meetsSuccessRate = observed.successRate >= this.config.promotionMinSuccessRate;
 
     // ADR-121: evidence-tier gate. Only oracle:test-exec (or judge:llm under an
     // explicit budget flag) may promote; proxy:structural is never auto-promoted.
@@ -560,9 +577,23 @@ Pattern extracted from ${exp.count} successful experiences.`;
       provenanceTier,
       meetsProvenanceTier,
       currentReward: avgReward,
-      currentOccurrences: pattern.usageCount,
-      currentSuccessRate: pattern.successRate,
+      currentOccurrences: observed.usageCount,
+      currentSuccessRate: observed.successRate,
     };
+  }
+
+  /** Legacy hook fan-out uses of a pattern (#1501); none when unreadable. */
+  private getLegacyHookUsage(patternId: string): LegacyHookUsage | undefined {
+    try {
+      const row = this.db.prepare(`
+        SELECT COUNT(*) AS uses, COALESCE(SUM(success), 0) AS successes
+        FROM qe_pattern_usage
+        WHERE pattern_id = ? AND ${LEGACY_HOOK_USAGE_SQL}
+      `).get(patternId) as { uses: number; successes: number } | undefined;
+      return row && row.uses > 0 ? row : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /**

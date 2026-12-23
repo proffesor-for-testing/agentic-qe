@@ -13,6 +13,7 @@ import type { AssertStep, AssertionType } from '../../types';
 import type { StepExecutionContext } from './types';
 import { E2ERunnerError, AssertionError } from './types';
 import { toElementTarget, BrowserOrchestrator } from './browser-orchestrator';
+import { toJsLiteral } from '@shared/security/js-literal.js';
 
 // ============================================================================
 // Assertion Handlers Class
@@ -140,7 +141,7 @@ export class AssertionHandlers {
 
       case 'page-has-text': {
         const textResult = await client.evaluate<boolean>(
-          `document.body.innerText.includes('${expected}')`
+          `document.body.innerText.includes(${toJsLiteral(String(expected))})`
         );
         actual = textResult.success ? textResult.value : false;
         this.assertCondition(actual === true, step, true, actual);
@@ -150,7 +151,7 @@ export class AssertionHandlers {
       case 'element-attribute': {
         if (step.target && step.options.attributeName) {
           const attrResult = await client.evaluate<string | null>(
-            `document.querySelector('${step.target}')?.getAttribute('${step.options.attributeName}')`
+            `document.querySelector(${toJsLiteral(step.target)})?.getAttribute(${toJsLiteral(step.options.attributeName)})`
           );
           if (attrResult.success) {
             actual = attrResult.value;
@@ -165,7 +166,7 @@ export class AssertionHandlers {
       case 'element-value': {
         if (step.target) {
           const valueResult = await client.evaluate<string | null>(
-            `document.querySelector('${step.target}')?.value`
+            `document.querySelector(${toJsLiteral(step.target)})?.value`
           );
           if (valueResult.success) {
             actual = valueResult.value;
@@ -180,7 +181,7 @@ export class AssertionHandlers {
       case 'element-count': {
         if (step.target) {
           const countResult = await client.evaluate<number>(
-            `document.querySelectorAll('${step.target}').length`
+            `document.querySelectorAll(${toJsLiteral(step.target)}).length`
           );
           if (countResult.success) {
             actual = countResult.value;
@@ -201,7 +202,7 @@ export class AssertionHandlers {
       case 'element-class': {
         if (step.target && step.options.className) {
           const classResult = await client.evaluate<boolean>(
-            `document.querySelector('${step.target}')?.classList.contains('${step.options.className}')`
+            `document.querySelector(${toJsLiteral(step.target)})?.classList.contains(${toJsLiteral(step.options.className)})`
           );
           actual = classResult.success ? classResult.value : false;
           this.assertCondition(actual === true, step, true, actual);
@@ -213,7 +214,7 @@ export class AssertionHandlers {
       case 'element-disabled': {
         if (step.target) {
           const enabledResult = await client.evaluate<boolean>(
-            `!document.querySelector('${step.target}')?.disabled`
+            `!document.querySelector(${toJsLiteral(step.target)})?.disabled`
           );
           actual = enabledResult.success ? enabledResult.value : false;
           if (assertion === 'element-disabled') {

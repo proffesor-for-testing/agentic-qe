@@ -112,6 +112,18 @@ function injectMockQueen() {
 // Tests
 // ============================================================================
 
+/**
+ * The task was submitted (it has an ID). #1684: a task that already failed
+ * (these submits carry no payload, so a domain can reject it synchronously)
+ * is reported as success: false with its task fields still in data.
+ */
+function expectSubmitted(result: Awaited<ReturnType<typeof handleTaskSubmit>>): void {
+  expect(result.data).toBeDefined();
+  expect(result.data!.taskId).toBeDefined();
+  expect(result.success).toBe(result.data!.status !== 'failed');
+  if (result.data!.status === 'failed') expect(result.error).toBeTruthy();
+}
+
 describe('Task Handlers', () => {
   // Initialize fleet before each test (in-memory to avoid touching live DB)
   // Note: handleFleetInit may fail due to PersistentSONAEngine in CI/memory-only
@@ -160,7 +172,7 @@ describe('Task Handlers', () => {
         type: 'generate-tests',
       });
 
-      expect(result.success).toBe(true);
+      expectSubmitted(result);
       expect(result.data).toBeDefined();
       expect(result.data!.taskId).toBeDefined();
       expect(result.data!.type).toBe('generate-tests');
@@ -172,7 +184,7 @@ describe('Task Handlers', () => {
         type: 'generate-tests',
       });
 
-      expect(result.success).toBe(true);
+      expectSubmitted(result);
       expect(result.data!.priority).toBe('p1');
     });
 
@@ -182,7 +194,7 @@ describe('Task Handlers', () => {
         priority: 'p0',
       });
 
-      expect(result.success).toBe(true);
+      expectSubmitted(result);
       expect(result.data!.priority).toBe('p0');
     });
 
@@ -192,7 +204,7 @@ describe('Task Handlers', () => {
         targetDomains: ['test-generation'],
       });
 
-      expect(result.success).toBe(true);
+      expectSubmitted(result);
     });
 
     it('should handle payload parameter', async () => {
@@ -204,7 +216,7 @@ describe('Task Handlers', () => {
         },
       });
 
-      expect(result.success).toBe(true);
+      expectSubmitted(result);
     });
 
     it('should handle timeout parameter', async () => {
@@ -213,7 +225,7 @@ describe('Task Handlers', () => {
         timeout: 60000,
       });
 
-      expect(result.success).toBe(true);
+      expectSubmitted(result);
     });
 
     it('should generate unique task IDs', async () => {
@@ -238,7 +250,7 @@ describe('Task Handlers', () => {
       );
 
       results.forEach((result, i) => {
-        expect(result.success).toBe(true);
+        expectSubmitted(result);
         expect(result.data!.type).toBe(taskTypes[i]);
       });
     });
@@ -869,6 +881,21 @@ describe('Task Handlers', () => {
       expect(stats.fallbackToLLM).toBeGreaterThanOrEqual(0);
     });
 
+    it('does not count a route as a success (#1481)', async () => {
+      await handleModelRoute({ task: 'Fix a typo' });
+
+      const result = await handleRoutingMetrics({});
+      expect(result.success).toBe(true);
+
+      const { outcomeStats, agentBoosterStats, totalDecisions } = result.data!.modelRouterMetrics;
+      expect(totalDecisions).toBeGreaterThan(0);
+      // No task ran, so nothing was observed: no success rate, not 100%.
+      expect(outcomeStats.observed).toBe(0);
+      expect(outcomeStats.successRate).toBeNull();
+      expect(agentBoosterStats.observedOutcomes).toBe(0);
+      expect(agentBoosterStats.successRate).toBeNull();
+    });
+
     it('should include budget stats', async () => {
       const result = await handleRoutingMetrics({});
 
@@ -918,7 +945,7 @@ describe('Task Handlers', () => {
       ]);
 
       results.forEach(result => {
-        expect(result.success).toBe(true);
+        expectSubmitted(result);
       });
 
       // All task IDs should be unique

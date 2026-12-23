@@ -14,8 +14,20 @@
 
 import type { ModelRoutingResult, ModelRoutingOutcome } from './types.js';
 import { detectClaudeFlow, resolveCliPackage } from './detect.js';
+import { npmCliUnavailableError, shellFreeCommand } from '../../shared/npm-cli-invocation.js';
 
 const cliPkg = resolveCliPackage();
+
+/**
+ * `hooks model-route` prints `Confidence: 80.5%` (ruflo 3.76.0 and 3.80.7). Return it
+ * as a 0-1 fraction (#1455): a value with `%` is divided by 100, one without is kept.
+ * Null when `raw` is not a number (the parse regex also matches `.`).
+ */
+export function confidenceFraction(raw: string): number | null {
+  const value = parseFloat(raw);
+  if (!Number.isFinite(value)) return null;
+  return raw.trim().endsWith('%') ? value / 100 : value;
+}
 
 /**
  * Task complexity indicators
@@ -62,20 +74,22 @@ export class ModelRouterBridge {
     if (this.claudeFlowAvailable) {
       try {
         const { execFileSync } = await import('child_process');
-        const result = execFileSync('npx',
-          ['--no-install', cliPkg, 'hooks', 'model-route', '--task', task],
+        // #1530: node + npx-cli.js on Windows (npx.cmd needs a shell); `npx` elsewhere.
+        const npx = shellFreeCommand('npx', ['--no-install', cliPkg, 'hooks', 'model-route', '--task', task]);
+        if (!npx) throw npmCliUnavailableError('npx');
+        const result = execFileSync(npx[0], npx[1],
           { encoding: 'utf-8', timeout: 10000, cwd: this.options.projectRoot }
         );
 
         // Parse result
         const modelMatch = result.match(/model[:\s]+["']?(haiku|sonnet|opus)/i);
-        const confMatch = result.match(/confidence[:\s]+([0-9.]+)/i);
+        const confMatch = result.match(/confidence[:\s]+([0-9.]+%?)/i);
         const reasonMatch = result.match(/reason(?:ing)?[:\s]+["']?([^"'\n]+)/i);
 
         if (modelMatch) {
           return {
             model: modelMatch[1].toLowerCase() as 'haiku' | 'sonnet' | 'opus',
-            confidence: confMatch ? parseFloat(confMatch[1]) : 0.7,
+            confidence: (confMatch && confidenceFraction(confMatch[1])) ?? 0.7,
             reasoning: reasonMatch?.[1]?.trim(),
           };
         }
@@ -104,8 +118,10 @@ export class ModelRouterBridge {
     if (this.claudeFlowAvailable) {
       try {
         const { execFileSync } = await import('child_process');
-        execFileSync('npx',
-          ['--no-install', cliPkg, 'hooks', 'model-outcome', '--task', outcome.task, '--model', outcome.model, '--outcome', outcome.outcome],
+        const npx = shellFreeCommand('npx',
+          ['--no-install', cliPkg, 'hooks', 'model-outcome', '--task', outcome.task, '--model', outcome.model, '--outcome', outcome.outcome]);
+        if (!npx) throw npmCliUnavailableError('npx');
+        execFileSync(npx[0], npx[1],
           { encoding: 'utf-8', timeout: 10000, cwd: this.options.projectRoot }
         );
       } catch (error) {

@@ -23,6 +23,7 @@ import { AXE_LOADER_JS } from '../../../src/domains/visual-accessibility/service
 import { getBrowserClientForUseCase } from '../../../src/integrations/browser';
 import { liveAuditSessions, newAuditSessionName } from '../../../src/integrations/browser/agent-browser/audit-sessions';
 import type { MemoryBackend } from '../../../src/kernel/interfaces';
+import { toJsLiteral } from '../../../src/shared/security/js-literal';
 
 const BROWSER_TIMEOUT = 120000;
 
@@ -73,7 +74,7 @@ describeIfAvailable('rule profiles with agent-browser and axe-core (#1473)', () 
     try {
       await client.navigate(`${base}${path}`);
       const result = await client.evaluate<string>(`(async function() { ${AXE_LOADER_JS}
-        const r = await axe.run(document, { runOnly: { type: 'tag', values: ${JSON.stringify(tags)} } });
+        const r = await axe.run(document, { runOnly: { type: 'tag', values: ${toJsLiteral(tags)} } });
         return JSON.stringify({ violations: r.violations.map(v => v.id).sort(), version: axe.version }); })();`);
       if (!result.success) throw result.error;
       return JSON.parse(result.value);

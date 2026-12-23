@@ -8,7 +8,8 @@
  *      `pattern.embedding && this.adapter` ingest gate).
  *   2. Existing install — when patternStore reports patterns but the RVF
  *      adapter is empty (totalVectors === 0), embeddings are read from
- *      SQLite and batch-ingested into the adapter (the backfill path).
+ *      SQLite and batch-ingested into the adapter (the backfill path; its
+ *      ingest case lives in qe-reasoning-bank-rvf-backfill-space.test.ts, #1188).
  *
  * The gate behavior itself is already covered by
  * tests/unit/learning/rvf-pattern-store.test.ts (lines 162, 181). These tests
@@ -195,45 +196,8 @@ describe.skip('QEReasoningBank.loadPretrainedPatterns — RVF bootstrap (PR #445
     await bank.dispose();
   });
 
-  it('existing install: backfills the RVF adapter from SQLite when totalVectors === 0', async () => {
-    // Simulate post-bug state: SQLite holds embeddings, .rvf is empty
-    (mocks.patternStore.getStats as ReturnType<typeof vi.fn>).mockResolvedValue({
-      totalPatterns: 3,
-      byTier: { shortTerm: 3, longTerm: 0 },
-      byDomain: {},
-      byType: {},
-      avgConfidence: 0.7,
-      avgQualityScore: 0.5,
-      avgSuccessRate: 0,
-      searchOperations: 0,
-      avgSearchLatencyMs: 0,
-      hnswStats: { totalNodes: 0, totalEdges: 0, levels: 0, nativeAvailable: true },
-    });
-    mocks.sqliteEmbeddings.push(
-      { patternId: 'p1', embedding: Array.from({ length: 384 }, () => 0.1) },
-      { patternId: 'p2', embedding: Array.from({ length: 384 }, () => 0.2) },
-      { patternId: 'p3', embedding: Array.from({ length: 384 }, () => 0.3) },
-    );
-    mocks.adapter.statusValue.totalVectors = 0;
-
-    const bank = new QEReasoningBank(memoryWithSeedFlag(), undefined, LIGHT_CONFIG);
-    await bank.initialize();
-
-    expect(mocks.adapter.ingest).toHaveBeenCalledTimes(1);
-    const ingestArg = (mocks.adapter.ingest as ReturnType<typeof vi.fn>).mock.calls[0][0] as Array<{
-      id: string;
-      vector: Float32Array;
-    }>;
-    expect(ingestArg).toHaveLength(3);
-    expect(ingestArg.map((e) => e.id).sort()).toEqual(['p1', 'p2', 'p3']);
-    expect(ingestArg[0].vector).toBeInstanceOf(Float32Array);
-    expect(ingestArg[0].vector.length).toBe(384);
-
-    // No fresh-install path should have run
-    expect(mocks.patternStore.create).not.toHaveBeenCalled();
-
-    await bank.dispose();
-  });
+  // The empty-index backfill case moved to qe-reasoning-bank-rvf-backfill-space.test.ts
+  // (#1188): it now ingests active-embedding-space rows only, and that file runs.
 
   it('existing install: skips backfill when adapter already has vectors (idempotent guard)', async () => {
     (mocks.patternStore.getStats as ReturnType<typeof vi.fn>).mockResolvedValue({

@@ -316,16 +316,18 @@ For v3 agent-specific commands (`aqe security ...`), SAST/DAST scanning code, co
 
 ## Run History
 
-After each security scan, append results to `run-history.json` in this skill directory:
+After each security scan, append results to the project's run history, `.agentic-qe/run-history/security-testing.json` (the snippet creates it on the first run):
 ```bash
 node -e "
 const fs = require('fs');
-const h = JSON.parse(fs.readFileSync('.claude/skills/security-testing/run-history.json'));
+const f = '.agentic-qe/run-history/security-testing.json';
+fs.mkdirSync(require('path').dirname(f), {recursive: true});
+const h = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : {runs: []};
 h.runs.push({date: new Date().toISOString().split('T')[0], scan_types: ['sast','deps'], findings: {critical: 0, high: 0, medium: 0, low: 0}});
-fs.writeFileSync('.claude/skills/security-testing/run-history.json', JSON.stringify(h, null, 2));
+fs.writeFileSync(f, JSON.stringify(h, null, 2));
 "
 ```
-Read `run-history.json` before each scan — track finding count by severity over time. Alert if critical findings increase.
+Read `.agentic-qe/run-history/security-testing.json` before each scan — track finding count by severity over time. Alert if critical findings increase. Older installs kept this history in `run-history.json` inside the skill's own folder; if that file lists runs, copy them into the new file once.
 
 ## Skill Composition
 

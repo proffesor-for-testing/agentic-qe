@@ -40,6 +40,7 @@ import {
 import { AssertionHandlers, createAssertionHandlers } from './assertion-handlers';
 import { WaitConditionHandler, createWaitConditionHandler } from './wait-condition-handler';
 import { safeJsonParse } from '@shared/safe-json.js';
+import { toJsLiteral } from '@shared/security/js-literal.js';
 
 // ============================================================================
 // Step Executor Class
@@ -490,8 +491,8 @@ export class StepExecutors {
             document.head.appendChild(script);
             await new Promise(resolve => script.onload = resolve);
           }
-          const results = await axe.run(${step.target ? `'${step.target}'` : 'document'}, {
-            runOnly: ${JSON.stringify(step.options?.tags ?? ['wcag2a', 'wcag2aa'])},
+          const results = await axe.run(${step.target ? toJsLiteral(step.target) : 'document'}, {
+            runOnly: ${toJsLiteral(step.options?.tags ?? ['wcag2a', 'wcag2aa'])},
           });
           return JSON.stringify(results);
         })()

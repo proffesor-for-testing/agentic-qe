@@ -1,0 +1,35 @@
+{
+  "tool": "migration_check",
+  "definition": {
+    "description": "Run a consistency check comparing SQLite and RVF search results. Samples random patterns and reports divergences. Example: migration_check({})",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "migration_check",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "timestamp": "<time>",
+            "samplesChecked": 2,
+            "divergences": 0,
+            "divergenceRate": 0,
+            "details": [],
+            "deadSpaceRatio": 0,
+            "compactionTriggered": false
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

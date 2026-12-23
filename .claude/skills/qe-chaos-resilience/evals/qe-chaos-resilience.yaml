@@ -6,8 +6,8 @@
 # Tests fault injection, load testing, stress testing, resilience validation,
 # circuit breaker testing, and SLA validation capabilities.
 #
-# Schema: .claude/skills/.validation/schemas/skill-eval.schema.json
-# Validator: .claude/skills/qe-chaos-resilience/scripts/validate-config.json
+# Schema: node_modules/agentic-qe/assets/skills/.validation/schemas/skill-eval.schema.json
+# Validator: scripts/validate-config.json (in this skill directory)
 #
 # Coverage:
 # - Fault Injection (latency, packet loss, CPU stress, memory pressure)
@@ -21,6 +21,7 @@
 
 skill: qe-chaos-resilience
 version: 1.0.0
+canary: "aqe-eval-canary:8b75a8ba-385d-4cdd-81a5-e260ac8f44c4"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Comprehensive evaluation suite for the qe-chaos-resilience skill.
   Tests chaos engineering capabilities including controlled fault injection,

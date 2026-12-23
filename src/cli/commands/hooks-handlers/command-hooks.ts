@@ -21,12 +21,20 @@ import {
   printJson,
   printSuccess,
   printError,
+  readStdinJsonEvent,
 } from './hooks-shared.js';
+import { parseHookPayload, payloadInputString, resolveHookOutcome } from './hook-payload.js';
+import { commandFromFlag, evaluateCommand, isStrictCommandGuard } from './command-guard.js';
+import { evaluateFilePath, fileFromFlag, isStrictFileGuard } from './file-guard.js';
 import {
   ToolLoopGuardrail,
   createProjectToolLoopGuardrail,
   type ToolLoopCheck,
 } from './tool-loop-guardrail.js';
+import {
+  HOOK_OBSERVED_OUTCOME_BASIS,
+  OBSERVED_HOOK_COMMAND_SOURCE,
+} from '../../../learning/hook-outcome-provenance.js';
 
 /**
  * Detect test framework from a Bash command. Returns null when no recognized
@@ -44,6 +52,8 @@ function detectTestFramework(command: string): string | null {
  * Persist test_outcomes (patch 070) and coverage_sessions (patch 170) for a
  * test-framework command. Best-effort — failures are logged at debug level.
  * Exported for tests.
+ *
+ * #1501: call this only for an OBSERVED outcome (`post-command --outcome`).
  */
 export async function persistTestAndCoverage(opts: {
   command: string;
@@ -66,12 +76,15 @@ export async function persistTestAndCoverage(opts: {
       INSERT INTO test_outcomes (
         id, test_id, test_name, generated_by, framework, language, domain,
         passed, execution_time_ms, maintainability_score, created_at
-      ) VALUES (?, ?, ?, 'cli-hook-post-command', ?, ?, 'test-execution',
+      ) VALUES (?, ?, ?, ?, ?, ?, 'test-execution',
                 ?, ?, 0.5, datetime('now'))
     `).run(
       `to-${Date.now()}-${randomUUID().slice(0, 8)}`,
       `cmd:${cmdSlug}`,
       opts.command.slice(0, 200),
+      // #1501: marks an observed result; the legacy 'cli-hook-post-command'
+      // rows hold the installed hook's constant success.
+      OBSERVED_HOOK_COMMAND_SOURCE,
       opts.framework,
       language,
       opts.success ? 1 : 0,
@@ -147,6 +160,36 @@ export async function persistTestAndCoverage(opts: {
 }
 
 /**
+ * A PreToolUse deny: `permissionDecision: "deny"` with its reason (JSON), or
+ * an error line.
+ */
+function printPreToolDeny(json: boolean | undefined, reason: string, message: string): void {
+  if (json) {
+    printJson({
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'deny',
+        permissionDecisionReason: reason,
+      },
+    });
+  } else {
+    printError(message);
+  }
+}
+
+/**
+ * A PreToolUse result with NO permission decision (#1653). `allow` would
+ * skip Claude Code's permission prompt for the call; a guard that finds
+ * nothing wrong must leave that decision to the host. Optional context is
+ * passed as `additionalContext`.
+ */
+function printPreToolNoDecision(additionalContext?: string): void {
+  const hookSpecificOutput: Record<string, unknown> = { hookEventName: 'PreToolUse' };
+  if (additionalContext) hookSpecificOutput.additionalContext = additionalContext;
+  printJson({ hookSpecificOutput });
+}
+
+/**
  * Register guard, pre-command, and post-command subcommands on the hooks command.
  */
 export function registerCommandHooks(hooks: Command): void {
@@ -155,129 +198,85 @@ export function registerCommandHooks(hooks: Command): void {
   // -------------------------------------------------------------------------
   hooks
     .command('guard')
-    .description('File guardian - block edits to protected files')
-    .requiredOption('-f, --file <path>', 'File path to check')
+    .description('File guardian: deny edits to the AQE memory database, warn about secrets and generated files')
+    .option('-f, --file <path>', 'File path to check (default: tool_input.file_path of the hook event on stdin)')
     .option('--json', 'Output as JSON (required for hook API)')
     .action(async (options) => {
       try {
-        const filePath = options.file || '';
-        const normalizedPath = filePath.replace(/\\/g, '/');
-
-        // Protected file patterns
-        const protectedPatterns: Array<{ pattern: RegExp; reason: string }> = [
-          { pattern: /^\.env($|\.)/, reason: 'Environment file contains secrets' },
-          { pattern: /\.env\.[a-zA-Z]+$/, reason: 'Environment file contains secrets' },
-          { pattern: /\.lock$/, reason: 'Lock files are auto-generated' },
-          { pattern: /(^|\/)node_modules\//, reason: 'node_modules is managed by package manager' },
-          { pattern: /(^|\/)\.agentic-qe\/memory\.db/, reason: 'AQE memory database must not be directly edited' },
-          { pattern: /(^|\/)\.agentic-qe\/memory\.db-wal$/, reason: 'AQE WAL file must not be directly edited' },
-          { pattern: /(^|\/)\.agentic-qe\/memory\.db-shm$/, reason: 'AQE shared memory file must not be directly edited' },
-        ];
-
-        const match = protectedPatterns.find(p => p.pattern.test(normalizedPath));
-
-        if (match) {
-          // Deny - use Claude Code hookSpecificOutput API format
-          if (options.json) {
-            printJson({
-              hookSpecificOutput: {
-                hookEventName: 'PreToolUse',
-                permissionDecision: 'deny',
-                permissionDecisionReason: `Protected file: ${match.reason} (${filePath})`,
-              },
-            });
-          } else {
-            printError(`Blocked: ${match.reason} (${filePath})`);
-          }
-        } else {
-          // Allow
-          if (options.json) {
-            printJson({
-              hookSpecificOutput: {
-                hookEventName: 'PreToolUse',
-                permissionDecision: 'allow',
-              },
-            });
-          } else {
-            printSuccess(`Allowed: ${filePath}`);
-          }
+        // #1662 (as #1653 for pre-command): Claude Code sends the tool call
+        // as a JSON event on stdin; the installed hook's
+        // `--file "$TOOL_INPUT_file_path"` is empty.
+        let filePath = fileFromFlag(options.file);
+        if (!filePath) {
+          const payload = parseHookPayload(await readStdinJsonEvent());
+          filePath = payloadInputString(payload, 'file_path', 'notebook_path');
         }
 
+        const verdict = evaluateFilePath(filePath, {
+          projectRoot: findProjectRoot(),
+          cwd: process.cwd(),
+          strict: isStrictFileGuard(),
+        });
+
+        if (verdict.denied) {
+          printPreToolDeny(options.json, `Protected file: ${verdict.denied.reason} (${filePath})`,
+            `Blocked: ${verdict.denied.reason} (${filePath})`);
+          return;
+        }
+
+        // Not blocked: no permission decision, so the host's own permission
+        // rules and prompts still apply (#1653). Warnings go back as context.
+        if (options.json) {
+          printPreToolNoDecision(verdict.warnings.length > 0
+            ? `Warnings for ${filePath}: ${verdict.warnings.join('; ')}`
+            : undefined);
+        } else if (verdict.warnings.length > 0) {
+          console.log(chalk.yellow(`\n⚠️  File Warnings (${filePath}):`));
+          verdict.warnings.forEach(w => console.log(chalk.yellow(`  - ${w}`)));
+        } else {
+          printSuccess(`Allowed: ${filePath}`);
+        }
         return;
       } catch {
-        // On error, allow (fail-open for non-critical guard)
-        if (options.json) {
-          printJson({
-            hookSpecificOutput: {
-              hookEventName: 'PreToolUse',
-              permissionDecision: 'allow',
-            },
-          });
-        }
+        // Fail-open on error: no decision
+        if (options.json) printPreToolNoDecision();
         return;
       }
     });
 
   // -------------------------------------------------------------------------
-  // pre-command: Get guidance before Bash command (called by PreToolUse hook)
+  // pre-command: Dangerous-command guard (called by PreToolUse hook)
   // -------------------------------------------------------------------------
   hooks
     .command('pre-command')
-    .description('Get context before executing a Bash command')
-    .option('-c, --command <cmd>', 'Command to be executed')
+    .description('Check a Bash command before it runs: deny dangerous commands, warn about risky ones')
+    .option('-c, --command <cmd>', 'Command to be executed (default: tool_input.command of the hook event on stdin)')
     .option('--json', 'Output as JSON')
     .action(async (options) => {
       try {
-        const command = options.command || '';
+        // #1653: hosts send the tool call as a JSON event on stdin; the
+        // installed hook's `--command "$TOOL_INPUT_command"` is empty.
+        let command = commandFromFlag(options.command);
+        if (!command.trim()) {
+          command = payloadInputString(parseHookPayload(await readStdinJsonEvent()), 'command');
+        }
 
-        // Dangerous command patterns that should be BLOCKED
-        const dangerousPatterns: Array<{ pattern: RegExp; reason: string }> = [
-          { pattern: /rm\s+(-[a-zA-Z]*f[a-zA-Z]*\s+)?-[a-zA-Z]*r[a-zA-Z]*\s+\/(?!\w)/, reason: 'Recursive delete of root filesystem' },
-          { pattern: /rm\s+(-[a-zA-Z]*r[a-zA-Z]*\s+)?-[a-zA-Z]*f[a-zA-Z]*\s+\/(?!\w)/, reason: 'Recursive delete of root filesystem' },
-          { pattern: /rm\s+-rf\s+~/, reason: 'Recursive delete of home directory' },
-          { pattern: /DROP\s+(TABLE|DATABASE|SCHEMA)/i, reason: 'Destructive SQL operation' },
-          { pattern: /git\s+push\s+.*--force(?!-)/, reason: 'Force push can overwrite remote history' },
-          { pattern: /git\s+reset\s+--hard/, reason: 'Hard reset discards uncommitted changes' },
-          { pattern: />\s*\/dev\/sd[a-z]/, reason: 'Direct write to block device' },
-          { pattern: /dd\s+if=.*of=\/dev\/sd/, reason: 'Direct disk write via dd' },
-          { pattern: /chmod\s+777\s/, reason: 'World-writable permissions are a security risk' },
-          { pattern: /:\(\)\s*\{\s*:\|\s*:&\s*\}\s*;?\s*:/, reason: 'Fork bomb detected' },
-          { pattern: /mkfs\./, reason: 'Filesystem format operation' },
-          { pattern: />\s*\/dev\/null\s*2>&1\s*&\s*disown/, reason: 'Stealth background process' },
-        ];
-
-        // Warning patterns (inform but don't block)
-        const warningPatterns: Array<{ pattern: RegExp; reason: string }> = [
-          { pattern: /\.agentic-qe.*rm/, reason: 'Deleting AQE data files' },
-          { pattern: /rm\s+-rf\s/, reason: 'Recursive force delete' },
-          { pattern: /git\s+clean\s+-[a-zA-Z]*f/, reason: 'Force cleaning untracked files' },
-        ];
-
-        const dangerMatch = dangerousPatterns.find(p => p.pattern.test(command));
-        const warnings = warningPatterns
-          .filter(p => p.pattern.test(command))
-          .map(p => p.reason);
+        const verdict = evaluateCommand(command, { strict: isStrictCommandGuard() });
+        const warnings = [...verdict.warnings];
 
         // ADR-100: tool-loop circuit breaker — flag commands that keep
         // failing consecutively (state recorded by post-command). Fail-open.
         let loopCheck: ToolLoopCheck | null = null;
-        try {
-          loopCheck = createProjectToolLoopGuardrail(findProjectRoot()).check(command);
-        } catch { /* guardrail must never break the hook */ }
+        if (command.trim()) {
+          try {
+            loopCheck = createProjectToolLoopGuardrail(findProjectRoot()).check(command);
+          } catch { /* guardrail must never break the hook */ }
+        }
 
         if (loopCheck && loopCheck.verdict === 'block' && ToolLoopGuardrail.isStrict()) {
           // Strict mode: deny like a dangerous command
-          if (options.json) {
-            printJson({
-              hookSpecificOutput: {
-                hookEventName: 'PreToolUse',
-                permissionDecision: 'deny',
-                permissionDecisionReason: `Tool-loop breaker (AQE_STRICT_TOOL_LOOP): ${loopCheck.hint}`,
-              },
-            });
-          } else {
-            printError(`Blocked by tool-loop breaker: ${loopCheck.hint}`);
-          }
+          printPreToolDeny(options.json, `Tool-loop breaker (AQE_STRICT_TOOL_LOOP): ${loopCheck.hint}`,
+            `Blocked by tool-loop breaker: ${loopCheck.hint}`);
           return;
         }
         if (loopCheck && loopCheck.verdict === 'block') {
@@ -286,50 +285,24 @@ export function registerCommandHooks(hooks: Command): void {
           warnings.push(`Tool-loop breaker: ${loopCheck.hint}`);
         }
 
-        if (dangerMatch) {
-          // BLOCK the command
-          if (options.json) {
-            printJson({
-              hookSpecificOutput: {
-                hookEventName: 'PreToolUse',
-                permissionDecision: 'deny',
-                permissionDecisionReason: `Dangerous command blocked: ${dangerMatch.reason}`,
-              },
-            });
-          } else {
-            printError(`Blocked: ${dangerMatch.reason}`);
-          }
-        } else {
-          // Allow (with optional warnings as context)
-          if (options.json) {
-            const result: Record<string, unknown> = {
-              hookSpecificOutput: {
-                hookEventName: 'PreToolUse',
-                permissionDecision: 'allow',
-              },
-            };
-            if (warnings.length > 0) {
-              (result.hookSpecificOutput as Record<string, unknown>).additionalContext =
-                `Warnings: ${warnings.join('; ')}`;
-            }
-            printJson(result);
-          } else if (warnings.length > 0) {
-            console.log(chalk.yellow('\n⚠️  Command Warnings:'));
-            warnings.forEach(w => console.log(chalk.yellow(`  - ${w}`)));
-          }
+        if (verdict.denied) {
+          printPreToolDeny(options.json, `Dangerous command blocked: ${verdict.denied.reason}`,
+            `Blocked: ${verdict.denied.reason}`);
+          return;
         }
 
+        // Not blocked: no permission decision, so the host's own permission
+        // rules and prompts still apply (#1653). Warnings go back as context.
+        if (options.json) {
+          printPreToolNoDecision(warnings.length > 0 ? `Warnings: ${warnings.join('; ')}` : undefined);
+        } else if (warnings.length > 0) {
+          console.log(chalk.yellow('\n⚠️  Command Warnings:'));
+          warnings.forEach(w => console.log(chalk.yellow(`  - ${w}`)));
+        }
         return;
       } catch {
-        // Fail-open on error
-        if (options.json) {
-          printJson({
-            hookSpecificOutput: {
-              hookEventName: 'PreToolUse',
-              permissionDecision: 'allow',
-            },
-          });
-        }
+        // Fail-open on error: no decision
+        if (options.json) printPreToolNoDecision();
         return;
       }
     });
@@ -341,20 +314,24 @@ export function registerCommandHooks(hooks: Command): void {
     .command('post-command')
     .description('Record Bash command outcome')
     .option('-c, --command <cmd>', 'Command that was executed')
-    .option('--success [bool]', 'Whether command succeeded', 'true')
-    .option('--exit-code <code>', 'Command exit code')
+    .option('--outcome <result>', 'Observed command result: success | failure. Only this records a command outcome for learning (#1501)')
+    .option('--success [bool]', 'Deprecated and ignored: installed hooks passed a constant "true". Use --outcome (#1501)')
+    .option('--exit-code <code>', 'Command exit code (reported only; pass --outcome to record a result)')
+    .option('--from-hook-payload', 'Read the Claude Code hook event on stdin: the command, and the outcome where it is observable (#1507)')
     .option('--json', 'Output as JSON')
     .action(async (options) => {
       try {
-        const success = options.success === 'true' || options.success === true;
-        const exitCode = options.exitCode ? parseInt(options.exitCode, 10) : (success ? 0 : 1);
-        const command = (options.command || '').substring(0, 200);
-
-        // ADR-100: feed the tool-loop breaker — success resets, failure
-        // increments. Synchronous sidecar write; fail-open.
-        try {
-          createProjectToolLoopGuardrail(findProjectRoot()).record(command, success);
-        } catch { /* guardrail must never break the hook */ }
+        // #1501 (as #1481/#1493 for post-task): the installed PostToolUse
+        // hook ran `post-command ... --success true` after every command and
+        // --success defaulted to true, so it is no observed result. Only
+        // --outcome is, or (#1507) what the hook payload observably reports;
+        // without either no learning stream records anything.
+        const payload = options.fromHookPayload ? parseHookPayload(await readStdinJsonEvent()) : null;
+        const { observed, basis: outcomeBasis } = resolveHookOutcome(options, payload);
+        const success: boolean | null = observed === null ? null : observed === 'success';
+        const parsedExit = options.exitCode !== undefined ? parseInt(options.exitCode, 10) : NaN;
+        const exitCode = Number.isFinite(parsedExit) ? parsedExit : (success === null ? null : (success ? 0 : 1));
+        const command = (options.command || payloadInputString(payload, 'command')).substring(0, 200);
 
         // Determine if this is a test/build/lint command for richer learning
         const isTestCmd = /\b(test|vitest|jest|pytest|mocha)\b/i.test(command);
@@ -364,76 +341,89 @@ export function registerCommandHooks(hooks: Command): void {
         let patternsLearned = 0;
         let experienceRecorded = false;
 
-        try {
-          const { reasoningBank } = await getHooksSystem();
+        if (success !== null) {
+          try {
+            // ADR-100: feed the tool-loop breaker — success resets, failure
+            // increments. Synchronous sidecar write; fail-open. #1501: only an
+            // observed result counts; a constant success only ever reset it.
+            try {
+              createProjectToolLoopGuardrail(findProjectRoot()).record(command, success);
+            } catch { /* guardrail must never break the hook */ }
 
-          // For test commands, emit TestExecutionResult for pattern learning
-          if (isTestCmd) {
-            const { hookRegistry } = await getHooksSystem();
-            await hookRegistry.emit(QE_HOOK_EVENTS.TestExecutionResult, {
-              runId: `cmd-${Date.now()}`,
-              patternId: `cmd:test:${command.split(/\s+/).slice(0, 3).join('-')}`,
-              passed: success ? 1 : 0,
-              failed: success ? 0 : 1,
-              duration: 0,
-              flaky: false,
-            });
-          }
+            const { reasoningBank } = await getHooksSystem();
 
-          // Record outcome for all commands
-          const cmdSlug = command.replace(/[^a-zA-Z0-9]/g, '-').slice(0, 80);
-          const domain = isTestCmd ? 'test-execution' : isBuildCmd ? 'code-intelligence' : isLintCmd ? 'quality-assessment' : 'code-intelligence';
-          await reasoningBank.recordOutcome({
-            patternId: `cmd:${cmdSlug}`,
-            success,
-            metrics: { executionTimeMs: 0 },
-            feedback: `Command: ${command}, exit: ${exitCode}`,
-          });
-          patternsLearned = 1;
+            // For test commands, emit TestExecutionResult for pattern learning
+            if (isTestCmd) {
+              const { hookRegistry } = await getHooksSystem();
+              await hookRegistry.emit(QE_HOOK_EVENTS.TestExecutionResult, {
+                runId: `cmd-${Date.now()}`,
+                patternId: `cmd:test:${command.split(/\s+/).slice(0, 3).join('-')}`,
+                passed: success ? 1 : 0,
+                failed: success ? 0 : 1,
+                duration: 0,
+                flaky: false,
+              });
+            }
 
-          // Persist as captured experience — gated to test/build/lint commands
-          // so non-test Bash (git, ls, etc.) doesn't flood captured_experiences
-          // with low-success-rate noise that dilutes pattern signal.
-          // reasoningBank.recordOutcome above is the broader metric path and
-          // stays unconditional.
-          if (isTestCmd || isBuildCmd || isLintCmd) {
-            await persistCommandExperience({
-              task: `bash: ${command}`,
-              agent: 'cli-hook',
-              domain,
+            // Record outcome for all commands
+            const cmdSlug = command.replace(/[^a-zA-Z0-9]/g, '-').slice(0, 80);
+            const domain = isTestCmd ? 'test-execution' : isBuildCmd ? 'code-intelligence' : isLintCmd ? 'quality-assessment' : 'code-intelligence';
+            await reasoningBank.recordOutcome({
+              patternId: `cmd:${cmdSlug}`,
               success,
-              source: 'cli-hook-post-command',
+              // #1129 / #1501: the hook caller observed this result
+              metrics: { executionTimeMs: 0, outcome: 'measured', outcomeBasis: HOOK_OBSERVED_OUTCOME_BASIS },
+              feedback: `Command: ${command}, exit: ${exitCode ?? 'unknown'}`,
             });
-            experienceRecorded = true;
-          }
+            patternsLearned = 1;
 
-          // Patches 070 + 170: when a recognized test framework ran, write
-          // test_outcomes and (if Istanbul coverage summary is present) a
-          // coverage_sessions row. Best-effort.
-          const framework = detectTestFramework(command);
-          if (framework) {
-            await persistTestAndCoverage({
-              command,
-              framework,
-              success,
-              durationMs: 0, // post-command does not currently track exec time
-            });
-          }
+            // Persist as captured experience — gated to test/build/lint commands
+            // so non-test Bash (git, ls, etc.) doesn't flood captured_experiences
+            // with low-success-rate noise that dilutes pattern signal.
+            // reasoningBank.recordOutcome above is the broader metric path and
+            // stays unconditional.
+            if (isTestCmd || isBuildCmd || isLintCmd) {
+              await persistCommandExperience({
+                task: `bash: ${command}`,
+                agent: 'cli-hook',
+                domain,
+                success,
+                source: OBSERVED_HOOK_COMMAND_SOURCE,
+              });
+              experienceRecorded = true;
+            }
 
-          // Increment dream experience counter
-          const projectRoot = findProjectRoot();
-          const dataDir = path.join(projectRoot, '.agentic-qe');
-          const memoryBackend = await createHybridBackendWithTimeout(dataDir);
-          await incrementDreamExperience(memoryBackend);
-        } catch (initError) {
-          console.error(chalk.dim(`[hooks] post-command learning: ${initError instanceof Error ? initError.message : 'unknown'}`));
+            // Patches 070 + 170: when a recognized test framework ran, write
+            // test_outcomes and (if Istanbul coverage summary is present) a
+            // coverage_sessions row. Best-effort.
+            const framework = detectTestFramework(command);
+            if (framework) {
+              await persistTestAndCoverage({
+                command,
+                framework,
+                success,
+                durationMs: 0, // post-command does not currently track exec time
+              });
+            }
+
+            // Increment dream experience counter
+            const projectRoot = findProjectRoot();
+            const dataDir = path.join(projectRoot, '.agentic-qe');
+            const memoryBackend = await createHybridBackendWithTimeout(dataDir);
+            await incrementDreamExperience(memoryBackend);
+          } catch (initError) {
+            console.error(chalk.dim(`[hooks] post-command learning: ${initError instanceof Error ? initError.message : 'unknown'}`));
+          }
         }
 
         if (options.json) {
           printJson({
             success: true,
             command: command.substring(0, 100),
+            // null when no result was observed (#1501)
             commandSuccess: success,
+            outcomeObserved: success !== null,
+            outcomeBasis,
             exitCode,
             patternsLearned,
             experienceRecorded,

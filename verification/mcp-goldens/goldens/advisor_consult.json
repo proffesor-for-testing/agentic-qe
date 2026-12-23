@@ -1,0 +1,70 @@
+{
+  "tool": "advisor_consult",
+  "definition": {
+    "description": "Consult a stronger advisor model for strategic guidance. Forwards a task description and context to the advisor and returns enumerated action steps. Auto-detects the best available provider. Example: advisor_consult({ agent: \"qe-test-architect\", task: \"Generate tests for auth module\", context: \"Found 4 classes with external deps\" })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent": {
+          "type": "string",
+          "description": "Agent name requesting advice (e.g., qe-test-architect)"
+        },
+        "task": {
+          "type": "string",
+          "description": "Task description"
+        },
+        "context": {
+          "type": "string",
+          "description": "What the executor has found so far"
+        },
+        "provider": {
+          "type": "string",
+          "description": "Provider override (openrouter, claude, ollama)"
+        },
+        "model": {
+          "type": "string",
+          "description": "Model override"
+        }
+      },
+      "required": [
+        "agent",
+        "task"
+      ]
+    }
+  },
+  "cases": {
+    "no-provider": {
+      "request": {
+        "name": "advisor_consult",
+        "arguments": {
+          "agent": "qe-test-architect",
+          "task": "review"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "No enabled LLM provider is available for advisor.",
+          "exit_code": 1
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "advisor_consult",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "advisor_consult: 'agent' is required (non-empty string)"
+        }
+      }
+    }
+  },
+  "cli": {}
+}

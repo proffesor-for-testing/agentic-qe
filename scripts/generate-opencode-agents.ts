@@ -12,6 +12,9 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
+import { fileURLToPath } from 'url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 interface AgentFrontmatter {
   name: string;
@@ -296,6 +299,11 @@ function mapToolsFromDomain(domain: string | undefined, name: string): string[] 
   // Code intelligence / knowledge graph
   if (d.includes('code-intelligence') || n.includes('code-intelligence') || n.includes('kg-builder') || n.includes('dependency') || n.includes('complexity')) {
     mcpTools.add('mcp:agentic-qe:code_index');
+  }
+
+  // Change impact analysis (#1654)
+  if (n.includes('impact') || n.includes('regression')) {
+    mcpTools.add('mcp:agentic-qe:code_impact');
   }
 
   // Fleet / coordination

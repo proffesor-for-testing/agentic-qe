@@ -23,6 +23,7 @@ import { validateIndexPaths } from '../../domains/code-intelligence/index-path-g
 import { routeInferredTask } from './orchestrate-routes.js';
 import { getTaskExecutor } from './handler-factory.js';
 import { TASK_WORKFLOW_MAP, inferDomainFromDescription, inferTaskType } from './task-inference.js';
+import { sanitizePatternDescription, sanitizePatternName } from '../../shared/security/untrusted-text.js';
 
 // ============================================================================
 // Task Orchestrate Handler (High-level)
@@ -166,6 +167,12 @@ export async function handleTaskOrchestrate(
     };
   }
 
+  // #1683: name a missing or non-string task instead of failing inside domain
+  // inference. An empty string keeps its own message about inference below.
+  if (typeof params.task !== 'string') {
+    return { success: false, error: "Invalid task_orchestrate params: 'task' is required (a string description)" };
+  }
+
   // #1096: filePaths feeds task payloads (sourceFiles, index paths), so a
   // non-array value is rejected up front with a clear message.
   if (params.filePaths !== undefined) {
@@ -254,8 +261,9 @@ export async function handleTaskOrchestrate(
         patternHints: patternHintMatches.length > 0
           ? patternHintMatches.map(({ pattern: p, similarity, score, matchType, canReuse }) => ({
               patternId: p.id,
-              name: p.name,
-              description: p.description,
+              // #1611: stored text may come from an imported file
+              name: sanitizePatternName(p.name),
+              description: sanitizePatternDescription(p.description),
               confidence: p.confidence,
               similarity,
               score,
@@ -374,8 +382,9 @@ export async function handleTaskOrchestrate(
         patternHints: patternHintMatches.length > 0
           ? patternHintMatches.map(({ pattern: p, similarity, score, matchType, canReuse }) => ({
               patternId: p.id,
-              name: p.name,
-              description: p.description,
+              // #1611: stored text may come from an imported file
+              name: sanitizePatternName(p.name),
+              description: sanitizePatternDescription(p.description),
               confidence: p.confidence,
               similarity,
               score,

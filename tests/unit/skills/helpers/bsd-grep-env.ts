@@ -5,7 +5,7 @@
  * (as macOS grep does) and otherwise execs the real grep, so GNU-only usage fails
  * on Linux CI the same way it fails on stock macOS.
  */
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -14,12 +14,20 @@ export const ROOT = resolve(__dirname, '../../../..');
 export const MIRRORS = ['assets/skills', '.claude/skills'] as const;
 
 export interface RunResult { status: number | null; stdout: string; stderr: string }
+export interface RunOptions { cwd?: string; input?: string; env?: NodeJS.ProcessEnv }
 
 export interface BsdHarness {
   work: string;
   bsdBin: string;
   env(extra?: Record<string, string>, prependPath?: string): NodeJS.ProcessEnv;
-  run(cmd: string, args: string[], opts?: { cwd?: string; input?: string; env?: NodeJS.ProcessEnv }): RunResult;
+  /** Run `cmd` with `args` as data. Never pass `bash -c` here: use `runInline`. */
+  run(cmd: string, args: string[], opts?: RunOptions): RunResult;
+  /**
+   * Run `script` as `bash -c script ...args` (`args[0]` is `$0`). Its own spawn,
+   * so the paths `run` passes as script files and arguments never share a call
+   * with shell source (CodeQL js/shell-command-injection-from-environment, alert 247).
+   */
+  runInline(script: string, args?: string[], opts?: RunOptions): RunResult;
   dispose(): void;
 }
 
@@ -28,8 +36,14 @@ export function writeExec(path: string, body: string): void {
   chmodSync(path, 0o755);
 }
 
+/** `value` as one single-quoted shell word. */
+export function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", `'\\''`)}'`;
+}
+
+/** Path of `name` on PATH; the name reaches bash as "$1", not as shell source. */
 export function realBinary(name: string): string {
-  return execFileSync('bash', ['-c', `command -v ${name}`], { encoding: 'utf8' }).trim();
+  return execFileSync('bash', ['-c', 'command -v "$1"', 'bash', name], { encoding: 'utf8' }).trim();
 }
 
 export function createBsdHarness(prefix: string): BsdHarness {
@@ -46,7 +60,7 @@ for a in "$@"; do
     -*P*) echo "grep: invalid option -- P" >&2; exit 2 ;;
   esac
 done
-exec ${realBinary('grep')} "$@"
+exec ${shellQuote(realBinary('grep'))} "$@"
 `);
   const env = (extra: Record<string, string> = {}, prependPath?: string): NodeJS.ProcessEnv => ({
     ...process.env,
@@ -54,15 +68,19 @@ exec ${realBinary('grep')} "$@"
     NO_COLOR: '1',
     ...extra,
   });
+  const options = (opts: RunOptions) => ({
+    cwd: opts.cwd ?? work, input: opts.input ?? '', env: opts.env ?? env(), encoding: 'utf8' as const, timeout: 30_000,
+  });
+  const result = (r: SpawnSyncReturns<string>): RunResult => ({ status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' });
   return {
     work,
     bsdBin,
     env,
     run(cmd, args, opts = {}) {
-      const r = spawnSync(cmd, args, {
-        cwd: opts.cwd ?? work, input: opts.input ?? '', env: opts.env ?? env(), encoding: 'utf8', timeout: 30_000,
-      });
-      return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+      return result(spawnSync(cmd, args, options(opts)));
+    },
+    runInline(script, args = [], opts = {}) {
+      return result(spawnSync('bash', ['-c', script, ...args], options(opts)));
     },
     dispose() {
       rmSync(work, { recursive: true, force: true });

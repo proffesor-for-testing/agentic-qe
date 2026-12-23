@@ -98,7 +98,7 @@ describe('ViewportCaptureService', () => {
   });
 
   describe('captureAtViewport', () => {
-    it('should capture screenshot at given viewport', async () => {
+    it('should report the viewport as not captured without a browser backend (#1696)', async () => {
       const viewport: Viewport = {
         width: 1280,
         height: 720,
@@ -115,9 +115,8 @@ describe('ViewportCaptureService', () => {
       expect(result.success).toBe(true);
       if (result.success) {
         expect(result.value.viewport).toEqual(viewport);
-        expect(result.value.success).toBe(true);
-        expect(result.value.screenshot).toBeDefined();
-        expect(result.value.screenshot.url).toBe('https://example.com');
+        expect(result.value.success).toBe(false);
+        expect(result.value.error).toMatch(/not captured/i);
         expect(result.value.captureTimeMs).toBeGreaterThanOrEqual(0);
       }
     });
@@ -143,7 +142,7 @@ describe('ViewportCaptureService', () => {
       }
     });
 
-    it('should store screenshot metadata', async () => {
+    it('should store no screenshot metadata when nothing was captured (#1696)', async () => {
       const viewport: Viewport = {
         width: 1920,
         height: 1080,
@@ -158,7 +157,7 @@ describe('ViewportCaptureService', () => {
       );
 
       expect(result.success).toBe(true);
-      expect(memory.set).toHaveBeenCalled();
+      expect(memory.set).not.toHaveBeenCalled();
     });
   });
 
@@ -178,8 +177,9 @@ describe('ViewportCaptureService', () => {
       expect(result.success).toBe(true);
       if (result.success) {
         expect(result.value.captures.length).toBe(3);
-        expect(result.value.successCount).toBe(3);
-        expect(result.value.failedCount).toBe(0);
+        // #1696: no browser backend, so nothing was captured
+        expect(result.value.successCount).toBe(0);
+        expect(result.value.failedCount).toBe(3);
         expect(result.value.url).toBe('https://example.com');
       }
     });
@@ -354,8 +354,7 @@ describe('ViewportCaptureService', () => {
   });
 
   describe('compareScreenshots', () => {
-    it('should compare two screenshots', async () => {
-      // First capture two screenshots
+    it('should not compare captures that produced no image (#1696)', async () => {
       const viewport: Viewport = {
         width: 1280,
         height: 720,
@@ -364,33 +363,16 @@ describe('ViewportCaptureService', () => {
         hasTouch: false,
       };
 
-      const capture1 = await service.captureAtViewport(
-        'https://example.com',
-        viewport
-      );
-      const capture2 = await service.captureAtViewport(
-        'https://example.com',
-        viewport
-      );
+      const capture1 = await service.captureAtViewport('https://example.com', viewport);
+      const capture2 = await service.captureAtViewport('https://example.com', viewport);
 
-      expect(capture1.success).toBe(true);
-      expect(capture2.success).toBe(true);
-
+      expect(capture1.success && capture1.value.success).toBe(false);
       if (capture1.success && capture2.success) {
         const comparison = await service.compareScreenshots(
           capture1.value.screenshot.id,
           capture2.value.screenshot.id
         );
-
-        expect(comparison.success).toBe(true);
-        if (comparison.success) {
-          expect(comparison.value.screenshot1Id).toBe(capture1.value.screenshot.id);
-          expect(comparison.value.screenshot2Id).toBe(capture2.value.screenshot.id);
-          expect(comparison.value.similarity).toBeGreaterThanOrEqual(0);
-          expect(comparison.value.similarity).toBeLessThanOrEqual(1);
-          expect(comparison.value.differencePercent).toBeGreaterThanOrEqual(0);
-          expect(typeof comparison.value.matches).toBe('boolean');
-        }
+        expect(comparison.success).toBe(false);
       }
     });
 
@@ -405,7 +387,7 @@ describe('ViewportCaptureService', () => {
   });
 
   describe('getScreenshot', () => {
-    it('should retrieve stored screenshot', async () => {
+    it('should not store a screenshot for a capture that did not happen (#1696)', async () => {
       const viewport: Viewport = {
         width: 1280,
         height: 720,
@@ -414,20 +396,11 @@ describe('ViewportCaptureService', () => {
         hasTouch: false,
       };
 
-      const captureResult = await service.captureAtViewport(
-        'https://example.com',
-        viewport
-      );
+      const captureResult = await service.captureAtViewport('https://example.com', viewport);
 
       expect(captureResult.success).toBe(true);
       if (captureResult.success) {
-        const screenshot = await service.getScreenshot(
-          captureResult.value.screenshot.id
-        );
-
-        expect(screenshot).toBeDefined();
-        expect(screenshot?.id).toBe(captureResult.value.screenshot.id);
-        expect(screenshot?.url).toBe('https://example.com');
+        expect(await service.getScreenshot(captureResult.value.screenshot.id)).toBeNull();
       }
     });
 

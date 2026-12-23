@@ -34,7 +34,7 @@ on:
         default: 'all'
         type: string
       run_evals:
-        description: 'Run evaluation suites (requires ANTHROPIC_API_KEY)'
+        description: 'Run evaluation suites (no live provider wired yet: validates eval files only, see #1544)'
         required: false
         default: false
         type: boolean
@@ -408,18 +408,22 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Run Evaluation
-        env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      # #1544 (eval plan A0): run-skill-eval.ts has no live model provider wired
+      # in. Its old default path fabricated output from each case's own
+      # must_contain, so this job went green without calling any model. The
+      # script now exits 2 unless --mock is passed. Until the live lane exists
+      # (plan A1), validate the eval file and say plainly that no eval ran,
+      # rather than publishing a mock pass as if it were evidence.
+      - name: Validate eval file (live eval not wired)
         run: |
           SKILL="${{ matrix.skill }}"
 
-          if [ -z "$ANTHROPIC_API_KEY" ]; then
-            echo "::warning::ANTHROPIC_API_KEY not set - skipping evals"
-            exit 0
-          fi
+          npx tsx scripts/run-skill-eval.ts --skill "$SKILL" --dry-run
 
-          npx tsx scripts/run-skill-eval.ts --skill "$SKILL" --model claude-sonnet-5
+          MSG="Live eval NOT run for $SKILL: scripts/run-skill-eval.ts has no live provider (see #1544 / eval plan A1). Only the eval file was parsed; no model was called and no pass/fail evidence was produced."
+          echo "::warning title=Eval not run::$MSG"
+          echo "### $SKILL: eval not run" >> "$GITHUB_STEP_SUMMARY"
+          echo "$MSG" >> "$GITHUB_STEP_SUMMARY"
 
   # ===========================================================================
   # Job 6: Summary Report

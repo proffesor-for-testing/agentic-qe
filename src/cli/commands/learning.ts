@@ -32,15 +32,20 @@ import {
   type GrowthRate,
 } from '../../learning/regret-tracker.js';
 import { openDatabase } from '../../shared/safe-db.js';
+import { requireInitializedProject } from '../helpers/require-initialized.js';
 import { backupLearningDatabase, restoreLearningDatabase } from './learning-snapshot.js';
 import { registerPruneCommand } from './learning-prune.js';
 import { curationCountsAt, formatCurationCounts, registerUnmarkCommand } from './learning-curation.js';
 import { describeDreamRetention } from '../../learning/learning-retention.js';
+import { stripUnsafeText } from '../../shared/security/untrusted-text.js';
 import { createSQLitePatternStore } from '../../learning/sqlite-persistence.js';
 import { getActiveEmbeddingSpaceIdentity } from '../../learning/real-embeddings.js';
 import { inspectEmbeddingSpaceRows } from '../../learning/embedding-space.js';
 import { committedPendingIndexPatternId } from '../../learning/pattern-mutation-error.js';
+import { cleanImportedPatterns, printCleaningSummary } from './learning-import-clean.js';
 import { formatLearningOutcomes, formatPatternSuccessRate } from '../../learning/usage-outcome.js';
+import { OBSERVED_ROUTING_OUTCOME_SQL } from '../../routing/routing-outcomes-migration.js';
+import { OBSERVED_EXPERIENCE_SQL, observedTrajectorySql } from '../../learning/hook-outcome-provenance.js';
 
 // Extracted helpers
 import {
@@ -264,6 +269,8 @@ function registerStatsCommand(learning: Command): void {
     .option('--json', 'Output as JSON')
     .option('--detailed', 'Show detailed breakdown')
     .action(async (options) => {
+      // #1498: opening the learning system creates a store; stats only read one.
+      if (!requireInitializedProject({ json: options.json })) return;
       try {
         const reasoningBank = await initializeLearningSystem();
         const stats = await reasoningBank.getStats();
@@ -373,7 +380,8 @@ function registerConsolidateCommand(learning: Command): void {
             pattern.confidence >= confidenceMin
           ) {
             eligiblePatterns.push({
-              id: pattern.id, name: pattern.name, domain: pattern.qeDomain,
+              // #1621: stored pattern text is printed; strip unsafe characters.
+              id: pattern.id, name: stripUnsafeText(pattern.name), domain: pattern.qeDomain,
               successfulUses: pattern.successfulUses, successRate: pattern.successRate, currentTier: pattern.tier,
             });
           }
@@ -522,6 +530,16 @@ function storeTarget(target: ImportTarget): { qeDomain?: QEDomain; tier?: 'short
     : { qeDomain: target.qeDomain };
 }
 
+/**
+ * #1620: the name to store under. An update uses the matched row's stored
+ * name, which differs from the cleaned imported name only for a row stored
+ * before import cleaning (#1611); the upsert then updates that row instead of
+ * adding a second one. A new row gets the cleaned name.
+ */
+function storeName(target: ImportTarget, cleanedName: string): string {
+  return target.storedName ?? cleanedName;
+}
+
 function registerImportCommand(learning: Command): void {
   learning
     .command('import')
@@ -545,19 +563,22 @@ function registerImportCommand(learning: Command): void {
         let skipped = 0;
         let pendingIndex = 0;
         const errors: string[] = [];
+        // #1611: names and descriptions are cleaned and bounded before storage.
+        const cleaning = cleanImportedPatterns(importData.patterns);
 
         if (!options.dryRun) {
           // #1422: only a real import starts the learning system (it writes).
           const reasoningBank = await initializeLearningSystem();
           // #1421: read after start-up, so seeded rows are matched too.
           const targets = readImportTargets(getDbPath());
-          for (const pattern of importData.patterns) {
+          for (const pattern of cleaning.patterns) {
             try {
+              const target = targets.resolve(pattern.name, pattern.patternType, pattern.qeDomain);
               const result = await reasoningBank.storePattern({
-                patternType: pattern.patternType, name: pattern.name,
+                patternType: pattern.patternType, name: storeName(target, pattern.name),
                 description: pattern.description, template: pattern.template,
                 // #1421: the exported domain, and an existing row's tier and confidence.
-                ...storeTarget(targets.resolve(pattern.name, pattern.patternType, pattern.qeDomain)),
+                ...storeTarget(target),
                 // #1388: keep the export's curation marker; --curate vouches for every row.
                 context: importContext(pattern.context, options.curate === true),
               });
@@ -574,7 +595,7 @@ function registerImportCommand(learning: Command): void {
         }
 
         if (options.json) {
-          printJson({ dryRun: options.dryRun || false, totalPatterns: importData.patterns.length, imported, skipped, pendingIndex, errors, curatedInFile, curatedByFlag: options.curate === true });
+          printJson({ dryRun: options.dryRun || false, totalPatterns: importData.patterns.length, imported, skipped, pendingIndex, errors, curatedInFile, curatedByFlag: options.curate === true, cleaned: cleaning.report });
         } else {
           console.log(chalk.bold('\n📥 Pattern Import\n'));
           console.log(`  Source: ${inputPath}`);
@@ -588,6 +609,7 @@ function registerImportCommand(learning: Command): void {
             if (pendingIndex > 0) console.log(chalk.yellow(`  Vector index pending: ${pendingIndex} (run "aqe learning backfill-embeddings" once an embedder is available)`));
             if (skipped > 0) console.log(chalk.yellow(`  Skipped: ${skipped}`));
           }
+          printCleaningSummary(cleaning.report);
           console.log('');
         }
         return;
@@ -668,7 +690,7 @@ function registerExtractCommand(learning: Command): void {
         const experiences = db.prepare(`
           SELECT domain as task_type, COUNT(*) as count, AVG(quality) as avg_reward, MAX(quality) as max_reward,
                  MIN(quality) as min_reward, GROUP_CONCAT(DISTINCT agent) as actions
-          FROM captured_experiences WHERE quality >= ? AND agent != 'cli-hook' GROUP BY domain HAVING COUNT(*) >= ? ORDER BY avg_reward DESC
+          FROM captured_experiences WHERE quality >= ? AND agent != 'cli-hook' AND ${OBSERVED_EXPERIENCE_SQL} GROUP BY domain HAVING COUNT(*) >= ? ORDER BY avg_reward DESC
         `).all(minReward, minCount) as Array<{
           task_type: string; count: number; avg_reward: number; max_reward: number; min_reward: number; actions: string;
         }>;
@@ -776,6 +798,7 @@ function registerDashboardCommand(learning: Command): void {
     .option('--json', 'Output as JSON')
     .option('--save-snapshot', 'Save a daily metrics snapshot')
     .action(async (options) => {
+      if (!requireInitializedProject({ json: options.json })) return;
       try {
         const projectRoot = findProjectRoot();
         const tracker = createLearningMetricsTracker(projectRoot);
@@ -1024,7 +1047,8 @@ function registerExportFullCommand(learning: Command): void {
         if (options.includeTrajectories) {
           try {
             const db = openDatabase(dbPath, { readonly: true });
-            const trajectories = db.prepare(`SELECT id, task, agent, domain, success, steps_json FROM qe_trajectories ORDER BY started_at DESC LIMIT 1000`).all() as Array<{ id: string; task: string; agent: string; domain: string; success: number; steps_json: string }>;
+            // #1493: legacy post-task trajectories record a constant success
+            const trajectories = db.prepare(`SELECT id, task, agent, domain, success, steps_json FROM qe_trajectories WHERE ${observedTrajectorySql(db)} ORDER BY started_at DESC LIMIT 1000`).all() as Array<{ id: string; task: string; agent: string; domain: string; success: number; steps_json: string }>;
             exportData.trajectories = trajectories.map(t => ({ id: t.id, task: t.task, agent: t.agent, domain: t.domain, success: t.success, stepsJson: t.steps_json }));
             db.close();
           } catch { /* table may not exist */ }
@@ -1033,9 +1057,9 @@ function registerExportFullCommand(learning: Command): void {
         if (options.includeExperiences) {
           try {
             const db = openDatabase(dbPath, { readonly: true });
-            const experiences = db.prepare(`SELECT domain as task_type, agent as action, AVG(quality) as avg_reward, COUNT(*) as count FROM captured_experiences WHERE agent != 'cli-hook' GROUP BY domain, agent ORDER BY count DESC LIMIT 500`).all() as Array<{ task_type: string; action: string; avg_reward: number; count: number }>;
+            const experiences = db.prepare(`SELECT domain as task_type, agent as action, AVG(quality) as avg_reward, COUNT(*) as count FROM captured_experiences WHERE agent != 'cli-hook' AND ${OBSERVED_EXPERIENCE_SQL} GROUP BY domain, agent ORDER BY count DESC LIMIT 500`).all() as Array<{ task_type: string; action: string; avg_reward: number; count: number }>;
             exportData.experiences = experiences.map(e => ({ taskType: e.task_type, action: e.action, reward: e.avg_reward, count: e.count }));
-            const metaRow = db.prepare(`SELECT COUNT(*) as total, AVG(quality) as avg_reward FROM captured_experiences WHERE agent != 'cli-hook'`).get() as { total: number; avg_reward: number };
+            const metaRow = db.prepare(`SELECT COUNT(*) as total, AVG(quality) as avg_reward FROM captured_experiences WHERE agent != 'cli-hook' AND ${OBSERVED_EXPERIENCE_SQL}`).get() as { total: number; avg_reward: number };
             exportData.metadata = { totalExperiences: metaRow.total, avgReward: metaRow.avg_reward };
             db.close();
           } catch { /* table may not exist */ }
@@ -1099,6 +1123,8 @@ function registerImportMergeCommand(learning: Command): void {
 
         let imported = 0, skipped = 0, updated = 0;
         const errors: string[] = [];
+        // #1611: names and descriptions are cleaned and bounded before storage.
+        const cleaning = cleanImportedPatterns(importData.patterns);
         // #1421/#1422: existing rows are read read-only; a real import reads them
         // after start-up, so seeded rows count as existing.
         let existingCount = 0;
@@ -1111,13 +1137,13 @@ function registerImportMergeCommand(learning: Command): void {
         if (!options.dryRun) {
           const reasoningBank = await initializeLearningSystem();
           const targets = existingTargets();
-          for (const pattern of importData.patterns) {
+          for (const pattern of cleaning.patterns) {
             const target = targets.resolve(pattern.name, pattern.patternType, pattern.qeDomain);
             const isDuplicate = target.exists;
             if (isDuplicate && options.skipDuplicates) { skipped++; continue; }
             try {
               // #1421: the exported domain, and an existing row's tier and confidence.
-              const result = await reasoningBank.storePattern({ patternType: pattern.patternType as QEPatternType, name: pattern.name, description: pattern.description, template: pattern.template as Omit<QEPatternTemplate, 'example'>, ...storeTarget(target), context: importContext(pattern.context as Partial<QEPatternContext> | undefined, options.curate === true) });
+              const result = await reasoningBank.storePattern({ patternType: pattern.patternType as QEPatternType, name: storeName(target, pattern.name), description: pattern.description, template: pattern.template as Omit<QEPatternTemplate, 'example'>, ...storeTarget(target), context: importContext(pattern.context as Partial<QEPatternContext> | undefined, options.curate === true) });
               // #981: a committed row with a pending vector index is imported.
               if (result.success || committedPendingIndexPatternId(result.error)) { if (isDuplicate) updated++; else imported++; }
               else { skipped++; errors.push(`${pattern.name}: ${result.error.message}`); }
@@ -1128,7 +1154,7 @@ function registerImportMergeCommand(learning: Command): void {
         let wouldImport = 0, wouldSkip = 0, wouldUpdate = 0;
         if (options.dryRun) {
           const targets = existingTargets();
-          for (const pattern of importData.patterns) {
+          for (const pattern of cleaning.patterns) {
             const isDuplicate = targets.resolve(pattern.name, pattern.patternType, pattern.qeDomain).exists;
             if (isDuplicate && options.skipDuplicates) wouldSkip++;
             else if (isDuplicate) wouldUpdate++;
@@ -1137,7 +1163,7 @@ function registerImportMergeCommand(learning: Command): void {
         }
 
         if (options.json) {
-          printJson({ dryRun: options.dryRun || false, importVersion: importData.version, totalPatterns: importData.patterns.length, imported: options.dryRun ? wouldImport : imported, updated: options.dryRun ? wouldUpdate : updated, skipped: options.dryRun ? wouldSkip : skipped, errors: errors.slice(0, 10), curatedInFile, curatedByFlag: options.curate === true });
+          printJson({ dryRun: options.dryRun || false, importVersion: importData.version, totalPatterns: importData.patterns.length, imported: options.dryRun ? wouldImport : imported, updated: options.dryRun ? wouldUpdate : updated, skipped: options.dryRun ? wouldSkip : skipped, errors: errors.slice(0, 10), curatedInFile, curatedByFlag: options.curate === true, cleaned: cleaning.report });
         } else {
           console.log(chalk.bold('\n📥 Learning Data Import (Merge)\n'));
           console.log(`  Source: ${inputPath}`);
@@ -1155,6 +1181,7 @@ function registerImportMergeCommand(learning: Command): void {
             if (skipped > 0) console.log(chalk.yellow(`  Skipped: ${skipped}`));
             if (errors.length > 0) console.log(chalk.red(`  Errors: ${errors.length}`));
           }
+          printCleaningSummary(cleaning.report);
           console.log('');
         }
         return;
@@ -1185,7 +1212,11 @@ function registerDreamCommand(learning: Command): void {
     .option('--json', 'Output as JSON')
     .action(async (options) => {
       try {
-        const { createDreamEngine } = await import('../../learning/dream/index.js');
+        // #1498: --status/--history/--insights only read past cycles.
+        if ((options.status || options.history || options.insights)
+          && !requireInitializedProject({ json: options.json })) return;
+        const { createDreamEngine, withSafeInsightText } = await import('../../learning/dream/index.js');
+        const { assertDreamExecutionAllowed } = await import('../../learning/dream/dream-policy.js');
 
         if (options.status) {
           const engine = createDreamEngine();
@@ -1240,7 +1271,8 @@ function registerDreamCommand(learning: Command): void {
           const limit = parseInt(options.limit, 10);
           const engine = createDreamEngine();
           await engine.initialize();
-          const pending = await engine.getPendingInsights(limit);
+          // #1621: insight text quotes stored pattern text; print it without unsafe characters.
+          const pending = (await engine.getPendingInsights(limit)).map(withSafeInsightText);
 
           if (options.json) {
             printJson(pending.map(i => ({ id: i.id, type: i.type, description: i.description, noveltyScore: i.noveltyScore, confidenceScore: i.confidenceScore, actionable: i.actionable, applied: i.applied || false, suggestedAction: i.suggestedAction, createdAt: i.createdAt?.toISOString() })));
@@ -1291,6 +1323,9 @@ function registerDreamCommand(learning: Command): void {
         }
 
         // --- Run Dream Cycle ---
+        // #1581: AQE_DREAM_EXECUTION=disabled refuses before the engine opens
+        // the database, so nothing is written.
+        assertDreamExecutionAllowed();
         let durationMs = parseInt(options.duration, 10);
         if (options.quick) durationMs = 5000;
         if (options.full) durationMs = 30000;
@@ -1322,6 +1357,8 @@ function registerDreamCommand(learning: Command): void {
         }
 
         const result = await engine.dream(durationMs);
+        // #1621: insight text quotes stored pattern text; print it without unsafe characters.
+        const insights = result.insights.map(withSafeInsightText);
 
         if (options.json) {
           printJson({
@@ -1332,7 +1369,7 @@ function registerDreamCommand(learning: Command): void {
             retention: result.retention
               ? { enabled: result.retention.enabled, steps: describeDreamRetention(result.retention) }
               : undefined,
-            insights: result.insights.map(i => ({ id: i.id, type: i.type, description: i.description, noveltyScore: i.noveltyScore, confidenceScore: i.confidenceScore, actionable: i.actionable })),
+            insights: insights.map(i => ({ id: i.id, type: i.type, description: i.description, noveltyScore: i.noveltyScore, confidenceScore: i.confidenceScore, actionable: i.actionable })),
           });
         } else {
           console.log(chalk.bold('\n🌙 Dream Cycle Complete\n'));
@@ -1353,9 +1390,9 @@ function registerDreamCommand(learning: Command): void {
             console.log(`    Nodes active: ${result.activationStats.nodesActivated}`);
           }
 
-          if (result.insights.length > 0) {
+          if (insights.length > 0) {
             console.log(chalk.bold('\n  Generated Insights:'));
-            for (const i of result.insights) {
+            for (const i of insights) {
               const novelty = i.noveltyScore >= 0.7 ? chalk.green(`${(i.noveltyScore * 100).toFixed(0)}%`) : chalk.yellow(`${(i.noveltyScore * 100).toFixed(0)}%`);
               console.log(`    ${chalk.cyan(i.id.slice(0, 8))} [${i.type}] ${i.actionable ? '⚡ actionable' : ''}`);
               console.log(`      ${i.description}`);
@@ -1373,6 +1410,13 @@ function registerDreamCommand(learning: Command): void {
         return;
       } catch (error) {
         printError(`dream failed: ${error instanceof Error ? error.message : 'unknown'}`);
+        // #1581: an operator policy refusal is not a crash: exit code 1, no
+        // stack trace, and no second "Failed to load command" line.
+        if (error instanceof Error && error.name === 'DreamExecutionDisabledError') {
+          if (options.json) printJson({ success: false, error: error.message, code: 'DREAM_EXECUTION_DISABLED' });
+          process.exitCode = 1;
+          return;
+        }
         if (error instanceof Error && error.stack) console.error(chalk.dim(error.stack));
         throw error;
       }
@@ -1608,6 +1652,7 @@ function registerHealthCommand(learning: Command): void {
             SELECT domain, quality, success, started_at
             FROM captured_experiences
             WHERE agent != 'cli-hook'
+              AND ${OBSERVED_EXPERIENCE_SQL}
               AND domain IS NOT NULL
               AND domain != ''
               ${domainFilter}
@@ -1767,14 +1812,14 @@ function registerLoopHealthCommand(learning: Command): void {
             const exploitQ = db
               .prepare(
                 `SELECT AVG(quality_score) AS avgQ FROM routing_outcomes
-                  WHERE exploration = 0 AND quality_score >= 0
+                  WHERE exploration = 0 AND ${OBSERVED_ROUTING_OUTCOME_SQL}
                     AND created_at >= datetime('now', '-7 days')`,
               )
               .get() as { avgQ: number | null };
             const exploreQ = db
               .prepare(
                 `SELECT AVG(quality_score) AS avgQ FROM routing_outcomes
-                  WHERE exploration = 1 AND quality_score >= 0
+                  WHERE exploration = 1 AND ${OBSERVED_ROUTING_OUTCOME_SQL}
                     AND created_at >= datetime('now', '-7 days')`,
               )
               .get() as { avgQ: number | null };

@@ -39,6 +39,7 @@ import {
 import type { RequirementsValidationExtendedAPI } from '../../domains/requirements-validation/index.js';
 import type { VisualAccessibilityAPI } from '../../domains/visual-accessibility/index.js';
 import { toErrorMessage } from '../../shared/error-utils.js';
+import { runDeferredStoreStartup } from '../store-startup.js';
 
 // ============================================================================
 // Fleet State
@@ -308,6 +309,10 @@ export async function handleFleetInit(
     state.initTime = new Date();
     state.topology = (params.topology as TopologyType) || 'hierarchical';
     state.agentLevels.clear();
+
+    // #1498: a server started in an uninitialized project held back the
+    // subsystems that open the store; this explicit init releases them.
+    await runDeferredStoreStartup();
 
     return {
       success: true,

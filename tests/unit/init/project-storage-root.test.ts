@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { bootstrapTokenTracking, shutdownTokenTracking } from '../../../src/init/token-bootstrap.js';
@@ -84,6 +84,8 @@ describe('project storage from nested working directories (#735)', () => {
   });
 
   it('writes MCP session journals to the project store from a subdirectory', () => {
+    // An initialized store: the journal is held in memory until one exists (#1498).
+    writeFileSync(join(root, '.agentic-qe', 'config.yaml'), 'version: "3"\n');
     vi.spyOn(process, 'cwd').mockReturnValue(join(root, 'sub'));
     const store = new SessionStore();
     const sessionId = store.startSession();

@@ -10,6 +10,9 @@ import type { CLIContext } from '../handlers/interfaces.js';
 import { walkSourceFiles, SOURCE_EXTENSIONS } from '../utils/file-discovery.js';
 import { type OutputFormat, writeOutput, toJSON } from '../utils/ci-output.js';
 import type { C4DiagramResult } from '../../shared/c4-model';
+import { expandImpactTarget } from '../../domains/code-intelligence/impact-target.js';
+import { describeTestDiscovery } from '../../domains/code-intelligence/services/impact-test-discovery.js';
+import type { TestDiscoveryStatus } from '../../domains/code-intelligence/interfaces.js';
 
 export function createCodeCommand(
   context: CLIContext,
@@ -202,8 +205,9 @@ Examples:
           console.log(chalk.blue(`\n Analyzing impact for ${target || 'recent changes'}...\n`));
 
           const targetPath = path.resolve(target || '.');
-          // Fix #280: Use shared file discovery supporting all languages
-          const changedFiles = walkSourceFiles(targetPath, { maxDepth: 2 }).slice(0, 10);
+          // Fix #280: Use shared file discovery supporting all languages.
+          // #1654: the code_impact MCP tool expands its target the same way.
+          const changedFiles = expandImpactTarget(targetPath);
 
           const result = await codeAPI.analyzeImpact({
             changedFiles,
@@ -218,6 +222,9 @@ Examples:
               impactedTests: string[];
               riskLevel: string;
               recommendations: string[];
+              testCandidates?: Array<{ path: string; reasons: string[] }>;
+              testDiscovery?: TestDiscoveryStatus;
+              coverage?: { status: string; reason: string };
             };
 
             if (format === 'json') {
@@ -241,11 +248,29 @@ Examples:
                 }
               }
 
+              // #1630: candidates are run suggestions; show why each was picked and
+              // keep coverage and discovery status separate from the list.
               if (impact.impactedTests.length > 0) {
-                console.log(chalk.cyan(`\n  Impacted Tests (${impact.impactedTests.length}):`));
+                console.log(chalk.cyan(`\n  Candidate Tests (${impact.impactedTests.length}):`));
+                const reasonsByPath = new Map((impact.testCandidates ?? []).map((c) => [c.path, c.reasons]));
                 for (const test of impact.impactedTests.slice(0, 5)) {
-                  console.log(`    ${chalk.gray(test)}`);
+                  const reasons = reasonsByPath.get(test);
+                  console.log(`    ${chalk.gray(test)}${reasons?.length ? chalk.gray(` [${reasons.join(', ')}]`) : ''}`);
                 }
+              }
+
+              if (impact.testDiscovery) {
+                // #1654: name where the candidates came from, not only the static status.
+                const discoverySummary = impact.testDiscovery.summary
+                  ?? describeTestDiscovery(impact.testDiscovery.status, impact.testDiscovery.sources ?? []);
+                console.log(chalk.cyan(`\n  Test Discovery: ${discoverySummary}`));
+                for (const error of impact.testDiscovery.errors.slice(0, 3)) {
+                  console.log(chalk.gray(`    ${error}`));
+                }
+              }
+
+              if (impact.coverage) {
+                console.log(chalk.cyan(`  Coverage: ${impact.coverage.status}`));
               }
 
               if (impact.recommendations.length > 0) {

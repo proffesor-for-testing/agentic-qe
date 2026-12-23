@@ -1,0 +1,58 @@
+{
+  "tool": "qe/embeddings/compare",
+  "definition": {
+    "description": "Compare semantic similarity between two texts",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "text1": {
+          "type": "string",
+          "description": "First text to compare"
+        },
+        "text2": {
+          "type": "string",
+          "description": "Second text to compare"
+        },
+        "metric": {
+          "type": "string",
+          "description": "Similarity metric",
+          "enum": [
+            "cosine",
+            "euclidean",
+            "poincare"
+          ],
+          "default": "cosine"
+        }
+      },
+      "required": [
+        "text1",
+        "text2"
+      ]
+    }
+  },
+  "cases": {
+    "bad-input": {
+      "request": {
+        "name": "qe/embeddings/compare",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Validation failed: Missing required field: text1; Missing required field: text2",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "learning-optimization",
+            "toolName": "qe/embeddings/compare",
+            "dataSource": "real"
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

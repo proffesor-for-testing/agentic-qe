@@ -27,6 +27,7 @@ import {
 } from '../interfaces';
 import * as net from 'net';
 import { execFile } from 'child_process';
+import { npmCliUnavailableError, shellFreeCommand } from '../../../shared/npm-cli-invocation.js';
 import { validateCommand } from '../../../shared/security/command-validator.js';
 import { toErrorMessage, toError } from '../../../shared/error-utils.js';
 import { safeJsonParse } from '../../../shared/safe-json.js';
@@ -676,8 +677,15 @@ Provide:
       const executable = parts[0];
       const args = parts.slice(1);
 
-      // Use execFile instead of exec to avoid shell interpretation
-      execFile(executable, args, { timeout }, (error, stdout, _stderr) => {
+      // Use execFile instead of exec to avoid shell interpretation.
+      // #1530: a bare npm/npx is node + its JS CLI on Windows (the .cmd shim needs a shell).
+      const runnable = shellFreeCommand(executable, args);
+      if (!runnable) {
+        logger.info(`Command probe failed: ${probe.name} -> ${npmCliUnavailableError(executable === 'npm' ? 'npm' : 'npx').message}`);
+        resolve(false);
+        return;
+      }
+      execFile(runnable[0], runnable[1], { timeout }, (error, stdout, _stderr) => {
         if (error) {
           logger.info(`Command probe failed: ${probe.name} -> ${error.message}`);
           resolve(false);
@@ -1116,8 +1124,14 @@ Provide:
       const executable = parts[0];
       const args = parts.slice(1);
 
-      // Use execFile instead of exec to avoid shell interpretation
-      execFile(executable, args, { timeout }, (error, _stdout, stderr) => {
+      // Use execFile instead of exec to avoid shell interpretation.
+      // #1530: same npm/npx resolution as the probes (neither is in the rollback allowlist today).
+      const runnable = shellFreeCommand(executable, args);
+      if (!runnable) {
+        reject(new Error(`Command rollback failed: ${npmCliUnavailableError(executable === 'npm' ? 'npm' : 'npx').message}`));
+        return;
+      }
+      execFile(runnable[0], runnable[1], { timeout }, (error, _stdout, stderr) => {
         if (error) {
           reject(new Error(`Command rollback failed: ${error.message}. ${stderr}`));
         } else {

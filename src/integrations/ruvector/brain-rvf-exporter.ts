@@ -6,7 +6,7 @@
 
 import { existsSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'fs';
 import { basename, dirname, join, resolve } from 'path';
-import Database from 'better-sqlite3';
+import type { SqliteDatabase } from '../../shared/sqlite-types.js';
 import {
   createRvfStore,
   openRvfStore,
@@ -35,6 +35,8 @@ import {
   type MergeResult,
 } from './brain-shared.js';
 import { appendBrainImportWitness } from './brain-import-audit.js';
+import { ImportGuardReport } from './brain-import-guard.js';
+import { getActiveEmbeddingSpaceIdentity } from '../../learning/real-embeddings.js';
 import {
   assertNotPoorerThanMirror,
   CODE_INDEX_VECTOR_ID_PREFIX,
@@ -62,6 +64,10 @@ export interface RvfBrainManifest {
     readonly tableCounts?: Readonly<Record<string, number>>;
     /** Regenerable cache rows left out of the kernel, per table (#1238). */
     readonly skippedCacheRows?: Readonly<Record<string, number>>;
+    /** #1585: the one embedding space whose vectors the HNSW index holds. */
+    readonly embeddingSpaceId?: string;
+    /** #1585: stored vectors kept in the kernel but not indexed (other or no space, other dimension, rejected by the index). */
+    readonly embeddingsLeftOutOfIndex?: number;
   };
   readonly domains: readonly string[];
   readonly checksum: string;
@@ -108,6 +114,12 @@ export interface RvfBrainExportOptions {
   readonly onShrinkAck?: (verdict: ShrinkAckVerdict) => void;
   /** Kernel size ceiling in bytes. Defaults to RVF_MAX_KERNEL_BYTES; lowered only by tests. */
   readonly maxKernelBytes?: number;
+  /**
+   * #1585: the embedding space to index. Defaults to the active embedding
+   * space when it has vectors here, otherwise the space with the most stored
+   * vectors of the export dimension.
+   */
+  readonly embeddingSpaceId?: string;
 }
 
 export interface RvfBrainImportOptions {
@@ -120,9 +132,33 @@ export interface RvfBrainImportResult {
   readonly skipped: number;
   readonly conflicts: number;
   readonly embeddingsRestored: number;
+  /** #1643: keys that are not columns of their table, per table; left out of the SQL. */
+  readonly ignoredColumns?: Record<string, string[]>;
+  /** #1643: rows that had at least one such key. */
+  readonly rowsWithIgnoredColumns?: number;
+  /** #1620: qe_patterns rows whose name or description was cleaned or shortened. */
+  readonly cleanedPatterns?: number;
 }
 
 // --- Export ---
+
+/** #1585: the space with the most vectors; ties go to the smallest id, so the choice is stable. */
+function mostCommonSpace(rows: ReadonlyArray<{ space_id: string | null }>): string | undefined {
+  const counts = new Map<string, number>();
+  for (const { space_id } of rows) if (space_id) counts.set(space_id, (counts.get(space_id) ?? 0) + 1);
+  let best: [string, number] | undefined;
+  for (const entry of counts) {
+    if (!best || entry[1] > best[1] || (entry[1] === best[1] && entry[0] < best[0])) best = entry;
+  }
+  return best?.[0];
+}
+
+/** #1585: the active embedding space when it has vectors here, else the most common one. */
+function defaultIndexSpace(rows: ReadonlyArray<{ space_id: string | null }>): string | undefined {
+  const active = getActiveEmbeddingSpaceIdentity()?.spaceId;
+  if (active && rows.some((row) => row.space_id === active)) return active;
+  return mostCommonSpace(rows);
+}
 
 /**
  * Largest kernel image @ruvector/rvf-node accepts. One byte more and
@@ -248,7 +284,7 @@ function isPidAlive(pid: number): boolean {
 
 /** Export brain state to a single `.rvf` file with vector embeddings + kernel. */
 export function exportBrainToRvf(
-  db: Database.Database,
+  db: SqliteDatabase,
   options: RvfBrainExportOptions,
   sourceDbLabel = 'memory.db'
 ): RvfBrainManifest {
@@ -378,6 +414,8 @@ export function exportBrainToRvf(
   try {
     // --- Ingest vector embeddings into HNSW ---
     let embeddingCount = 0;
+    let embeddingSpaceId: string | undefined;
+    let embeddingsLeftOutOfIndex = 0;
     const embeddingEntries: RvfIngestEntry[] = [];
 
     if (tableExists(db, 'qe_pattern_embeddings')) {
@@ -387,18 +425,22 @@ export function exportBrainToRvf(
         `SELECT pattern_id, embedding, dimension, ${hasSpaceId ? 'space_id' : 'NULL'} AS space_id
            FROM qe_pattern_embeddings`
       ).all() as Array<{ pattern_id: string; embedding: Buffer; dimension: number; space_id: string | null }>;
-      for (const row of rows) {
-        // Legacy vectors without executable provenance remain in the embedded
-        // SQLite kernel for re-embedding, but must never enter the portable ANN
-        // index where their space would be indistinguishable from query vectors.
-        if (row.embedding && row.dimension === dimension && row.space_id) {
-          embeddingEntries.push({
-            id: `pe:${row.pattern_id}`,
-            vector: new Float32Array(row.embedding.buffer, row.embedding.byteOffset, dimension),
-            metadata: { tableName: 'qe_pattern_embeddings', spaceId: row.space_id },
-          });
-        }
+      // Legacy vectors without executable provenance remain in the embedded
+      // SQLite kernel for re-embedding, but must never enter the portable ANN
+      // index where their space would be indistinguishable from query vectors.
+      // #1585: nor may two labelled spaces share the index, so one space is
+      // indexed and the others stay in the kernel only.
+      const indexable = rows.filter((row) => row.embedding && row.dimension === dimension && row.space_id);
+      embeddingSpaceId = options.embeddingSpaceId ?? defaultIndexSpace(indexable);
+      for (const row of indexable) {
+        if (row.space_id !== embeddingSpaceId) continue;
+        embeddingEntries.push({
+          id: `pe:${row.pattern_id}`,
+          vector: new Float32Array(row.embedding.buffer, row.embedding.byteOffset, dimension),
+          metadata: { tableName: 'qe_pattern_embeddings', spaceId: row.space_id },
+        });
       }
+      embeddingsLeftOutOfIndex = rows.length;
     }
 
     // captured_experiences and sona_patterns are still included in the kernel
@@ -411,6 +453,8 @@ export function exportBrainToRvf(
       const result = rvf.ingest(embeddingEntries);
       embeddingCount = result.accepted;
     }
+    // Vectors the index rejected are left out too.
+    embeddingsLeftOutOfIndex -= embeddingCount;
 
     // --- Embed full brain data as kernel ---
     rvf.embedKernel(kernelBuffer);
@@ -441,6 +485,8 @@ export function exportBrainToRvf(
         totalRecords,
         tableCounts,
         ...(Object.keys(skippedCacheRows).length > 0 ? { skippedCacheRows } : {}),
+        ...(embeddingSpaceId ? { embeddingSpaceId } : {}),
+        ...(embeddingsLeftOutOfIndex > 0 ? { embeddingsLeftOutOfIndex } : {}),
       },
       domains,
       checksum,
@@ -587,7 +633,7 @@ const LEGACY_FIELD_MAP: Record<string, string> = {
 
 /** Import brain state from a `.rvf` file into a SQLite database. */
 export function importBrainFromRvf(
-  db: Database.Database,
+  db: SqliteDatabase,
   rvfPath: string,
   options: RvfBrainImportOptions
 ): RvfBrainImportResult {
@@ -653,8 +699,12 @@ export function importBrainFromRvf(
       }
     }
 
+    // #1643/#1620: ignored keys and cleaned pattern text, for the result.
+    let guard = new ImportGuardReport();
+
     // Wrap entire import in a transaction for atomicity (Risk #3 from plan)
     const importAll = () => {
+      guard = new ImportGuardReport();
       const patternIds = new Map<string, string>();
       const patternWinners = new Map<string, string | null>();
       let sourceWitnessRows = 0;
@@ -696,6 +746,7 @@ export function importBrainFromRvf(
           imported += result.imported;
           skipped += result.skipped;
           conflicts += result.conflicts;
+          guard.record(config.tableName, result.ignoredColumns, result.cleanedText);
         }
       }
       appendBrainImportWitness(db, {
@@ -713,7 +764,7 @@ export function importBrainFromRvf(
     // Compact after conflict resolution (best-effort)
     if (!options.dryRun && conflicts > 0) { try { rvf.compact(); } catch { /* best-effort */ } }
 
-    return { imported, skipped, conflicts, embeddingsRestored };
+    return { imported, skipped, conflicts, embeddingsRestored, ...guard.summary() };
   } finally {
     rvf.close();
   }

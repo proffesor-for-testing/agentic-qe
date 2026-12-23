@@ -20,6 +20,7 @@
 
 skill: localization-testing
 version: 1.0.0
+canary: "aqe-eval-canary:30c2346a-b282-44a2-bab9-7a7f19a40574"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Comprehensive evaluation suite for the localization-testing skill.
   Tests translation coverage metrics, locale-specific formatting validation,

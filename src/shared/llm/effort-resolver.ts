@@ -17,6 +17,7 @@
 
 import { readFileSync } from 'fs';
 import * as path from 'path';
+import { findProjectRoot } from '../../kernel/project-root.js';
 
 /**
  * Anthropic effort levels for agentic reasoning.
@@ -131,10 +132,12 @@ export function resolveEffortLevel(options: ResolveEffortOptions = {}): EffortLe
     return envLevel;
   }
 
-  // 4. Fleet defaults YAML
+  // 4. Fleet defaults YAML, in the project root like the rest of the CLI's
+  // config: the advisor's npx fallback runs the CLI from a neutral temp dir
+  // with the project passed as AQE_PROJECT_ROOT (#1534, #1541).
   const yamlPath =
     options.fleetDefaultsPath ??
-    path.join(process.cwd(), 'config', 'fleet-defaults.yaml');
+    path.join(env.AQE_PROJECT_ROOT || findProjectRoot(), 'config', 'fleet-defaults.yaml');
 
   if (fleetDefaultCache === undefined) {
     fleetDefaultCache = loadFleetDefaultSync(yamlPath);

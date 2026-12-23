@@ -1,6 +1,6 @@
 /**
  * Test: PlatformConfigGenerator
- * Tests config generation, behavioral rules, and platform registry for all 8 platforms.
+ * Tests config generation, behavioral rules, and platform registry for all 9 platforms.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -72,8 +72,17 @@ describe('PlatformConfigGenerator', () => {
       expect(config.content).toContain('agentic-qe');
     });
 
+    it('antigravity config returns JSON with mcpServers inside workspace plugin', () => {
+      const config = generator.generateMcpConfig('antigravity');
+      expect(config.format).toBe('json');
+      expect(config.path).toBe('.agents/plugins/agentic-qe/mcp_config.json');
+      const parsed = JSON.parse(config.content);
+      expect(parsed).toHaveProperty('mcpServers');
+      expect(parsed.mcpServers).toHaveProperty('agentic-qe');
+    });
+
     it('all JSON configs include agentic-qe server entry', () => {
-      const jsonPlatforms: PlatformId[] = ['copilot', 'cursor', 'cline', 'kilocode', 'roocode', 'windsurf'];
+      const jsonPlatforms: PlatformId[] = ['copilot', 'cursor', 'cline', 'kilocode', 'roocode', 'windsurf', 'antigravity'];
       for (const id of jsonPlatforms) {
         const config = generator.generateMcpConfig(id);
         const parsed = JSON.parse(config.content);
@@ -108,7 +117,7 @@ describe('PlatformConfigGenerator', () => {
     });
 
     it('non-copilot platforms keep agentic-qe@latest and carry no version stamp', () => {
-      const others: PlatformId[] = ['cursor', 'cline', 'kilocode', 'roocode', 'codex', 'windsurf', 'continuedev'];
+      const others: PlatformId[] = ['cursor', 'cline', 'kilocode', 'roocode', 'codex', 'windsurf', 'continuedev', 'antigravity'];
       for (const id of others) {
         const content = generator.generateMcpConfig(id).content;
         expect(content).toContain('agentic-qe@latest');
@@ -117,7 +126,7 @@ describe('PlatformConfigGenerator', () => {
     });
 
     it('config paths match platform registry', () => {
-      const platforms: PlatformId[] = ['copilot', 'cursor', 'cline', 'kilocode', 'roocode', 'codex', 'windsurf', 'continuedev'];
+      const platforms: PlatformId[] = ['copilot', 'cursor', 'cline', 'kilocode', 'roocode', 'codex', 'windsurf', 'continuedev', 'antigravity'];
       for (const id of platforms) {
         const config = generator.generateMcpConfig(id);
         expect(config.path).toBe(PLATFORM_REGISTRY[id].configPath);
@@ -126,7 +135,7 @@ describe('PlatformConfigGenerator', () => {
   });
 
   describe('database-free mode (#533)', () => {
-    const ALL: PlatformId[] = ['copilot', 'cursor', 'cline', 'kilocode', 'roocode', 'codex', 'windsurf', 'continuedev'];
+    const ALL: PlatformId[] = ['copilot', 'cursor', 'cline', 'kilocode', 'roocode', 'codex', 'windsurf', 'continuedev', 'antigravity'];
 
     it('default (persistent) configs keep AQE_MEMORY_PATH and no AQE_MEMORY_BACKEND', () => {
       for (const id of ALL) {
@@ -205,9 +214,9 @@ describe('PlatformConfigGenerator', () => {
   });
 
   describe('getAllPlatformIds()', () => {
-    it('returns all 8 platform IDs', () => {
+    it('returns all 9 platform IDs', () => {
       const ids = generator.getAllPlatformIds();
-      expect(ids).toHaveLength(8);
+      expect(ids).toHaveLength(9);
       expect(ids).toContain('copilot');
       expect(ids).toContain('cursor');
       expect(ids).toContain('cline');
@@ -216,6 +225,7 @@ describe('PlatformConfigGenerator', () => {
       expect(ids).toContain('codex');
       expect(ids).toContain('windsurf');
       expect(ids).toContain('continuedev');
+      expect(ids).toContain('antigravity');
     });
   });
 

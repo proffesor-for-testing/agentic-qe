@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentic-qe.dev/schemas/skill-command-eval.json",
+  "title": "AQE Skill Command-Mode Evaluation Suite Schema",
+  "description": "Schema for command-mode eval suites run by src/validation/command-eval-runner.ts (for example qe-browser, qe-court). A suite is command-mode when its first test case has input.command. Each case runs a shell command and asserts on its exit code and JSON stdout; no model output is graded. LLM-graded suites use skill-eval.schema.json.",
+  "type": "object",
+  "required": ["skill", "version", "test_cases"],
+  "properties": {
+    "skill": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*$",
+      "description": "Skill name being evaluated (must match .claude/skills/{skill}/SKILL.md)"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "description": "Evaluation suite version (semver)"
+    },
+    "canary": {
+      "type": "string",
+      "pattern": "^aqe-eval-canary:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "description": "Per-suite canary (#1548, eval plan A21); same rules as in skill-eval.schema.json."
+    },
+    "status": {
+      "type": "string",
+      "enum": ["design-spec", "active", "deprecated"],
+      "description": "Suite lifecycle status"
+    },
+    "description": {
+      "type": "string",
+      "description": "What the suite covers"
+    },
+    "test_cases": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/test_case" },
+      "description": "Command cases; every case must have input.command"
+    },
+    "validation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "required_pass_rate": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.9,
+          "description": "Minimum share of cases that must pass"
+        },
+        "critical_must_pass": {
+          "type": "boolean",
+          "default": true,
+          "description": "Every critical-priority case must pass"
+        },
+        "notes": {
+          "type": "string",
+          "description": "Assumptions about the environment the suite runs in"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "test_case": {
+      "type": "object",
+      "required": ["id", "input", "expected"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]*$",
+          "description": "Case id, unique within the suite"
+        },
+        "description": { "type": "string" },
+        "category": { "type": "string" },
+        "priority": {
+          "type": "string",
+          "enum": ["critical", "high", "medium", "low"],
+          "description": "Case priority"
+        },
+        "input": {
+          "type": "object",
+          "required": ["command"],
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Shell command whose exit code and stdout are asserted"
+            },
+            "setup": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 },
+              "description": "Commands run in order before input.command; any non-zero exit fails the case"
+            }
+          }
+        },
+        "expected": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": false,
+          "properties": {
+            "exit_code": {
+              "type": "integer",
+              "description": "Exact process exit code"
+            },
+            "json_fields": {
+              "type": "object",
+              "minProperties": 1,
+              "propertyNames": { "pattern": "^\\." },
+              "description": "Dotted JSONPath (starting with '.') to expected value, compared by deep equality against parsed stdout"
+            },
+            "severity_at_least": {
+              "type": "string",
+              "enum": ["none", "low", "medium", "high", "critical"],
+              "description": "Lower bound on .output.checkInjection.severity"
+            },
+            "candidate_count_at_least": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Lower bound on .output.intentScore.candidateCount"
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,89 @@
+{
+  "tool": "qe/tests/load",
+  "definition": {
+    "description": "Run agent load tests to validate fleet scalability. Supports light, medium, and heavy workload profiles. Uses mock agents by default (safe); set mockMode=false to test with real fleet agents (requires fleet_init). Reports bottlenecks and pass/fail criteria.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "targetAgents": {
+          "type": "number",
+          "description": "Target number of concurrent agents to simulate",
+          "default": 10
+        },
+        "profile": {
+          "type": "string",
+          "description": "Workload profile: light, medium, or heavy",
+          "enum": [
+            "light",
+            "medium",
+            "heavy"
+          ],
+          "default": "medium"
+        },
+        "durationMs": {
+          "type": "number",
+          "description": "Test duration in milliseconds",
+          "default": 30000
+        },
+        "mockMode": {
+          "type": "boolean",
+          "description": "Use mock agents (true, default) or real fleet agents (false, requires fleet_init)",
+          "default": true
+        }
+      }
+    }
+  },
+  "cases": {
+    "too-short": {
+      "request": {
+        "name": "qe/tests/load",
+        "arguments": {
+          "mockMode": true,
+          "durationMs": 100,
+          "targetAgents": 1
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Validation failed: durationMs must be >= 5000",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "test-execution",
+            "toolName": "qe/tests/load",
+            "dataSource": "real"
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "qe/tests/load",
+        "arguments": {
+          "targetAgents": "not-a-number"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Validation failed: targetAgents must be of type number, got string",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "test-execution",
+            "toolName": "qe/tests/load",
+            "dataSource": "real"
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

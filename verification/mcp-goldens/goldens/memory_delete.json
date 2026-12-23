@@ -1,0 +1,64 @@
+{
+  "tool": "memory_delete",
+  "definition": {
+    "description": "Delete a memory entry by key. Example: memory_delete({ key: \"temp-data\", namespace: \"scratch\" })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "Memory key"
+        },
+        "namespace": {
+          "type": "string",
+          "description": "Memory namespace",
+          "default": "default"
+        }
+      },
+      "required": [
+        "key"
+      ]
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "memory_delete",
+        "arguments": {
+          "key": "missing-key",
+          "namespace": "golden"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "deleted": false,
+            "key": "missing-key",
+            "namespace": "golden"
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "memory_delete",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "deleted": false,
+            "namespace": "default"
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

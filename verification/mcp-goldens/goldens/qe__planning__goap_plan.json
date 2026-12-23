@@ -1,0 +1,75 @@
+{
+  "tool": "qe/planning/goap_plan",
+  "definition": {
+    "description": "Find optimal action plan to achieve a QE goal using A* search. Supports named goals (e.g., \"achieve-90-percent-coverage\") or custom goal conditions.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "goal": {
+          "type": "string",
+          "description": "Goal name (e.g., \"achieve-90-percent-coverage\") or custom goal conditions as JSON object"
+        },
+        "currentState": {
+          "type": "object",
+          "description": "Current world state (auto-detected if not provided). Contains coverage, quality, fleet, resources, context, and patterns."
+        },
+        "constraints": {
+          "type": "object",
+          "description": "Plan constraints"
+        }
+      },
+      "required": [
+        "goal"
+      ]
+    }
+  },
+  "cases": {
+    "unknown-goal": {
+      "request": {
+        "name": "qe/planning/goap_plan",
+        "arguments": {
+          "goal": "improve coverage"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Unknown goal: improve coverage. Available goals: code-quality-excellent, security-compliant, performance-validated, full-test-suite, accessibility-compliant, achieve-90-percent-coverage, all-tests-passing, deployment-ready",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "coordination",
+            "toolName": "qe/planning/goap_plan",
+            "dataSource": "real"
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "qe/planning/goap_plan",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Validation failed: Missing required field: goal",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "coordination",
+            "toolName": "qe/planning/goap_plan",
+            "dataSource": "real"
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

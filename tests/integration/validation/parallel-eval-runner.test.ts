@@ -154,6 +154,7 @@ const TEST_EVAL_SUITE: EvalSuite = {
 class TimedMockExecutor implements LLMExecutor {
   public executionTimes: number[] = [];
   public callCount = 0;
+  public prompts: string[] = [];
   private delayMs: number;
 
   constructor(delayMs = 100) {
@@ -167,6 +168,7 @@ class TimedMockExecutor implements LLMExecutor {
   ): Promise<{ output: string; tokensUsed: number; durationMs: number }> {
     const start = Date.now();
     this.callCount++;
+    this.prompts.push(prompt);
 
     // Simulate LLM response time
     await new Promise((resolve) => setTimeout(resolve, this.delayMs));
@@ -209,6 +211,7 @@ class TimedMockExecutor implements LLMExecutor {
   reset(): void {
     this.executionTimes = [];
     this.callCount = 0;
+    this.prompts = [];
   }
 }
 
@@ -283,6 +286,11 @@ describe('ParallelEvalRunner Integration Tests', () => {
       path.join(skillDir, 'test-skill.yaml'),
       yaml.stringify(TEST_EVAL_SUITE)
     );
+    // #1547: the runner sends the skill's SKILL.md, so the fixture needs one
+    fs.writeFileSync(
+      path.join(testDir, 'test-skill', 'SKILL.md'),
+      '---\nname: test-skill\n---\n# Test skill\nCheck images for alt text and text for contrast.\n'
+    );
 
     // Initialize reasoning bank with test database
     reasoningBank = await createRealQEReasoningBank({
@@ -339,6 +347,12 @@ describe('ParallelEvalRunner Integration Tests', () => {
       'claude-sonnet-4-6'
     );
     const sequentialDuration = Date.now() - sequentialStart;
+
+    // #1547: every prompt carries the skill's SKILL.md body, not a generic prompt
+    expect(executor.prompts).toHaveLength(TEST_EVAL_SUITE.test_cases.length);
+    for (const prompt of executor.prompts) {
+      expect(prompt).toContain('# Test skill\nCheck images for alt text and text for contrast.');
+    }
 
     // Reset executor
     executor.reset();
@@ -547,6 +561,10 @@ describe('ParallelEvalRunner Integration Tests', () => {
         skill: 'test-skill-2',
         test_cases: TEST_EVAL_SUITE.test_cases.slice(0, 3), // Only 3 tests
       })
+    );
+    fs.writeFileSync(
+      path.join(testDir, 'test-skill-2', 'SKILL.md'),
+      '---\nname: test-skill-2\n---\n# Test skill 2\n'
     );
 
     const executor = new TimedMockExecutor(30);

@@ -10,6 +10,8 @@ import * as path from 'node:path';
 import { CoverageContextSource } from '../../../src/context/sources/coverage-source.js';
 
 const fifoSupported = process.platform !== 'win32';
+/** Opens the FIFO named by argv[1] for writing after 6 s. No shell: the path is data. */
+const DELAYED_FIFO_WRITER = "setTimeout(() => require('node:fs').openSync(process.argv[1], 'w'), 6000)";
 
 const summary = (marker: string, pct: number) => JSON.stringify({
   total: { lines: { pct }, branches: { pct }, functions: { pct } },
@@ -78,7 +80,7 @@ describe('CoverageContextSource (#1337)', () => {
     // A writer that opens the FIFO after a delay: a blocking open would wait
     // for it, so the elapsed time tells a refused read from a blocked one
     // (and the suite cannot hang if the read does block).
-    const writer = spawn('sh', ['-c', 'sleep 6; exec 3>"$0"', reportPath()], { stdio: 'ignore' });
+    const writer = spawn(process.execPath, ['-e', DELAYED_FIFO_WRITER, reportPath()], { stdio: 'ignore' });
     try {
       const started = Date.now();
       const fragments = await gather();
@@ -93,7 +95,7 @@ describe('CoverageContextSource (#1337)', () => {
     const fifo = path.join(outside, 'fifo');
     execFileSync('mkfifo', [fifo]);
     fs.symlinkSync(fifo, reportPath());
-    const writer = spawn('sh', ['-c', 'sleep 6; exec 3>"$0"', fifo], { stdio: 'ignore' });
+    const writer = spawn(process.execPath, ['-e', DELAYED_FIFO_WRITER, fifo], { stdio: 'ignore' });
     try {
       const started = Date.now();
       expect(await gather()).toEqual([]);

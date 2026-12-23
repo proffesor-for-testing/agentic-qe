@@ -13,6 +13,7 @@ import { safeJsonParse } from '../../../shared/safe-json.js';
 import { committedPendingIndexPatternId } from '../../../learning/pattern-mutation-error.js';
 import { formatLearningOutcomes, formatPatternSuccessRate } from '../../../learning/usage-outcome.js';
 import { redactEndpoint } from '../../../learning/embedder-endpoint-client.js';
+import { requireInitializedProject } from '../../helpers/require-initialized.js';
 import {
   getHooksSystem,
   printJson,
@@ -86,6 +87,8 @@ export function registerStatsHooks(hooks: Command): void {
     .description('Display hooks system statistics')
     .option('--json', 'Output as JSON')
     .action(async (options) => {
+      // #1498: opening the hooks system creates a store; stats only read one.
+      if (!requireInitializedProject({ json: options.json })) return;
       try {
         const { reasoningBank } = await getHooksSystem();
         const stats = await reasoningBank.getStats();
@@ -138,6 +141,7 @@ export function registerStatsHooks(hooks: Command): void {
     .description('List all registered QE hook events')
     .option('--json', 'Output as JSON')
     .action(async (options) => {
+      if (!requireInitializedProject({ json: options.json })) return;
       try {
         const { hookRegistry } = await getHooksSystem();
         const events = hookRegistry.getRegisteredEvents();
@@ -310,6 +314,7 @@ export function registerStatsHooks(hooks: Command): void {
     .option('-d, --domain <domain>', 'Filter by domain')
     .option('--json', 'Output as JSON')
     .action(async (options) => {
+      if (!requireInitializedProject({ json: options.json })) return;
       try {
         const { reasoningBank } = await getHooksSystem();
 

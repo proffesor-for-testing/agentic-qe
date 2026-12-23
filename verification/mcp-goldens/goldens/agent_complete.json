@@ -1,0 +1,59 @@
+{
+  "tool": "agent_complete",
+  "definition": {
+    "description": "Trigger cross-phase hooks when an agent completes (auto-stores relevant signals)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agentName": {
+          "type": "string",
+          "description": "Name of the completed agent"
+        },
+        "result": {
+          "type": "object",
+          "description": "Agent result data"
+        }
+      },
+      "required": [
+        "agentName",
+        "result"
+      ]
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "agent_complete",
+        "arguments": {
+          "agentName": "qe-golden",
+          "result": {}
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "hooksExecuted": 1,
+          "signalsStored": 0
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "agent_complete",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "hooksExecuted": 1,
+          "signalsStored": 0
+        }
+      }
+    }
+  },
+  "cli": {}
+}

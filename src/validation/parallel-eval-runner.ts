@@ -21,7 +21,14 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as yaml from 'yaml';
 import { toErrorMessage } from '../shared/error-utils.js';
+import type { LLMResponse } from '../shared/llm/interfaces.js';
 import { secureRandomInt, secureRandomFloat } from '../shared/utils/crypto-random.js';
+import {
+  DEFAULT_SKILL_PROMPT_MAX_CHARS,
+  buildSkillEvalPrompt,
+  loadSkillPromptBody,
+  type SkillPromptBody,
+} from './skill-eval-prompt.js';
 import {
   SkillValidationLearner,
   TestCaseResult,
@@ -121,6 +128,9 @@ export interface ParallelEvalConfig {
 
   /** Progress reporting interval in milliseconds */
   progressIntervalMs: number;
+
+  /** Combined cap on SKILL.md + referenced-file characters in each eval prompt (#1547) */
+  maxSkillPromptChars?: number;
 }
 
 /**
@@ -133,20 +143,27 @@ export const DEFAULT_PARALLEL_EVAL_CONFIG: ParallelEvalConfig = {
   timeout: DEFAULT_TEST_TIMEOUT_MS,
   skillsDir: DEFAULT_SKILLS_DIR,
   progressIntervalMs: DEFAULT_PROGRESS_INTERVAL_MS,
+  maxSkillPromptChars: DEFAULT_SKILL_PROMPT_MAX_CHARS,
 };
 
 /**
  * Test case input structure from eval YAML
  */
 export interface EvalTestCaseInput {
-  code: string;
-  context: {
+  code?: string;
+  prompt?: string;
+  file_path?: string;
+  url?: string;
+  context?: {
     language?: string;
     wcagLevel?: string;
     description?: string;
     environment?: string;
     options?: Record<string, unknown>;
+    [key: string]: unknown;
   };
+  /** Any other input key (html, findings, scenario, ...) is rendered into the prompt too (#1547). */
+  [key: string]: unknown;
 }
 
 /**
@@ -188,6 +205,11 @@ export interface EvalTestCase {
   input: EvalTestCaseInput;
   expected_output: EvalTestCaseExpectedOutput;
   validation?: EvalTestCaseValidation;
+  /**
+   * Optional per-case prompt layout (#1547). Must include {{skill_body}}.
+   * See PROMPT_TEMPLATE_PLACEHOLDERS in skill-eval-prompt.ts.
+   */
+  prompt_template?: string;
 }
 
 /**
@@ -255,6 +277,12 @@ export interface TestCaseTask {
 
   /** Index within the batch */
   indexInBatch: number;
+
+  /** SKILL.md content sent with the case (#1547) */
+  skillPrompt: SkillPromptBody;
+
+  /** Eval suite version, for the run record (#1549) */
+  suiteVersion?: string;
 }
 
 /**
@@ -351,8 +379,35 @@ export interface LLMExecutor {
     output: string;
     tokensUsed: number;
     durationMs: number;
+    /** Full provider response, when the executor has one (#1549 run record). */
+    response?: LLMResponse;
   }>;
 }
+
+/** One grading check and its outcome (#1549 run record). */
+export interface EvalCheckResult {
+  kind: 'must_contain' | 'must_not_contain' | 'must_match_regex' | 'keyword_match_rate' | 'reasoning_quality';
+  target: string;
+  passed: boolean;
+}
+
+/**
+ * Everything about one attempt at one case, handed to trial listeners
+ * (#1549). `execution`/`verdict` are absent when the executor threw.
+ */
+export interface EvalTrialEvent {
+  task: TestCaseTask;
+  /** 0 for the first attempt, 1 for the retry. */
+  trialIndex: number;
+  prompt: string;
+  startedAt: Date;
+  durationMs: number;
+  execution?: Awaited<ReturnType<LLMExecutor['execute']>>;
+  verdict?: { passed: boolean; reasoningQuality: number; checks: EvalCheckResult[]; error?: string };
+  error?: string;
+}
+
+export type EvalTrialListener = (event: EvalTrialEvent) => void;
 
 /**
  * Mock LLM executor for testing
@@ -420,6 +475,8 @@ class EvalWorker {
   public tasksCompleted = 0;
   public tasksFailed = 0;
   public lastHeartbeat = Date.now();
+  /** Set by ParallelEvalRunner.onTrial (#1549). */
+  public trialListener?: EvalTrialListener;
 
   constructor(
     id: number,
@@ -489,11 +546,21 @@ class EvalWorker {
 
     // Build prompt from test case
     const prompt = this.buildPrompt(task);
+    const trialIndex = isRetry ? 1 : 0;
 
     // Execute via LLM
-    const response = await this.executor.execute(prompt, task.model, {
-      timeout: this.config.timeout,
-    });
+    let response: Awaited<ReturnType<LLMExecutor['execute']>>;
+    try {
+      response = await this.executor.execute(prompt, task.model, {
+        timeout: this.config.timeout,
+      });
+    } catch (error) {
+      this.emitTrial({
+        task, trialIndex, prompt, startedAt: new Date(startTime),
+        durationMs: Date.now() - startTime, error: toErrorMessage(error),
+      });
+      throw error;
+    }
 
     // Validate response against expected output
     const validation = this.validateResponse(
@@ -501,6 +568,17 @@ class EvalWorker {
       task.testCase.expected_output,
       task.testCase.validation
     );
+
+    this.emitTrial({
+      task, trialIndex, prompt, startedAt: new Date(startTime),
+      durationMs: Date.now() - startTime, execution: response,
+      verdict: {
+        passed: validation.passed,
+        reasoningQuality: validation.reasoningQuality,
+        checks: validation.checks,
+        error: validation.error,
+      },
+    });
 
     return {
       testId: task.testCaseId,
@@ -515,27 +593,21 @@ class EvalWorker {
     };
   }
 
+  /** Hand a trial to the listener; a listener failure never fails the eval. */
+  private emitTrial(event: EvalTrialEvent): void {
+    if (!this.trialListener) return;
+    try {
+      this.trialListener(event);
+    } catch (error) {
+      console.warn(`[eval] trial listener failed for ${event.task.testCaseId}: ${toErrorMessage(error)}`);
+    }
+  }
+
   /**
-   * Build LLM prompt from test case
+   * Build LLM prompt from the skill's SKILL.md and the test case (#1547)
    */
   private buildPrompt(task: TestCaseTask): string {
-    const { testCase } = task;
-    const context = testCase.input.context;
-
-    return `Analyze the following ${context.language || 'HTML'} code for accessibility issues.
-Context: ${context.description || testCase.description}
-WCAG Level: ${context.wcagLevel || 'AA'}
-
-Code:
-\`\`\`${context.language || 'html'}
-${testCase.input.code}
-\`\`\`
-
-Provide a detailed analysis including:
-1. All accessibility issues found
-2. WCAG success criteria violated
-3. Severity classification (critical/serious/moderate/minor)
-4. Remediation recommendations with code examples`;
+    return buildSkillEvalPrompt(task.skillPrompt, task.testCase);
   }
 
   /**
@@ -549,10 +621,12 @@ Provide a detailed analysis including:
     passed: boolean;
     foundPatterns: string[];
     reasoningQuality: number;
+    checks: EvalCheckResult[];
     error?: string;
   } {
     const foundPatterns: string[] = [];
     const errors: string[] = [];
+    const checks: EvalCheckResult[] = [];
 
     // Check must_contain patterns
     const mustContain = expected.must_contain || [];
@@ -560,7 +634,9 @@ Provide a detailed analysis including:
 
     for (const pattern of mustContain) {
       const regex = new RegExp(pattern, 'i');
-      if (regex.test(output)) {
+      const hit = regex.test(output);
+      checks.push({ kind: 'must_contain', target: pattern, passed: hit });
+      if (hit) {
         foundPatterns.push(pattern);
         matchedCount++;
       }
@@ -570,7 +646,9 @@ Provide a detailed analysis including:
     const mustNotContain = expected.must_not_contain || [];
     for (const pattern of mustNotContain) {
       const regex = new RegExp(pattern, 'i');
-      if (regex.test(output)) {
+      const hit = regex.test(output);
+      checks.push({ kind: 'must_not_contain', target: pattern, passed: !hit });
+      if (hit) {
         errors.push(`Output should not contain: ${pattern}`);
       }
     }
@@ -579,7 +657,9 @@ Provide a detailed analysis including:
     const regexPatterns = expected.must_match_regex || [];
     for (const pattern of regexPatterns) {
       const regex = new RegExp(pattern, 'i');
-      if (!regex.test(output)) {
+      const hit = regex.test(output);
+      checks.push({ kind: 'must_match_regex', target: pattern, passed: hit });
+      if (!hit) {
         errors.push(`Output should match regex: ${pattern}`);
       }
     }
@@ -594,6 +674,8 @@ Provide a detailed analysis including:
     const reasoningQuality = this.calculateReasoningQuality(output, validation);
     const minReasoningQuality = validation?.reasoning_quality_min ?? 0;
     const passedReasoning = reasoningQuality >= minReasoningQuality;
+    checks.push({ kind: 'keyword_match_rate', target: `>=${threshold}`, passed: passedKeywords });
+    checks.push({ kind: 'reasoning_quality', target: `>=${minReasoningQuality}`, passed: passedReasoning });
 
     // Determine overall pass
     const passed =
@@ -603,6 +685,7 @@ Provide a detailed analysis including:
       passed,
       foundPatterns,
       reasoningQuality,
+      checks,
       error: errors.length > 0 ? errors.join('; ') : undefined,
     };
   }
@@ -701,6 +784,15 @@ export class ParallelEvalRunner {
   }
 
   /**
+   * Receive every trial (prompt, response, verdict) as it finishes (#1549).
+   */
+  onTrial(listener: EvalTrialListener): void {
+    for (const worker of this.workers) {
+      worker.trialListener = listener;
+    }
+  }
+
+  /**
    * Run eval suite for a skill in parallel
    */
   async runEvalParallel(
@@ -715,8 +807,15 @@ export class ParallelEvalRunner {
       throw new Error(`Failed to load eval suite for skill: ${skill}`);
     }
 
+    // Load the skill itself: the eval measures SKILL.md, not a generic prompt
+    const skillPrompt = loadSkillPromptBody(
+      path.join(this.resolveSkillsDir(), skill),
+      skill,
+      this.config.maxSkillPromptChars ?? DEFAULT_SKILL_PROMPT_MAX_CHARS
+    );
+
     // Create test case tasks
-    const tasks = this.createTasks(suite, model);
+    const tasks = this.createTasks(suite, model, skillPrompt);
 
     // Partition tasks into batches
     const batches = this.partitionTestCases(tasks, this.config.batchSize);
@@ -855,10 +954,7 @@ export class ParallelEvalRunner {
    * Load eval suite from skill's evals/ directory
    */
   loadEvalSuite(skill: string): EvalSuite | null {
-    // If skillsDir is absolute, use it directly; otherwise join with cwd
-    const baseDir = path.isAbsolute(this.config.skillsDir)
-      ? this.config.skillsDir
-      : path.join(process.cwd(), this.config.skillsDir);
+    const baseDir = this.resolveSkillsDir();
 
     const evalPath = path.join(baseDir, skill, 'evals', `${skill}.yaml`);
 
@@ -879,9 +975,22 @@ export class ParallelEvalRunner {
   }
 
   /**
+   * Skills directory: absolute as given, otherwise relative to cwd
+   */
+  private resolveSkillsDir(): string {
+    return path.isAbsolute(this.config.skillsDir)
+      ? this.config.skillsDir
+      : path.join(process.cwd(), this.config.skillsDir);
+  }
+
+  /**
    * Create test case tasks from suite
    */
-  private createTasks(suite: EvalSuite, model: string): TestCaseTask[] {
+  private createTasks(
+    suite: EvalSuite,
+    model: string,
+    skillPrompt: SkillPromptBody
+  ): TestCaseTask[] {
     return suite.test_cases.map((testCase, index) => ({
       skillName: suite.skill,
       testCaseId: testCase.id,
@@ -889,6 +998,8 @@ export class ParallelEvalRunner {
       model,
       batchId: Math.floor(index / this.config.batchSize),
       indexInBatch: index % this.config.batchSize,
+      skillPrompt,
+      suiteVersion: suite.version === undefined ? undefined : String(suite.version),
     }));
   }
 

@@ -159,6 +159,14 @@ export interface ICodeIntelligenceCoordinator extends CodeIntelligenceAPI {
   indexForSearch(paths: string[]): Promise<SearchIndexSummary>;
 
   /**
+   * #1666: rebuild the code hypergraph (and its synthesized test coverage) from
+   * indexed files, as `index()` does. Indexing paths that only fill the
+   * knowledge graph (MCP code_index) call this so `code_impact` finds the same
+   * hypergraph candidates whichever entry point built the index.
+   */
+  rebuildHypergraph(paths: string[]): Promise<HypergraphRebuildSummary>;
+
+  /**
    * V3: Find untested functions using hypergraph analysis (GOAP Action 7)
    * Returns functions that have no test coverage based on the code knowledge graph.
    */
@@ -293,6 +301,14 @@ export interface SearchIndexSummary {
   warnings: string[];
 }
 
+/** #1666: what a hypergraph rebuild did. Never throws: the hypergraph is supplementary. */
+export interface HypergraphRebuildSummary {
+  /** 'disabled': no hypergraph engine; 'empty': no file yielded code to build from. */
+  status: 'rebuilt' | 'disabled' | 'empty' | 'failed';
+  files: number;
+  warnings: string[];
+}
+
 export class CodeIntelligenceCoordinator
   extends BaseDomainCoordinator<CoordinatorConfig, CodeIntelligenceWorkflowType>
   implements ICodeIntelligenceCoordinator
@@ -312,7 +328,7 @@ export class CodeIntelligenceCoordinator
 
   // V3: Hypergraph Engine for intelligent code analysis (GOAP Action 7)
   private hypergraph?: HypergraphEngine;
-  private hypergraphDb?: import('better-sqlite3').Database;
+  private hypergraphDb?: import('../../shared/sqlite-types.js').SqliteDatabase;
   /** False when hypergraphDb is the shared memory.db connection, which dispose() must not close. */
   private ownsHypergraphDb = true;
 
@@ -421,7 +437,7 @@ export class CodeIntelligenceCoordinator
       // a database locked by another process no longer freezes the event
       // loop for the busy_timeout. A custom hypergraphDbPath keeps its own.
       const { isUnqueuedFallback, queuedConnectionFor } = await import('../../shared/sqlite-write-queue.js');
-      const shared = inMemory ? undefined : queuedConnectionFor<import('better-sqlite3').Database>(dbPath);
+      const shared = inMemory ? undefined : queuedConnectionFor<import('../../shared/sqlite-types.js').SqliteDatabase>(dbPath);
       this.hypergraphDb = shared ?? openDatabase(dbPath);
       this.ownsHypergraphDb = !shared;
       if (!shared && !inMemory && isUnqueuedFallback(dbPath)) {
@@ -648,43 +664,8 @@ export class CodeIntelligenceCoordinator
         this.updateWorkflowProgress(workflowId, 85);
 
         // V3: Rebuild hypergraph from indexed files (keeps hypergraph in sync with KG)
-        if (this.config.enableHypergraph && this.hypergraph && indexedPaths.length > 0) {
-          try {
-            const codeIndexResult = await this.buildCodeIndexResultFromPaths(indexedPaths);
-            if (codeIndexResult.files.length > 0) {
-              await this.hypergraph.buildFromIndexResult(codeIndexResult);
-              logger.info(`Hypergraph rebuilt from ${codeIndexResult.files.length} indexed files`);
-
-              // Synthesize test-coverage shape so findUntestedFunctions /
-              // findImpactedTests have data to read. buildFromIndexResult
-              // only writes file/entity nodes, `contains` edges (Phase 2),
-              // and `imports` edges (Phase 3) — none of which match the
-              // `type='test'` + `type='covers'` filters those queries
-              // require. The synthesizer re-tags test-shaped file nodes
-              // and writes covers edges from each test file to the
-              // functions in the source files it imports. (Issue #439 /
-              // Jordi P220 follow-up.)
-              try {
-                const synth = await this.hypergraph.synthesizeTestCoverage();
-                if (synth.testsTagged > 0 || synth.coversCreated > 0) {
-                  logger.info(
-                    `Test coverage synthesized: tests_tagged=${synth.testsTagged} covers_created=${synth.coversCreated}`,
-                  );
-                }
-              } catch (synthError) {
-                // Non-fatal — hypergraph nodes/edges from buildFromIndexResult
-                // remain useful for module-dependency queries.
-                logger.warn(
-                  `Test coverage synthesis skipped: ${
-                    synthError instanceof Error ? synthError.message : synthError
-                  }`,
-                );
-              }
-            }
-          } catch (hgError) {
-            // Non-fatal: hypergraph is supplementary to the core indexing pipeline
-            logger.warn(`Hypergraph rebuild skipped: ${hgError instanceof Error ? hgError.message : hgError}`);
-          }
+        if (indexedPaths.length > 0) {
+          await this.rebuildHypergraph(indexedPaths);
         }
 
         this.updateWorkflowProgress(workflowId, 100);
@@ -1193,6 +1174,46 @@ export class CodeIntelligenceCoordinator
   // ============================================================================
   // Helper Methods
   // ============================================================================
+
+  /**
+   * #1666: rebuild the hypergraph from the given indexed files, then synthesize
+   * its test-coverage shape. Non-fatal: failures are logged and reported as
+   * warnings, since the hypergraph is supplementary to the core index.
+   */
+  async rebuildHypergraph(paths: string[]): Promise<HypergraphRebuildSummary> {
+    if (!this.config.enableHypergraph || !this.hypergraph) return { status: 'disabled', files: 0, warnings: [] };
+    try {
+      const codeIndexResult = await this.buildCodeIndexResultFromPaths(paths);
+      if (codeIndexResult.files.length === 0) return { status: 'empty', files: 0, warnings: [] };
+      await this.hypergraph.buildFromIndexResult(codeIndexResult);
+      logger.info(`Hypergraph rebuilt from ${codeIndexResult.files.length} indexed files`);
+      const files = codeIndexResult.files.length;
+
+      // Synthesize test-coverage shape so findUntestedFunctions /
+      // findImpactedTests have data to read. buildFromIndexResult only writes
+      // file/entity nodes, `contains` edges and `imports` edges, none of which
+      // match the `type='test'` + `type='covers'` filters those queries need.
+      // The synthesizer re-tags test-shaped file nodes and writes covers edges
+      // from each test file to the functions in the source files it imports.
+      // (Issue #439 / Jordi P220 follow-up.)
+      try {
+        const synth = await this.hypergraph.synthesizeTestCoverage();
+        if (synth.testsTagged > 0 || synth.coversCreated > 0) {
+          logger.info(`Test coverage synthesized: tests_tagged=${synth.testsTagged} covers_created=${synth.coversCreated}`);
+        }
+      } catch (synthError) {
+        // Non-fatal: the nodes/edges remain useful for module-dependency queries.
+        const message = `Test coverage synthesis skipped: ${toError(synthError).message}`;
+        logger.warn(message);
+        return { status: 'rebuilt', files, warnings: [message] };
+      }
+      return { status: 'rebuilt', files, warnings: [] };
+    } catch (hgError) {
+      const message = `Hypergraph rebuild skipped: ${toError(hgError).message}`;
+      logger.warn(message);
+      return { status: 'failed', files: 0, warnings: [message] };
+    }
+  }
 
   /**
    * #1230: makes every given file searchable, one file at a time (only one

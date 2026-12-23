@@ -1,0 +1,123 @@
+{
+  "tool": "qe/security/url-validate",
+  "definition": {
+    "description": "Validate URL security: checks for XSS/injection patterns, unsafe protocols, and scans URL query parameters for PII exposure (emails, SSNs, credit cards, API keys).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "URL to validate for security threats and PII exposure"
+        },
+        "enablePII": {
+          "type": "boolean",
+          "description": "Enable PII exposure scanning in URL and query parameters",
+          "default": true
+        }
+      },
+      "required": [
+        "url"
+      ]
+    }
+  },
+  "cases": {
+    "clean-url": {
+      "request": {
+        "name": "qe/security/url-validate",
+        "arguments": {
+          "url": "https://example.com/"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "url": "https://example.com/",
+            "urlSecurity": {
+              "valid": true,
+              "riskLevel": "none",
+              "issues": []
+            },
+            "piiExposure": {
+              "scanned": true,
+              "found": false,
+              "types": [],
+              "details": []
+            },
+            "summary": "URL passed all checks (security: clean, PII: none found)"
+          },
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "security-compliance",
+            "toolName": "qe/security/url-validate",
+            "dataSource": "real"
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "qe/security/url-validate",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Validation failed: Missing required field: url",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "security-compliance",
+            "toolName": "qe/security/url-validate",
+            "dataSource": "real"
+          }
+        }
+      }
+    }
+  },
+  "cli": {
+    "aqe-security-url-validate-json": {
+      "argv": [
+        "security",
+        "--url-validate",
+        "https://example.com/",
+        "-F",
+        "json"
+      ],
+      "exit": 0,
+      "fields": [
+        {
+          "cli": "urlSecurity",
+          "mcp": "data.urlSecurity",
+          "value": {
+            "valid": true,
+            "riskLevel": "none",
+            "issues": []
+          }
+        },
+        {
+          "cli": "piiExposure",
+          "mcp": "data.piiExposure",
+          "value": {
+            "scanned": true,
+            "found": false,
+            "types": [],
+            "details": []
+          }
+        },
+        {
+          "cli": "summary",
+          "mcp": "data.summary",
+          "value": "URL passed all checks (security: clean, PII: none found)"
+        }
+      ]
+    }
+  }
+}

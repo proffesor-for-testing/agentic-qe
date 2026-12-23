@@ -10,6 +10,7 @@ import {
   DreamScheduler,
   createDreamScheduler,
   DEFAULT_DREAM_SCHEDULER_CONFIG,
+  resetDreamSchedulerProcessGate,
   type DreamSchedulerDependencies,
   type TaskExperience,
 } from '../../../src/learning/dream/dream-scheduler';
@@ -161,6 +162,8 @@ describe('DreamScheduler', () => {
 
   beforeEach(() => {
     vi.useFakeTimers();
+    // #1581: the timed-dream gap is process-wide; tests start from scratch.
+    resetDreamSchedulerProcessGate();
     mockDreamEngine = createMockDreamEngine();
     mockEventBus = createMockEventBus();
     mockMemoryBackend = createMockMemoryBackend();

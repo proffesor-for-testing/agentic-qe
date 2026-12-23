@@ -1018,10 +1018,10 @@ export class QCSDRefinementPlugin {
         if (!storedReport) {
           return err(new Error('No refinement report found to store'));
         }
-        return this.persistLearningPattern(targetId, storedReport);
+        return await this.persistLearningPattern(targetId, storedReport);
       }
 
-      return this.persistLearningPattern(targetId, report);
+      return await this.persistLearningPattern(targetId, report);
     } catch (error) {
       return err(toError(error));
     }

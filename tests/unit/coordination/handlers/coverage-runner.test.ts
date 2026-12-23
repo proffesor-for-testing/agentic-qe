@@ -62,6 +62,19 @@ describe.skipIf(isWindows)('#995 review B1 — process-tree timeout', () => {
   let dir: string;
   const originalTmp = process.env.TMPDIR;
 
+  /**
+   * argv for `sh <script file> ...args`. Paths reach the script as "$1", never
+   * as shell source, and no `sh -c` goes through runProcessTree: CodeQL treats
+   * every argument array that reaches its spawn as shell input once one call
+   * passes `-c` (js/shell-command-injection-from-environment, alert 230).
+   */
+  let scripts = 0;
+  function shScript(script: string, ...args: string[]): string[] {
+    const file = path.join(dir, `script-${++scripts}.sh`);
+    fs.writeFileSync(file, script);
+    return [file, ...args];
+  }
+
   beforeEach(() => {
     dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'aqe-995-runner-')));
   });
@@ -75,7 +88,7 @@ describe.skipIf(isWindows)('#995 review B1 — process-tree timeout', () => {
   it('kills the whole process group on timeout, including grandchildren', async () => {
     const pidFile = path.join(dir, 'grandchild.pid');
     const result = await runProcessTree(
-      'sh', ['-c', `sleep 300 & echo $! > ${JSON.stringify(pidFile)}; sleep 300`],
+      'sh', shScript('sleep 300 & echo $! > "$1"; sleep 300\n', pidFile),
       { cwd: dir, timeoutMs: 300, graceMs: 500 }
     );
 
@@ -109,7 +122,7 @@ describe.skipIf(isWindows)('#995 review B1 — process-tree timeout', () => {
   it('keeps the FIRST error line when a long stack would push it out of the tail (NB-C)', async () => {
     const script = 'echo "[PARSE_ERROR] Unexpected token in vitest.config.ts:3:7" >&2; ' +
       'i=0; while [ $i -lt 200 ]; do echo "    at frame$i (/very/long/path/to/node_modules/vite/dist/chunk-$i.js:1:1)" >&2; i=$((i+1)); done; exit 1';
-    const result = await runProcessTree('sh', ['-c', script], { cwd: dir, timeoutMs: 10000 });
+    const result = await runProcessTree('sh', shScript(script), { cwd: dir, timeoutMs: 10000 });
 
     expect(result.exitCode).toBe(1);
     expect(result.stderrTail).toMatch(/^\[PARSE_ERROR\] Unexpected token in vitest\.config\.ts:3:7/);
@@ -118,12 +131,12 @@ describe.skipIf(isWindows)('#995 review B1 — process-tree timeout', () => {
   });
 
   it('captures the tail of stderr from a crashing runner', async () => {
-    const result = await runProcessTree('sh', ['-c', 'echo "Error: boom" >&2; exit 3'], { cwd: dir, timeoutMs: 5000 });
+    const result = await runProcessTree('sh', shScript('echo "Error: boom" >&2; exit 3\n'), { cwd: dir, timeoutMs: 5000 });
     expect(result).toMatchObject({ exitCode: 3, timedOut: false, stderrTail: 'Error: boom' });
   });
 
   it('reports a clean exit without timing out', async () => {
-    const result = await runProcessTree('sh', ['-c', 'exit 0'], { cwd: dir, timeoutMs: 5000 });
+    const result = await runProcessTree('sh', shScript('exit 0\n'), { cwd: dir, timeoutMs: 5000 });
     expect(result).toMatchObject({ exitCode: 0, timedOut: false, spawnError: false });
   });
 

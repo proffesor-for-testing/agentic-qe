@@ -71,6 +71,10 @@ import {
   createMemoryPattern,
   isMemoryWriteGateEnabled,
 } from '../governance/index.js';
+import { observedTrajectorySql, isLegacyHookDerivedPattern } from './hook-outcome-provenance.js';
+import { reconcileRvfWithSqlite, type RvfReconcileTarget } from './rvf-reconcile.js';
+import { getSharedRvfAdapter } from '../integrations/ruvector/shared-rvf-adapter.js';
+import { isRVFPatternStoreEnabled } from '../integrations/ruvector/feature-flags.js';
 
 // ============================================================================
 // Configuration
@@ -265,6 +269,12 @@ export class RealQEReasoningBank {
   private patternIdMap: Map<number, string> = new Map();
   private initialized = false;
   /**
+   * #1690: the project's RVF vector index (patterns.rvf), which the migration
+   * consistency check compares with SQLite. Null when this bank has its own
+   * private database, RVF is off or unavailable, or there is no embedder.
+   */
+  private rvfIndex: RvfReconcileTarget | null = null;
+  /**
    * #1022/#1187/#1204: whether the embedder works. While it does not, patterns
    * are stored text-only and searched by text; it is retried in the background.
    */
@@ -397,6 +407,8 @@ export class RealQEReasoningBank {
 
       // Load existing patterns into HNSW
       await this.loadPatternsIntoHNSW();
+
+      this.rvfIndex = this.resolveRvfIndex();
     }
 
     // Load foundational patterns ONLY if this is a brand-new database (no tables or genuinely empty).
@@ -416,6 +428,10 @@ export class RealQEReasoningBank {
         await this.loadFoundationalPatterns();
       }
     }
+
+    // #1690: vectors this bank stored before it wrote to RVF (the built-in
+    // seed patterns on every existing project) reach the index at next start.
+    this.reconcileRvfIndex();
 
     this.initialized = true;
     const initTime = performance.now() - startTime;
@@ -527,6 +543,69 @@ export class RealQEReasoningBank {
       logger.warn('Skipped invalid embeddings', { skipped, expectedDim });
     }
     logger.info('Loaded patterns into HNSW index', { count: loaded });
+  }
+
+  /**
+   * #1690: the shared patterns.rvf index, only when this bank writes the
+   * project's unified memory.db (the database the index mirrors). A private
+   * database (useUnified: false, e.g. tests) must never feed the project's
+   * index. AQE_RVF_MODE=sqlite-only, the in-memory backend and a disabled RVF
+   * pattern store all leave RVF untouched.
+   */
+  private resolveRvfIndex(): RvfReconcileTarget | null {
+    if (this.qeConfig.sqlite?.useUnified === false) return null;
+    if (process.env.AQE_RVF_MODE === 'sqlite-only') return null;
+    if (process.env.AQE_MEMORY_BACKEND === 'memory') return null;
+    try {
+      if (!isRVFPatternStoreEnabled()) return null;
+      const adapter = getSharedRvfAdapter();
+      const has = adapter?.has?.bind(adapter);
+      if (!adapter || !has) return null;
+      // Add-only view: this bank ingests missing vectors and never deletes.
+      return { ingest: (entries) => adapter.ingest(entries), has };
+    } catch (error) {
+      logger.debug('RVF index unavailable; patterns stay SQLite-only', { error: toErrorMessage(error) });
+      return null;
+    }
+  }
+
+  /**
+   * #1690: ingest one stored vector into the RVF index, after SQLite (the
+   * source of truth). Idempotent; an RVF failure never fails the store.
+   */
+  private indexVectorInRvf(patternId: string, embedding: number[] | undefined): void {
+    const index = this.rvfIndex;
+    if (!index || !embedding || embedding.length === 0) return;
+    if (!getActiveEmbeddingSpaceIdentity()?.spaceId) return;
+    try {
+      if (index.has?.(patternId)) return;
+      index.ingest([{ id: patternId, vector: new Float32Array(embedding) }]);
+    } catch (error) {
+      logger.warn('RVF index write failed (non-fatal; reconciled at next start)', {
+        patternId,
+        error: toErrorMessage(error),
+      });
+    }
+  }
+
+  /**
+   * #1690: ingest active-space SQLite vectors the RVF index lacks. Idempotent
+   * (ids already indexed are skipped) and capped by AQE_RVF_BACKFILL_LIMIT.
+   */
+  private reconcileRvfIndex(): void {
+    const index = this.rvfIndex;
+    const spaceId = getActiveEmbeddingSpaceIdentity()?.spaceId;
+    if (!index || !spaceId) return;
+    try {
+      const env = Number(process.env.AQE_RVF_BACKFILL_LIMIT);
+      const limit = Number.isFinite(env) && env > 0 ? Math.floor(env) : 1000;
+      const result = reconcileRvfWithSqlite(index, this.sqliteStore, spaceId, limit);
+      if (result.missing > 0) {
+        logger.info('Reconciled RVF index with SQLite vectors', { ...result });
+      }
+    } catch (error) {
+      logger.warn('RVF reconcile failed (non-fatal)', { error: toErrorMessage(error) });
+    }
   }
 
   /**
@@ -670,6 +749,9 @@ export class RealQEReasoningBank {
       // Store in SQLite (queued, #1283)
       await this.persist(() => this.sqliteStore.storePattern(pattern, embedding));
 
+      // #1690: dual-write the vector to the RVF index (SQLite first).
+      this.indexVectorInRvf(patternId, embedding);
+
       // Add to HNSW index
       if (this.hnswIndex && embedding) {
         const index = this.hnswIndex.getCurrentCount();
@@ -738,6 +820,8 @@ export class RealQEReasoningBank {
         if (options.minSimilarity !== undefined) continue;
         const pattern = this.sqliteStore.getPattern(lexical.id);
         if (!pattern || (options.domain && pattern.qeDomain !== options.domain)) continue;
+        // #1501: its stats are the hooks' constant successes
+        if (isLegacyHookDerivedPattern(pattern)) continue;
         patterns.push({ pattern, score: 0.5 * lexical.ftsScore * lexical.coverage,
           similarity: 0, matchType: 'lexical', canReuse: false });
       }
@@ -778,6 +862,10 @@ export class RealQEReasoningBank {
 
       const pattern = this.sqliteStore.getPattern(patternId);
       if (!pattern) continue;
+
+      // #1501: a pattern consolidated from legacy hook experiences ranks on
+      // the hooks' constant successes and carries no other content.
+      if (isLegacyHookDerivedPattern(pattern)) continue;
 
       // Filter by domain if specified
       if (options.domain && pattern.qeDomain !== options.domain) {
@@ -1386,11 +1474,12 @@ export class RealQEReasoningBank {
   }>> {
     const db = this.sqliteStore.getDb();
 
-    let sql = 'SELECT * FROM qe_trajectories';
+    // #1493: leave out post-task rows written from the hooks' constant success.
+    let sql = `SELECT * FROM qe_trajectories WHERE ${observedTrajectorySql(db)}`;
     const params: unknown[] = [];
 
     if (domain) {
-      sql += ' WHERE domain = ?';
+      sql += ' AND domain = ?';
       params.push(domain);
     }
 

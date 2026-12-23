@@ -60,6 +60,7 @@
 import { spawn, type ChildProcess } from 'child_process';
 import type { QESONAPattern } from './sona-wrapper.js';
 import { toErrorMessage } from '../../shared/error-utils.js';
+import { npmCliUnavailableError, shellFreeCommand } from '../../shared/npm-cli-invocation.js';
 import { LoggerFactory } from '../../logging/index.js';
 import { fetchWithResponseDeadline } from '../../shared/llm/providers/response-deadline.js';
 
@@ -270,6 +271,12 @@ export class RuVectorServerClient {
       args.push('--cors');
     }
 
+    // #1530: node + npx-cli.js on Windows (npx.cmd needs a shell); `npx` elsewhere.
+    const npx = shellFreeCommand('npx', args);
+    if (!npx) {
+      throw new Error(`Failed to start ruvector server: ${npmCliUnavailableError('npx').message}`);
+    }
+
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
         this.stopServer().catch(() => {});
@@ -277,7 +284,7 @@ export class RuVectorServerClient {
       }, this.config.startTimeout);
 
       try {
-        this.serverProcess = spawn('npx', args, {
+        this.serverProcess = spawn(npx[0], npx[1], {
           stdio: ['ignore', 'pipe', 'pipe'],
           detached: false,
           env: { ...process.env },

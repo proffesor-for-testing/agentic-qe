@@ -1,0 +1,101 @@
+{
+  "tool": "qe/coherence/consensus",
+  "definition": {
+    "description": "Verify multi-agent consensus mathematically using spectral analysis. Detects false consensus where agents appear to agree but have divergent beliefs.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "votes": {
+          "type": "array",
+          "description": "Array of agent votes to verify for consensus (at least 2). Each vote is an object { agentId: string, verdict: string | number | boolean, confidence: number 0-1, agentType?: string, reasoning?: string }.",
+          "items": {
+            "type": "object",
+            "description": "One agent vote",
+            "properties": {
+              "agentId": {
+                "type": "string",
+                "description": "Agent identifier",
+                "minLength": 1
+              },
+              "agentType": {
+                "type": "string",
+                "description": "Agent type (default: worker)"
+              },
+              "confidence": {
+                "type": "number",
+                "description": "Confidence in the verdict",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "reasoning": {
+                "type": "string",
+                "description": "Optional reasoning text"
+              }
+            },
+            "required": [
+              "agentId",
+              "confidence"
+            ]
+          }
+        },
+        "confidenceThreshold": {
+          "type": "number",
+          "description": "Minimum confidence threshold (0-1, default: 0.5)",
+          "default": 0.5
+        }
+      },
+      "required": [
+        "votes"
+      ]
+    }
+  },
+  "cases": {
+    "no-votes": {
+      "request": {
+        "name": "qe/coherence/consensus",
+        "arguments": {
+          "votes": []
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "At least one vote is required for consensus verification",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "learning-optimization",
+            "toolName": "qe/coherence/consensus",
+            "dataSource": "real"
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "qe/coherence/consensus",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Validation failed: Missing required field: votes",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "learning-optimization",
+            "toolName": "qe/coherence/consensus",
+            "dataSource": "real"
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

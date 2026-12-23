@@ -124,6 +124,7 @@ export {
   type DreamInsight as GeneratedInsight,
   type PatternTemplate,
   DEFAULT_INSIGHT_CONFIG,
+  withSafeInsightText,
 } from './insight-generator.js';
 
 // ============================================================================
@@ -163,6 +164,20 @@ export {
   type TaskExperience,
   DEFAULT_DREAM_SCHEDULER_CONFIG,
 } from './dream-scheduler.js';
+
+// ============================================================================
+// Operator policy (#1581)
+// ============================================================================
+
+export {
+  DreamExecutionDisabledError,
+  assertDreamExecutionAllowed,
+  isDreamExecutionDisabled,
+  isAutomaticDreamingEnabled,
+  resolveDreamSchedulerEnvOverrides,
+  type DreamEnv,
+  type DreamSchedulerEnvOverrides,
+} from './dream-policy.js';
 
 // ============================================================================
 // RVCOWBranchManager (ADR-069)

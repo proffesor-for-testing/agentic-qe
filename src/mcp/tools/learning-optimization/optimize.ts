@@ -18,6 +18,7 @@ import { LearningCoordinatorService } from '../../../domains/learning-optimizati
 import { MetricsOptimizerService } from '../../../domains/learning-optimization/services/metrics-optimizer.js';
 import { TransferSpecialistService } from '../../../domains/learning-optimization/services/transfer-specialist.js';
 import { toErrorMessage } from '../../../shared/error-utils.js';
+import { stripUnsafeText } from '../../../shared/security/untrusted-text.js';
 import {
   PatternContext,
   Strategy as DomainStrategy,
@@ -184,6 +185,25 @@ export interface Milestone {
   domain: DomainName;
 }
 
+/**
+ * #1621: a stored pattern as this tool returns it. The tool result reaches the
+ * model, and stored name/description text can come from an import or an older
+ * store, so control, bidirectional and invisible characters are removed and
+ * line breaks collapse to one space. The text is not shortened: the caller
+ * asked for these records, so their full text is returned.
+ */
+function toLearnedPatternResult(pattern: LearnedPattern): LearnedPattern {
+  return {
+    id: pattern.id,
+    type: pattern.type,
+    name: stripUnsafeText(pattern.name),
+    description: stripUnsafeText(pattern.description),
+    confidence: pattern.confidence,
+    usageCount: pattern.usageCount,
+    successRate: pattern.successRate,
+  };
+}
+
 // ============================================================================
 // Tool Implementation
 // ============================================================================
@@ -337,15 +357,7 @@ export class LearningOptimizeTool extends MCPToolBase<LearningOptimizeParams, Le
 
       // Convert mined patterns to result format
       for (const pattern of mineResult.value.patterns) {
-        newPatterns.push({
-          id: pattern.id,
-          type: pattern.type,
-          name: pattern.name,
-          description: pattern.description,
-          confidence: pattern.confidence,
-          usageCount: pattern.usageCount,
-          successRate: pattern.successRate,
-        });
+        newPatterns.push(toLearnedPatternResult(pattern));
       }
     }
 
@@ -390,15 +402,7 @@ export class LearningOptimizeTool extends MCPToolBase<LearningOptimizeParams, Le
       noPatternReason = learned.error.message;
     }
     const newPatterns: LearnedPattern[] = learned?.success
-      ? [{
-          id: learned.value.id,
-          type: learned.value.type,
-          name: learned.value.name,
-          description: learned.value.description,
-          confidence: learned.value.confidence,
-          usageCount: learned.value.usageCount,
-          successRate: learned.value.successRate,
-        }]
+      ? [toLearnedPatternResult(learned.value)]
       : [];
 
     this.markAsRealData();
@@ -667,15 +671,7 @@ export class LearningOptimizeTool extends MCPToolBase<LearningOptimizeParams, Le
     const stats = statsResult.value;
 
     // Convert top patterns to result format
-    const topPatterns: LearnedPattern[] = stats.topPatterns.map(p => ({
-      id: p.id,
-      type: p.type,
-      name: p.name,
-      description: p.description,
-      confidence: p.confidence,
-      usageCount: p.usageCount,
-      successRate: p.successRate,
-    }));
+    const topPatterns: LearnedPattern[] = stats.topPatterns.map(toLearnedPatternResult);
 
     const measured = stats.totalPatterns > 0;
     return {

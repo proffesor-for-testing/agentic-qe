@@ -1,0 +1,42 @@
+# agentic-qe-antigravity
+
+Native Google Antigravity plugin for the Agentic QE (AQE) v3 platform. Bundles 11 specialized QE agents (routed across `pro` and `flash` tiers), 9 core QE skills, QE behavioral rules, native Antigravity lifecycle hooks, and the `agentic-qe` MCP server pinned to the plugin version.
+
+Works across **Antigravity CLI (`agy`)**, **Antigravity 2.0**, and **Antigravity IDE**.
+
+## Install
+
+### Option 1: Install as a standalone Antigravity plugin
+
+```bash
+agy plugin install ./plugins/agentic-qe-antigravity
+```
+
+Or validate the bundle directly:
+
+```bash
+agy plugin validate ./plugins/agentic-qe-antigravity --strict
+```
+
+### Option 2: Workspace provisioning via `aqe init` (recommended for projects)
+
+```bash
+npx agentic-qe init --auto --with-antigravity
+# or
+npx agentic-qe platform setup antigravity
+npx agentic-qe platform verify antigravity
+```
+
+This creates a project-scoped Antigravity plugin under `.agents/plugins/agentic-qe/` that Antigravity automatically discovers when opening the workspace.
+
+## What's Included
+
+- **MCP Server (`mcp_config.json`)**: Starts `npx -y --allow-scripts=better-sqlite3,hnswlib-node agentic-qe@<version> mcp`.
+- **11 Specialized QE Agents (`agents/`)**: `qe-test-architect`, `qe-fleet-commander`, `qe-security-scanner`, `qe-chaos-engineer`, `qe-regression-analyzer`, `qe-requirements-validator` (`pro`), and `qe-coverage-specialist`, `qe-flaky-hunter`, `qe-performance-tester`, `qe-quality-gate`, `qe-tdd-specialist` (`flash`).
+- **9 Core QE Skills (`skills/`)**: `qe-test-generation`, `qe-coverage-analysis`, `qe-test-execution`, `qe-chaos-resilience`, `qe-quality-assessment`, `chaos-engineering-resilience`, `mutation-testing`, `risk-based-testing`, `tdd-london-chicago`.
+- **Behavioral Rules (`rules/AGENTS.md`)**: Always-on QE workflow guidance.
+- **Lifecycle Hooks (`hooks.json`)**: Native camelCase Antigravity hooks (`SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`, `Stop`) wired to the AQE hook runtime.
+
+## Versioning
+
+`scripts/sync-plugin-versions.cjs` keeps `plugin.json` and the `agentic-qe@<version>` pin in `mcp_config.json` synchronized with the root `package.json` version.

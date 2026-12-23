@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
 import { createServer as createTcpServer, type Server as TcpServer, type Socket } from 'node:net';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -71,9 +71,25 @@ function cleanEnv(directory: string): NodeJS.ProcessEnv {
   };
 }
 
-async function run(command: string, args: string[], directory: string, env: NodeJS.ProcessEnv) {
+/** Run a bash script file: its path is an argument to bash, never shell source. */
+function runScript(script: string, directory: string, env: NodeJS.ProcessEnv) {
+  return collect(() => spawn('/bin/bash', [script], { cwd: directory, env }));
+}
+
+/** Run a workflow step's `run:` body the way GitHub Actions does (`bash -e -c`). */
+function runStep(body: string, directory: string, env: NodeJS.ProcessEnv) {
+  return collect(() => spawn('/bin/bash', ['-e', '-c', body], { cwd: directory, env }));
+}
+
+/**
+ * Start a process, wait for it and collect its output. Script files and step
+ * bodies start from separate spawn calls: CodeQL treats every argument array
+ * reaching a spawn of bash as shell input once one of them passes `-c`
+ * (js/shell-command-injection-from-environment, alert 227).
+ */
+async function collect(start: () => ChildProcessWithoutNullStreams) {
   const started = Date.now();
-  const child = spawn(command, args, { cwd: directory, env });
+  const child = start();
   let stdout = '';
   let stderr = '';
   child.stdout.on('data', (data) => { stdout += data; });
@@ -206,7 +222,7 @@ async function silentRegistry() {
 async function runProbe(registryUrl: string, directory: string, env: Record<string, string> = {}) {
   const logs = join(directory, 'retained logs');
   const shim = npmShim(directory);
-  const result = await run('/bin/bash', [probe], directory, {
+  const result = await runScript(probe, directory, {
     ...cleanEnv(directory),
     PATH: `${shim.bin}:${process.env.PATH}`,
     AQE_TEST_NPM_ARGV: shim.log,
@@ -579,7 +595,7 @@ done
       corpus_setup: state(stage === 'corpus_setup' ? 'failure' : stage === 'probe' ? 'skipped' : 'success'),
       init: state(stage === 'init' ? 'failure' : 'skipped'),
     };
-    const result = await run('/bin/bash', ['-e', '-c', step!.run!], directory, {
+    const result = await runStep(step!.run!, directory, {
       ...cleanEnv(directory),
       PATH: `${directory}:${process.env.PATH}`,
       RUNNER_TEMP: directory,
@@ -631,7 +647,7 @@ done
       init: { outputs: {}, outcome: 'failure', conclusion: 'failure' },
       upload_canary: { outputs: {}, outcome: 'success', conclusion: 'success' },
     };
-    const result = await run('/bin/bash', ['-e', '-c', step.run!], directory, {
+    const result = await runStep(step.run!, directory, {
       ...cleanEnv(directory),
       PATH: `${directory}:${process.env.PATH}`,
       RUNNER_TEMP: directory,
@@ -657,7 +673,7 @@ done
     const gh = ghStub(directory);
     mkdirSync(join(directory, 'audit-logs'));
     writeFileSync(join(directory, 'audit-logs/audit.json'), JSON.stringify({ metadata: { vulnerabilities: { high: 2, critical: 1 } } }));
-    const result = await run('/bin/bash', ['-e', '-c', step.run!], directory, {
+    const result = await runStep(step.run!, directory, {
       ...cleanEnv(directory),
       PATH: `${directory}:${process.env.PATH}`,
       RUNNER_TEMP: directory,

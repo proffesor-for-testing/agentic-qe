@@ -14,10 +14,16 @@ import { ToolResult } from '../../types';
 import { KnowledgeGraphService } from '../../../domains/code-intelligence/services/knowledge-graph';
 import { SemanticAnalyzerService } from '../../../domains/code-intelligence/services/semantic-analyzer';
 import { ImpactAnalyzerService } from '../../../domains/code-intelligence/services/impact-analyzer';
+import type {
+  ImpactCoverageStatus,
+  TestCandidate,
+  TestDiscoveryStatus,
+} from '../../../domains/code-intelligence/interfaces';
 import * as fs from 'fs';
 import * as path from 'path';
 import { isAqeManagedDir } from '../../../shared/aqe-managed-dirs.js';
 import { toErrorMessage } from '../../../shared/error-utils.js';
+import { requirePayloadFiles } from '../../../shared/io/payload-path-guard.js';
 
 // ============================================================================
 // Types
@@ -66,9 +72,34 @@ export interface SearchHit {
 export interface ImpactResult {
   directImpact: ImpactedFile[];
   transitiveImpact: ImpactedFile[];
+  /** Candidate tests to run; not evidence that the change is covered (#1630). */
   impactedTests: string[];
   riskLevel: 'critical' | 'high' | 'medium' | 'low' | 'info';
   recommendations: string[];
+  /** #1630: why each candidate test was proposed. */
+  testCandidates?: TestCandidate[];
+  /** #1630: complete, partial, failed or skipped, so a failed lookup is not read as "no tests". */
+  testDiscovery?: TestDiscoveryStatus;
+  /** #1630: coverage of the change, separate from the candidate list. */
+  coverage?: ImpactCoverageStatus;
+}
+
+const UNKNOWN_IMPACT_COVERAGE: ImpactCoverageStatus = {
+  status: 'unknown',
+  reason: 'Impact analysis did not complete, so no coverage information is available.',
+};
+
+function failedImpactResult(message: string): ImpactResult {
+  return {
+    directImpact: [],
+    transitiveImpact: [],
+    impactedTests: [],
+    riskLevel: 'low',
+    recommendations: [message],
+    testCandidates: [],
+    testDiscovery: { status: 'failed', candidateCount: 0, errors: [message] },
+    coverage: UNKNOWN_IMPACT_COVERAGE,
+  };
 }
 
 export interface ImpactedFile {
@@ -195,7 +226,14 @@ export class CodeAnalyzeTool extends MCPToolBase<CodeAnalyzeParams, CodeAnalyzeR
           if (changedFiles.length === 0) {
             return { success: false, error: 'changedFiles is required for impact action' };
           }
-          result.impactResult = await this.executeImpact(changedFiles, depth, context);
+          {
+            // #1663: absolute paths inside the project, as code_impact and
+            // `aqe code impact` pass them; the index stores absolute paths.
+            const confined = await requirePayloadFiles('qe/code/analyze', 'changedFiles', changedFiles, { allowMissing: true });
+            if (!confined.success) return { success: false, error: confined.error.message };
+            const absolute = confined.value.map((file) => path.resolve(file));
+            result.impactResult = await this.executeImpact(absolute, depth, context);
+          }
           break;
         case 'dependencies':
           result.dependencyResult = await this.executeDependencies(paths, depth, context);
@@ -443,13 +481,9 @@ export class CodeAnalyzeTool extends MCPToolBase<CodeAnalyzeParams, CodeAnalyzeR
 
       // If impact analysis failed, return error - don't silently fall back
       if (!result.success) {
-        return {
-          directImpact: [],
-          transitiveImpact: [],
-          impactedTests: [],
-          riskLevel: 'low',
-          recommendations: [`Impact analysis failed: ${result.error?.message || 'Unknown error'}. Ensure the code index is built first using action: 'index'.`],
-        };
+        return failedImpactResult(
+          `Impact analysis failed: ${result.error?.message || 'Unknown error'}. Ensure the code index is built first using action: 'index'.`
+        );
       }
 
       // Mark as real data - we have actual impact analysis
@@ -464,16 +498,15 @@ export class CodeAnalyzeTool extends MCPToolBase<CodeAnalyzeParams, CodeAnalyzeR
         impactedTests: impact.impactedTests,
         riskLevel: impact.riskLevel,
         recommendations: impact.recommendations,
+        testCandidates: impact.testCandidates,
+        testDiscovery: impact.testDiscovery,
+        coverage: impact.coverage,
       };
     } catch (error) {
       // On error, return error info in recommendations - don't silently fall back
-      return {
-        directImpact: [],
-        transitiveImpact: [],
-        impactedTests: [],
-        riskLevel: 'low',
-        recommendations: [`Impact analysis error: ${error instanceof Error ? error.message : 'Unknown error'}. Check that files exist and index is built.`],
-      };
+      return failedImpactResult(
+        `Impact analysis error: ${error instanceof Error ? error.message : 'Unknown error'}. Check that files exist and index is built.`
+      );
     }
   }
 

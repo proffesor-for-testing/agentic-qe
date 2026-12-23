@@ -76,6 +76,8 @@ import {
   type DreamSchedulerStatus,
   type EngineResult as DreamCycleResult,
 } from '../../learning/dream/index.js';
+// #1581: operator switches (imported directly, not through the dream barrel).
+import { assertDreamExecutionAllowed, isDreamExecutionDisabled } from '../../learning/dream/dream-policy.js';
 
 // V3 Integration: MinCut Awareness (ADR-047) - only import types needed beyond base
 
@@ -241,8 +243,10 @@ export class LearningOptimizationCoordinator
       this.sona = null;
     }
 
-    // Initialize DreamScheduler if enabled
-    if (this.config.enableDreamScheduler) {
+    // Initialize DreamScheduler if enabled. #1581: not while AQE_DREAM_EXECUTION
+    // refuses every dream; with only AQE_DREAM_SCHEDULER_ENABLED off it is
+    // built for manual triggers and does not schedule anything itself.
+    if (this.config.enableDreamScheduler && !isDreamExecutionDisabled()) {
       try {
         const dreamEngine = await createDreamEngine();
         await dreamEngine.initialize();
@@ -965,6 +969,7 @@ export class LearningOptimizationCoordinator
    * @throws Error if DreamScheduler is not initialized
    */
   async triggerDreamCycle(durationMs?: number): Promise<DreamCycleResult> {
+    assertDreamExecutionAllowed(); // #1581: the policy error, not "not initialized"
     if (!this.dreamScheduler) {
       throw new Error('[LearningOptimizationCoordinator] DreamScheduler not initialized');
     }
@@ -1028,6 +1033,7 @@ export class LearningOptimizationCoordinator
    * @throws Error if DreamScheduler is not initialized
    */
   async triggerQuickDream(): Promise<DreamCycleResult> {
+    assertDreamExecutionAllowed(); // #1581
     if (!this.dreamScheduler) {
       throw new Error('[LearningOptimizationCoordinator] DreamScheduler not initialized');
     }
@@ -1042,6 +1048,7 @@ export class LearningOptimizationCoordinator
    * @throws Error if DreamScheduler is not initialized
    */
   async triggerFullDream(): Promise<DreamCycleResult> {
+    assertDreamExecutionAllowed(); // #1581
     if (!this.dreamScheduler) {
       throw new Error('[LearningOptimizationCoordinator] DreamScheduler not initialized');
     }

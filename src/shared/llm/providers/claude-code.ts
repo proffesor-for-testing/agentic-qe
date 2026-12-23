@@ -29,6 +29,7 @@ import {
   CompletionResponse,
   HealthCheckResult,
   TokenUsage,
+  HostRunMetadata,
   createLLMError,
 } from '../interfaces';
 import { TokenMetricsCollector } from '../../../learning/token-tracker.js';
@@ -55,7 +56,7 @@ export const DEFAULT_CLAUDE_CODE_CONFIG: ClaudeCodeConfig = {
 };
 
 /** Shape of `claude -p --output-format json` result (v2.x). */
-interface ClaudeCodeResult {
+export interface ClaudeCodeResult {
   type: string;
   subtype?: string;
   is_error?: boolean;
@@ -70,7 +71,78 @@ interface ClaudeCodeResult {
     cache_creation_input_tokens?: number;
     cache_read_input_tokens?: number;
   };
-  modelUsage?: Record<string, unknown>;
+  modelUsage?: Record<string, ClaudeCodeModelUsage>;
+}
+
+/** Per-model entry of `modelUsage` in `claude -p --output-format json`. */
+export interface ClaudeCodeModelUsage {
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadInputTokens?: number;
+  cacheCreationInputTokens?: number;
+  costUSD?: number;
+}
+
+/** Result of {@link parseClaudeCodeResult}. */
+export interface ParsedClaudeCodeResult {
+  usage: TokenUsage;
+  /** Model reported by the host, or the requested CLI alias when none. */
+  model: string;
+  host: HostRunMetadata;
+}
+
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+/**
+ * Pull usage, served model and shadow cost out of the `claude -p
+ * --output-format json` result (#1550). Field names match a captured
+ * Claude Code 2.1.x result: `usage.{input,output,cache_read_input,
+ * cache_creation_input}_tokens`, `total_cost_usd`, and `modelUsage` keyed by
+ * the concrete model id. Missing fields stay null with a note.
+ */
+export function parseClaudeCodeResult(data: ClaudeCodeResult, cliModel: string): ParsedClaudeCodeResult {
+  const u = data.usage ?? {};
+  const usage: TokenUsage = {
+    promptTokens: u.input_tokens ?? 0,
+    completionTokens: u.output_tokens ?? 0,
+    totalTokens: (u.input_tokens ?? 0) + (u.output_tokens ?? 0),
+    cacheCreationTokens: u.cache_creation_input_tokens ?? 0,
+    cacheReadTokens: u.cache_read_input_tokens ?? 0,
+  };
+
+  // modelUsage may list several models (e.g. a small model for a side task).
+  // The served model is the one that produced the most output.
+  const entries = Object.entries(data.modelUsage ?? {});
+  entries.sort((a, b) => (b[1]?.outputTokens ?? 0) - (a[1]?.outputTokens ?? 0));
+  const servedModel = entries.length > 0 ? entries[0][0] : null;
+
+  const missingTokens = [
+    !isNum(u.input_tokens) && 'input_tokens',
+    !isNum(u.output_tokens) && 'output_tokens',
+    !isNum(u.cache_read_input_tokens) && 'cache_read_input_tokens',
+    !isNum(u.cache_creation_input_tokens) && 'cache_creation_input_tokens',
+  ].filter(Boolean);
+
+  const host: HostRunMetadata = {
+    servedModel,
+    servedModelSource: servedModel ? 'host-output' : 'unavailable',
+    ...(servedModel ? {} : { servedModelNote: 'claude -p result had no modelUsage entry' }),
+    shadowCostUsd: isNum(data.total_cost_usd) ? data.total_cost_usd : null,
+    ...(isNum(data.total_cost_usd) ? {} : { shadowCostNote: 'claude -p result had no total_cost_usd' }),
+    tokensSource: 'host-output',
+    inputTokens: isNum(u.input_tokens) ? u.input_tokens : null,
+    outputTokens: isNum(u.output_tokens) ? u.output_tokens : null,
+    cacheReadTokens: isNum(u.cache_read_input_tokens) ? u.cache_read_input_tokens : null,
+    cacheWriteTokens: isNum(u.cache_creation_input_tokens) ? u.cache_creation_input_tokens : null,
+    ...(missingTokens.length > 0
+      ? { tokensNote: `claude -p result did not report: ${missingTokens.join(', ')}` }
+      : {}),
+    toolCalls: null,
+    toolCallsNote: 'claude -p --output-format json does not list tool calls',
+    ...(data.session_id ? { sessionId: data.session_id } : {}),
+  };
+
+  return { usage, model: servedModel ?? cliModel, host };
 }
 
 export class ClaudeCodeProvider implements LLMProvider {
@@ -175,18 +247,7 @@ export class ClaudeCodeProvider implements LLMProvider {
       throw this.classifyError(data.result ?? data.api_error_status ?? 'claude error', model);
     }
 
-    const u = data.usage ?? {};
-    const usage: TokenUsage = {
-      promptTokens: u.input_tokens ?? 0,
-      completionTokens: u.output_tokens ?? 0,
-      totalTokens: (u.input_tokens ?? 0) + (u.output_tokens ?? 0),
-      cacheCreationTokens: u.cache_creation_input_tokens ?? 0,
-      cacheReadTokens: u.cache_read_input_tokens ?? 0,
-    };
-
-    // The concrete model that actually served the request (modelUsage key).
-    const resolvedModel =
-      (data.modelUsage && Object.keys(data.modelUsage)[0]) || model;
+    const { usage, model: resolvedModel, host } = parseClaudeCodeResult(data, model);
 
     TokenMetricsCollector.recordTokenUsage(
       requestId,
@@ -211,11 +272,13 @@ export class ClaudeCodeProvider implements LLMProvider {
       // Subscription billing: marginal monetary cost is $0. The figure is
       // authoritative (we know the subscription doesn't bill per token), so
       // it's a provider receipt, not a local estimate.
+      // The API-equivalent `total_cost_usd` travels as host.shadowCostUsd.
       cost: { inputCost: 0, outputCost: 0, totalCost: 0, currency: 'USD', source: 'provider-receipt' },
       latencyMs,
       finishReason: this.mapFinishReason(data.stop_reason),
       cached: false,
       requestId,
+      host,
     };
   }
 

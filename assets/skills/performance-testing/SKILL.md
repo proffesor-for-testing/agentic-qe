@@ -316,16 +316,18 @@ const perfFleet = await FleetManager.coordinate({
 
 ## Run History
 
-After each performance test run, append results to `run-history.json` in this skill directory:
+After each performance test run, append results to the project's run history, `.agentic-qe/run-history/performance-testing.json` (the snippet creates it on the first run):
 ```bash
 node -e "
 const fs = require('fs');
-const h = JSON.parse(fs.readFileSync('.claude/skills/performance-testing/run-history.json'));
+const f = '.agentic-qe/run-history/performance-testing.json';
+fs.mkdirSync(require('path').dirname(f), {recursive: true});
+const h = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : {runs: []};
 h.runs.push({date: new Date().toISOString().split('T')[0], scenario: 'load', p95_ms: P95, throughput_rps: RPS, error_rate_pct: ERR});
-fs.writeFileSync('.claude/skills/performance-testing/run-history.json', JSON.stringify(h, null, 2));
+fs.writeFileSync(f, JSON.stringify(h, null, 2));
 "
 ```
-Read `run-history.json` before each run — compare with baselines. Alert if p95 increases >20% from baseline.
+Read `.agentic-qe/run-history/performance-testing.json` before each run — compare with baselines. Alert if p95 increases >20% from baseline. Older installs kept this history in `run-history.json` inside the skill's own folder; if that file lists runs, copy them into the new file once.
 
 ## Gotchas
 

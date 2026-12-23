@@ -219,9 +219,8 @@ export class KnowledgeGraphService implements IKnowledgeGraphService {
 
       // #1096: index only regular files whose realpath is inside the project
       // root; everything else is reported in `skipped`, never counted.
-      const { accepted, skipped } = await confineIndexPaths(
-        paths, this.projectRoot, this.config.basePath ?? process.cwd(),
-      );
+      const basePath = this.config.basePath ?? process.cwd();
+      const { accepted, skipped } = await confineIndexPaths(paths, this.projectRoot, basePath);
       let filesIndexed = 0;
 
       // Clear existing graph if not incremental
@@ -230,12 +229,21 @@ export class KnowledgeGraphService implements IKnowledgeGraphService {
       } else {
         // #511: a file deleted since the last index must not leave its old
         // nodes/edges behind, even though it is no longer indexed.
+        // #1663: also under the caller's spelling, which an older MCP index stored.
         for (const entry of skipped) {
-          if (entry.reason === 'not-found') await this.removeFileFromGraph(entry.path);
+          if (entry.reason !== 'not-found') continue;
+          const absolute = resolvePath(basePath, entry.path);
+          await this.removeFileFromGraph(absolute);
+          if (absolute !== entry.path) await this.removeFileFromGraph(entry.path);
         }
       }
 
       for (const path of accepted) {
+        // #1663: nodes are keyed and stored by absolute path, whichever entry
+        // point (MCP code_index, task_submit, `aqe code index`) named the
+        // file, so a graph built by one is read the same way by the others.
+        // skipped/errors keep the caller's spelling, which callers match on.
+        const filePath = resolvePath(basePath, path);
         try {
           // Filter by language if specified
           if (languages && languages.length > 0) {
@@ -258,7 +266,7 @@ export class KnowledgeGraphService implements IKnowledgeGraphService {
           }
 
           // Index the file
-          const result = await this.indexFile(path, incremental);
+          const result = await this.indexFile(filePath, incremental);
           nodesCreated += result.nodes;
           edgesCreated += result.edges;
           filesIndexed++;
@@ -323,9 +331,9 @@ export class KnowledgeGraphService implements IKnowledgeGraphService {
       const { query: queryStr, type, limit = 100 } = request;
 
       if (type === 'cypher') {
-        return this.executeCypherQuery(queryStr, limit);
+        return await this.executeCypherQuery(queryStr, limit);
       } else {
-        return this.executeNaturalLanguageQuery(queryStr, limit);
+        return await this.executeNaturalLanguageQuery(queryStr, limit);
       }
     } catch (error) {
       return err(toError(error));

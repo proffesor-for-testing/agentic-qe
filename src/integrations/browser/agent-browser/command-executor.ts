@@ -5,7 +5,7 @@
 
 import { spawn } from 'child_process';
 import { safeJsonParse } from '../../../shared/safe-json.js';
-import { npmCliInvocation } from '../../../shared/npm-cli-invocation.js';
+import { npmCliInvocation, npmCliUnavailableError, shellFreeCommand } from '../../../shared/npm-cli-invocation.js';
 import { runProcessText, runTestRunnerProcess, type TestRunnerProcessResult } from '../../../shared/test-runner-process.js';
 import { toErrorMessage } from '../../../shared/error-utils.js';
 
@@ -113,7 +113,13 @@ export class AgentBrowserCommandExecutor {
         console.log(`[agent-browser] Executing async: npx agent-browser ${fullArgs.join(' ')}`);
       }
 
-      const process = spawn('npx', ['agent-browser', ...fullArgs], {
+      // #1530: node + npx-cli.js on Windows (npx.cmd needs a shell); `npx` elsewhere.
+      const npx = shellFreeCommand('npx', ['agent-browser', ...fullArgs]);
+      if (!npx) {
+        resolve({ success: false, error: npmCliUnavailableError('npx').message });
+        return;
+      }
+      const process = spawn(npx[0], npx[1], {
         timeout: this.config.timeout,
       });
 

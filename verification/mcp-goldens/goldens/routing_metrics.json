@@ -1,0 +1,127 @@
+{
+  "tool": "routing_metrics",
+  "definition": {
+    "description": "Get model routing statistics: tier distribution, cost savings, and routing log. Example: routing_metrics({ includeLog: true, logLimit: 20 })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "includeLog": {
+          "type": "boolean",
+          "description": "Include routing log entries",
+          "default": false
+        },
+        "logLimit": {
+          "type": "number",
+          "description": "Max log entries to return",
+          "default": 100
+        }
+      }
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "routing_metrics",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "stats": {
+              "totalRouted": 0,
+              "avgComplexity": 0,
+              "avgDecisionTimeMs": "<duration>",
+              "downgradeRate": 0,
+              "agentBoosterRate": 0,
+              "tierDistribution": {},
+              "period": {
+                "start": "<iso-date>",
+                "end": "<iso-date>"
+              }
+            },
+            "modelRouterMetrics": {
+              "totalDecisions": 0,
+              "avgDecisionTimeMs": "<duration>",
+              "agentBoosterStats": {
+                "eligible": 0,
+                "used": 0,
+                "fallbackToLLM": 0,
+                "successRate": null,
+                "observedOutcomes": 0
+              },
+              "outcomeStats": {
+                "observed": 0,
+                "successful": 0,
+                "failed": 0,
+                "successRate": null
+              },
+              "budgetStats": {
+                "totalSpentUsd": 0,
+                "budgetUtilization": 0,
+                "downgradeCount": 0,
+                "overrideCount": 0
+              }
+            }
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "routing_metrics",
+        "arguments": {
+          "includeLog": "not-a-boolean"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "stats": {
+              "totalRouted": 0,
+              "avgComplexity": 0,
+              "avgDecisionTimeMs": "<duration>",
+              "downgradeRate": 0,
+              "agentBoosterRate": 0,
+              "tierDistribution": {},
+              "period": {
+                "start": "<iso-date>",
+                "end": "<iso-date>"
+              }
+            },
+            "modelRouterMetrics": {
+              "totalDecisions": 0,
+              "avgDecisionTimeMs": "<duration>",
+              "agentBoosterStats": {
+                "eligible": 0,
+                "used": 0,
+                "fallbackToLLM": 0,
+                "successRate": null,
+                "observedOutcomes": 0
+              },
+              "outcomeStats": {
+                "observed": 0,
+                "successful": 0,
+                "failed": 0,
+                "successRate": null
+              },
+              "budgetStats": {
+                "totalSpentUsd": 0,
+                "budgetUtilization": 0,
+                "downgradeCount": 0,
+                "overrideCount": 0
+              }
+            },
+            "log": []
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

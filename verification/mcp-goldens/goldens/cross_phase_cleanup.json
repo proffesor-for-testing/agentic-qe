@@ -1,0 +1,28 @@
+{
+  "tool": "cross_phase_cleanup",
+  "definition": {
+    "description": "Clean up expired cross-phase signals",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "cross_phase_cleanup",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "deleted": 0,
+          "namespaces": {}
+        }
+      }
+    }
+  },
+  "cli": {}
+}

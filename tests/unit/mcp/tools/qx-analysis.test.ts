@@ -5,7 +5,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach} from 'vitest';
-import { QXAnalyzeTool } from '../../../../src/mcp/tools/qx-analysis/analyze';
+import { QXAnalyzeTool, hasMeasuredQXContext } from '../../../../src/mcp/tools/qx-analysis/analyze';
 import { QXHeuristicsEngine } from '../../../../src/mcp/tools/qx-analysis/heuristics-engine';
 import { OracleDetector } from '../../../../src/mcp/tools/qx-analysis/oracle-detector';
 import { ImpactAnalyzer } from '../../../../src/mcp/tools/qx-analysis/impact-analyzer';
@@ -289,15 +289,45 @@ describe('QXAnalyzeTool', () => {
     expect(result.data?.recommendations.length).toBeGreaterThan(0);
   });
 
-  it('should work with minimal context', async () => {
-    const params = {
-      target: 'https://example.com',
-    };
+  // #1681: without measured page evidence every score and finding would be
+  // invented, so nothing is analysed and no score is returned.
+  it('should refuse to analyse a target without measured context (#1681)', async () => {
+    const result = await tool.invoke({ target: 'https://example.com' });
 
-    const result = await tool.invoke(params);
+    expect(result.success).toBe(false);
+    expect(result.data).toBeUndefined();
+    expect(result.error).toMatch(/needs a pre-collected `context`/);
+    expect(result.error).toMatch(/Nothing was analysed/);
+  });
+
+  it.each([
+    ['an empty object', {}],
+    ['only url and title', { url: 'https://example.com', title: 'Example' }],
+    ['empty measured sections', { domMetrics: {}, performance: {} }],
+  ])('should refuse context with %s (#1681)', async (_label, context) => {
+    const result = await tool.invoke({ target: 'https://example.com', context });
+
+    expect(result.success).toBe(false);
+    expect(result.data).toBeUndefined();
+  });
+
+  it('should analyse when at least one measured section is given (#1681)', async () => {
+    const result = await tool.invoke({ target: 'https://example.com', context: { performance: { loadTime: 900 } } });
 
     expect(result.success).toBe(true);
-    expect(result.data).toBeDefined();
     expect(result.data?.target).toBe('https://example.com');
+  });
+});
+
+describe('hasMeasuredQXContext (#1681)', () => {
+  it('accepts a context with a non-empty measured section', () => {
+    expect(hasMeasuredQXContext({ accessibility: { violations: 0 } })).toBe(true);
+    expect(hasMeasuredQXContext({ errorIndicators: { consoleErrors: 2 } })).toBe(true);
+  });
+
+  it('rejects missing, non-object or unmeasured context', () => {
+    for (const value of [undefined, null, 'ctx', 42, [], {}, { url: 'u', title: 't', framework: 'react' }, { metadata: {} }]) {
+      expect(hasMeasuredQXContext(value)).toBe(false);
+    }
   });
 });

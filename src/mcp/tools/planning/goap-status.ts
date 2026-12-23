@@ -270,15 +270,15 @@ export class GOAPStatusTool extends MCPToolBase<GOAPStatusParams, GOAPStatusResu
     try {
       switch (params.type) {
         case 'world':
-          return this.getWorldState();
+          return await this.getWorldState();
         case 'goals':
-          return this.getGoals();
+          return await this.getGoals();
         case 'actions':
-          return this.getActions(params.filter?.category, params.filter?.limit);
+          return await this.getActions(params.filter?.category, params.filter?.limit);
         case 'plans':
-          return this.getPlans(params.filter?.status, params.filter?.limit);
+          return await this.getPlans(params.filter?.status, params.filter?.limit);
         case 'execution':
-          return this.getExecutionStatus();
+          return await this.getExecutionStatus();
         default:
           return {
             success: false,

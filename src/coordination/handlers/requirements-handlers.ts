@@ -7,7 +7,7 @@
 
 import { readConfinedText } from '../../shared/io/confined-read.js';
 import { ok, err } from '../../shared/types';
-import { toError, toErrorMessage } from '../../shared/error-utils.js';
+import { isCallerInputError, toError, toErrorMessage } from '../../shared/error-utils.js';
 import type { TaskHandlerContext } from './handler-types';
 import { discoverSourceFiles } from './handler-utils';
 import { MAX_PAYLOAD_FILE_BYTES, requirePayloadPath } from '../../shared/io/payload-path-guard.js';
@@ -22,10 +22,12 @@ export function registerRequirementsHandlers(ctx: TaskHandlerContext): void {
 
     try {
       // #1126: list requirement files only inside the project.
+      // #1681: a requirementsPath that does not exist is refused (not-found),
+      // not validated as an empty, completed requirements set.
       let targetPath = process.cwd();
       if (payload.requirementsPath) {
         const confined = await requirePayloadPath('validate-requirements', 'requirementsPath', payload.requirementsPath,
-          { allowDirectory: true, allowMissing: true });
+          { allowDirectory: true });
         if (!confined.success) return confined;
         targetPath = confined.value;
       }
@@ -76,6 +78,8 @@ export function registerRequirementsHandlers(ctx: TaskHandlerContext): void {
           warnings: [],
           coverage: 0,
           error: 'contractPath is required. Provide a path to an OpenAPI spec, JSON Schema, or Protocol Buffer file.',
+          // #1684: nothing was validated; the MCP tool reports success: false.
+          contractUnreadable: true,
         });
       }
 
@@ -116,6 +120,10 @@ export function registerRequirementsHandlers(ctx: TaskHandlerContext): void {
           breakingChanges: [],
           warnings: [],
           error: `Could not read or parse contract file: ${toErrorMessage(readErr)}`,
+          // #1684: a file that could not be read (missing, not a regular file)
+          // was never validated; the MCP tool reports success: false. A file
+          // that was read but does not parse is a validation verdict.
+          ...(isCallerInputError(readErr) ? { contractUnreadable: true } : {}),
         });
       }
     } catch (error) {

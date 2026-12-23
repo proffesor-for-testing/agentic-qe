@@ -6,7 +6,7 @@
  * - AWS credential configuration
  * - ARN model ID mapping
  * - Chat completion
- * - Streaming (mocked)
+ * - Request signing (see bedrock-sigv4.test.ts for SigV4 known-answer tests)
  * - Error handling
  * - Region configuration
  */

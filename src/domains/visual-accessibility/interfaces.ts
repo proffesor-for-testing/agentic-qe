@@ -714,6 +714,15 @@ export interface VisualTestReport {
   readonly passed: number;
   readonly failed: number;
   readonly newBaselines: number;
+  /**
+   * #1696: tests with no captured screenshot or no measured diff. They count
+   * as neither passed, failed nor new.
+   */
+  readonly notMeasured?: number;
+  /** #1696: `measured` when every test was measured, `partial` when some were, `not-measured` when none were. */
+  readonly status?: 'measured' | 'partial' | 'not-measured';
+  /** #1696: says which tests were not measured and why. */
+  readonly message?: string;
   readonly results: VisualTestResult[];
   readonly duration: number;
 }
@@ -721,9 +730,46 @@ export interface VisualTestReport {
 export interface VisualTestResult {
   readonly url: string;
   readonly viewport: Viewport;
-  readonly status: 'passed' | 'failed' | 'new';
+  /** #1696: 'not-measured' when no screenshot was captured or no diff could be measured. */
+  readonly status: 'passed' | 'failed' | 'new' | 'not-measured';
   readonly diff?: VisualDiff;
-  readonly screenshot: Screenshot;
+  /** Absent when no screenshot was captured (#1696). */
+  readonly screenshot?: Screenshot;
+  /** #1696: why the test was not measured. */
+  readonly notMeasuredReason?: string;
+}
+
+/** #1696: one page/viewport of a baseline-vs-compare URL regression run. */
+export interface VisualRegressionDifference {
+  readonly page: string;
+  readonly viewport?: Viewport;
+  /** 0-100 when measured; -1 when not measured. */
+  readonly diffPercentage: number;
+  /** Only true for a measured identical or acceptable diff. */
+  readonly passed: boolean;
+  readonly measured: boolean;
+  readonly notMeasuredReason?: string;
+}
+
+export interface VisualRegressionRunResult {
+  readonly differences: VisualRegressionDifference[];
+  readonly notMeasured: number;
+  readonly status: 'measured' | 'partial' | 'not-measured';
+}
+
+/** #1696: responsive check per viewport; `passed` is only true for a measured layout check. */
+export interface ResponsiveDesignViewportResult {
+  readonly viewport: string;
+  readonly passed: boolean;
+  readonly issues: string[];
+  readonly measured: boolean;
+  readonly notMeasuredReason?: string;
+}
+
+export interface ResponsiveDesignRunResult {
+  readonly viewportResults: ResponsiveDesignViewportResult[];
+  readonly notMeasured: number;
+  readonly status: 'measured' | 'partial' | 'not-measured';
 }
 
 export interface AccessibilityAuditReport {

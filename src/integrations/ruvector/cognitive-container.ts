@@ -16,7 +16,7 @@
 
 import { generateKeyPairSync, sign, verify, randomUUID } from 'crypto';
 import { Buffer } from 'buffer';
-import Database from 'better-sqlite3';
+import type { SqliteDatabase } from '../../shared/sqlite-types.js';
 import {
   ensureTargetTables,
   mergeGenericRow,
@@ -30,6 +30,7 @@ import {
   type MergeStrategy,
   type MergeResult,
 } from './brain-shared.js';
+import { ImportGuardReport } from './brain-import-guard.js';
 import {
   SEGMENT_NAMES,
   sha256buf,
@@ -83,6 +84,12 @@ export interface ImportResult {
   readonly skipped: number;
   readonly conflicts: number;
   readonly segmentsRestored: number;
+  /** #1643: keys that are not columns of their table, per table; left out of the SQL. */
+  readonly ignoredColumns?: Record<string, string[]>;
+  /** #1643: rows that had at least one such key. */
+  readonly rowsWithIgnoredColumns?: number;
+  /** #1620: qe_patterns rows whose name or description was cleaned or shortened. */
+  readonly cleanedPatterns?: number;
 }
 
 export interface VerificationResult {
@@ -137,7 +144,7 @@ export class CognitiveContainer {
    * with per-segment checksums and optional Ed25519 signing.
    */
   exportContainer(
-    db: Database.Database,
+    db: SqliteDatabase,
     options: ExportOptions = {},
   ): { data: Buffer; manifest: ContainerManifest } {
     const compress = options.compress ?? true;
@@ -194,7 +201,7 @@ export class CognitiveContainer {
    * Verifies segment checksums before importing. Optionally verifies
    * the Ed25519 signature.
    */
-  importContainer(data: Buffer, db: Database.Database, options: ImportOptions): ImportResult {
+  importContainer(data: Buffer, db: SqliteDatabase, options: ImportOptions): ImportResult {
     const { manifest, dataOffset } = unpackHeader(data);
     const segmentBuffers = extractSegments(data, dataOffset, manifest.segments);
 
@@ -361,7 +368,7 @@ export class CognitiveContainer {
   }
 
   private executeImport(
-    db: Database.Database,
+    db: SqliteDatabase,
     manifest: ContainerManifest,
     segmentBuffers: Map<string, Buffer>,
     mergeStrategy: MergeStrategy,
@@ -370,8 +377,11 @@ export class CognitiveContainer {
     let skipped = 0;
     let conflicts = 0;
     let segmentsRestored = 0;
+    // #1643/#1620: ignored keys and cleaned pattern text, for the result.
+    let guard = new ImportGuardReport();
 
     const importAll = db.transaction(() => {
+      guard = new ImportGuardReport();
       for (const seg of manifest.segments) {
         const buf = segmentBuffers.get(seg.name)!;
         const tableData = deserializeSegment(buf, seg.compressed);
@@ -402,13 +412,14 @@ export class CognitiveContainer {
             imported += result.imported;
             skipped += result.skipped;
             conflicts += result.conflicts;
+            guard.record(config.tableName, result.ignoredColumns, result.cleanedText);
           }
         }
       }
     });
 
     importAll();
-    return { imported, skipped, conflicts, segmentsRestored };
+    return { imported, skipped, conflicts, segmentsRestored, ...guard.summary() };
   }
 
   private verifySegmentChecksums(

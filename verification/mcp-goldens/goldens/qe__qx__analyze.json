@@ -1,0 +1,104 @@
+{
+  "tool": "qe/qx/analyze",
+  "definition": {
+    "description": "Comprehensive Quality Experience (QX) analysis combining QA and UX perspectives. Applies 23+ programmatic heuristics, detects oracle problems, and analyzes impacts. QX = Marriage between QA (Quality Advocacy) and UX (User Experience).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "string",
+          "description": "Target URL or identifier to analyze"
+        },
+        "context": {
+          "type": "object",
+          "description": "Pre-collected, measured page data (domMetrics, accessibility, performance, metadata, errorIndicators). Needed for analysis: the tool does not fetch the target, and without measured context nothing is analysed."
+        },
+        "mode": {
+          "type": "string",
+          "description": "Analysis mode: full, quick, or targeted",
+          "enum": [
+            "full",
+            "quick",
+            "targeted"
+          ],
+          "default": "full"
+        },
+        "heuristics": {
+          "type": "array",
+          "description": "Specific heuristics to apply (default: all)",
+          "items": {
+            "type": "string",
+            "description": "Heuristic name"
+          }
+        },
+        "minOracleSeverity": {
+          "type": "string",
+          "description": "Minimum oracle problem severity to report",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "critical"
+          ],
+          "default": "medium"
+        },
+        "includeCreativity": {
+          "type": "boolean",
+          "description": "Include creativity analysis from diverse domains",
+          "default": true
+        },
+        "includeDesign": {
+          "type": "boolean",
+          "description": "Include design quality analysis",
+          "default": true
+        }
+      },
+      "required": [
+        "target"
+      ]
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "qe/qx/analyze",
+        "arguments": {
+          "target": "src"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "qe/qx/analyze needs a pre-collected `context` with measured page data (domMetrics, accessibility, performance, metadata, errorIndicators); it does not fetch or inspect the target itself. Nothing was analysed. Collect the page evidence first (for example with qe/a11y/audit or a browser), then pass it as `context`.",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>"
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "qe/qx/analyze",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Validation failed: Missing required field: target",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>"
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

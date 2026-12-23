@@ -19,7 +19,7 @@ import { PriorityQueue } from './priority-queue';
 import type { DaemonTaskPayload, QueueItem } from './priority-queue';
 import { GitWatcher, type GitWatcherOptions } from './git-watcher';
 import { CoverageDeltaAnalyzer, type CoverageDeltaOptions } from './coverage-delta';
-import { CIMonitor, type CIMonitorOptions } from './ci-monitor';
+import { CIMonitor, MAX_CONSECUTIVE_FETCH_FAILURES, type CIMonitorOptions } from './ci-monitor';
 import { TestSuggester, type TestSuggesterOptions } from './test-suggester';
 import { NightlyConsolidation, type NightlyConsolidationOptions, type DaemonStats } from './nightly-consolidation';
 import { NotificationService, type NotificationServiceOptions } from './notification-service';
@@ -67,8 +67,14 @@ export interface QualityDaemonStatus {
   readonly commitsAnalyzed: number;
   readonly suggestionsGenerated: number;
   readonly notificationsSent: number;
-  readonly ciHealth: number;
-  readonly coverageHealth: number;
+  /** 0-100, or null when CI health is unknown (not checked yet, gh unavailable, no runs). */
+  readonly ciHealth: number | null;
+  /** Why `ciHealth` is null; undefined when it is a measured score. */
+  readonly ciHealthReason: string | undefined;
+  /** 0-100, or null when coverage health is unknown (not measured yet, no metric collected). */
+  readonly coverageHealth: number | null;
+  /** Why `coverageHealth` is null; undefined when it is a measured score. */
+  readonly coverageHealthReason: string | undefined;
   readonly lastCICheck: number | undefined;
   readonly lastCoverageCheck: number | undefined;
 }
@@ -92,8 +98,11 @@ export class QualityDaemon {
   private _throttled = false;
   private _commitsAnalyzed = 0;
   private _suggestionsGenerated = 0;
-  private _ciHealth = 100;
-  private _coverageHealth = 100;
+  private _ciHealth: number | null = null;
+  private _ciHealthReason: string | undefined = 'not checked yet';
+  // #1624: nothing is measured until the first coverage snapshot; unknown, not 100.
+  private _coverageHealth: number | null = null;
+  private _coverageHealthReason: string | undefined = 'not measured yet';
   private _lastCICheck: number | undefined;
   private _lastCoverageCheck: number | undefined;
   private _memory: WorkerMemory | undefined;
@@ -186,7 +195,9 @@ export class QualityDaemon {
       suggestionsGenerated: this._suggestionsGenerated,
       notificationsSent: this.notificationService.sentCount,
       ciHealth: this._ciHealth,
+      ciHealthReason: this._ciHealthReason,
       coverageHealth: this._coverageHealth,
+      coverageHealthReason: this._coverageHealthReason,
       lastCICheck: this._lastCICheck,
       lastCoverageCheck: this._lastCoverageCheck,
     };
@@ -371,16 +382,54 @@ export class QualityDaemon {
     ) {
       try {
         const report = await this.ciMonitor.check();
+        // #1610: an unknown score stays null with its reason; it never falls
+        // back to 100 or to the previous measurement.
         this._ciHealth = report.healthScore;
+        this._ciHealthReason = report.unavailable
+          ? `${report.unavailable.reason}: ${report.unavailable.detail}`
+          : report.healthScore === null
+            ? 'no workflow runs found'
+            : undefined;
         this._lastCICheck = now;
 
-        if (report.flakyWorkflows.length > 0) {
+        // #1609: notify on state transitions only, not on every poll.
+        const nowFailing = report.transitions.filter((t) => t.kind === 'failing').map((t) => t.workflowName);
+        const recovered = report.transitions.filter((t) => t.kind === 'recovered').map((t) => t.workflowName);
+
+        if (nowFailing.length > 0) {
           await this.notificationService.send({
             type: 'flaky_detected',
             title: 'Flaky Workflows Detected',
-            message: `${report.flakyWorkflows.length} workflows showing repeated failures: ${report.flakyWorkflows.join(', ')}`,
+            message: `${nowFailing.length} workflows started failing repeatedly: ${nowFailing.join(', ')}`,
             severity: 'medium',
-            metadata: { workflows: report.flakyWorkflows },
+            metadata: { workflows: nowFailing },
+          });
+        }
+
+        if (recovered.length > 0) {
+          await this.notificationService.send({
+            type: 'ci_recovered',
+            title: 'CI Workflows Recovered',
+            message: `${recovered.length} workflows passing again: ${recovered.join(', ')}`,
+            severity: 'info',
+            metadata: { workflows: recovered, runs: report.transitions.filter((t) => t.kind === 'recovered') },
+          });
+        }
+
+        if (report.fetchFailureAlert && report.unavailable) {
+          await this.notificationService.send({
+            type: 'daemon_health',
+            title: 'CI Monitor Cannot Read GitHub Actions',
+            message:
+              `${report.consecutiveFetchFailures} CI polls in a row failed (${report.unavailable.reason}): ` +
+              `${report.unavailable.detail}. CI health is unknown until a poll succeeds.`,
+            severity: 'medium',
+            metadata: {
+              reason: report.unavailable.reason,
+              detail: report.unavailable.detail,
+              consecutiveFailures: report.consecutiveFetchFailures,
+              threshold: MAX_CONSECUTIVE_FETCH_FAILURES,
+            },
           });
         }
       } catch {
@@ -404,7 +453,14 @@ export class QualityDaemon {
           const collected = [snapshot.overall.line, snapshot.overall.branch,
             snapshot.overall.function, snapshot.overall.statement]
             .filter((v): v is number => typeof v === 'number');
-          this._coverageHealth = Math.round(collected.reduce((a, v) => a + v, 0) / collected.length);
+          // #1624: a snapshot with no collected metric is still unknown, not NaN.
+          if (collected.length > 0) {
+            this._coverageHealth = Math.round(collected.reduce((a, v) => a + v, 0) / collected.length);
+            this._coverageHealthReason = undefined;
+          } else {
+            this._coverageHealth = null;
+            this._coverageHealthReason = 'no coverage metric collected';
+          }
           this._lastCoverageCheck = now;
         }
       } catch {

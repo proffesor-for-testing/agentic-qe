@@ -19,11 +19,32 @@ import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { findProjectRoot } from '../../kernel/project-root.js';
+import { isProjectInitialized } from '../../kernel/project-store.js';
 import { SessionWriteBuffer, encodeEntry } from './session-write-buffer.js';
 
 // ============================================================================
 // Types
 // ============================================================================
+
+/**
+ * Journal record version. Version 1 (no `schemaVersion` field) is the legacy
+ * format without invocation identity: it stays readable as uncorrelated
+ * history. Version 2 adds an opaque, server-generated `invocationId` shared by
+ * the start (`tool_call`) and terminal (`tool_result` / `error`) records of one
+ * admitted tool call, plus the terminal `disposition` (#1510).
+ */
+export const SESSION_ENTRY_SCHEMA_VERSION = 2;
+
+/** How one admitted tool call ended, as classified at the MCP response boundary. */
+export type InvocationDisposition =
+  /** The handler ran and the response reports success. */
+  | 'completed'
+  /** The response was served from the session cache; the handler did not run. */
+  | 'cache-served'
+  /** The handler ran and returned a domain-declared failure (`isError` response). */
+  | 'failed'
+  /** The handler or a middleware threw, or the result could not be serialized. */
+  | 'error';
 
 export interface SessionEntry {
   uuid: string;
@@ -35,6 +56,12 @@ export interface SessionEntry {
   result?: unknown;
   state: 'idle' | 'running' | 'requires_action';
   tokenEstimate?: number;
+  /** Absent on legacy (version 1) records. */
+  schemaVersion?: number;
+  /** Journal-local correlation ID; never part of the MCP response. */
+  invocationId?: string;
+  /** Present on terminal records only. */
+  disposition?: InvocationDisposition;
 }
 
 export interface SessionMetadata {
@@ -100,6 +127,13 @@ export class SessionStore {
   // Database-free mode (#534): keep session bookkeeping in memory but never
   // write .agentic-qe/sessions/*.jsonl to disk.
   private readonly persistDisabled: boolean = process.env.AQE_MEMORY_BACKEND === 'memory';
+  /**
+   * #1498: the project whose store holds the default session directory. Until
+   * that project is initialized, entries stay buffered (within the buffer's
+   * caps) so a tool call does not create `.agentic-qe/`; the first append
+   * after `fleet_init` or `aqe init` writes them all. Null for an explicit dir.
+   */
+  private pendingStoreRoot: string | null = null;
 
   constructor(sessionDir?: string, options: SessionStoreOptions = {}) {
     this.maxBufferedEntries = positiveLimit('maxBufferedEntries', options.maxBufferedEntries, DEFAULT_MAX_BUFFERED_ENTRIES);
@@ -109,6 +143,7 @@ export class SessionStore {
     // on the first MCP tool call, which later runs then adopted as the
     // nearest project store. Anchor the default at the project root.
     this.sessionDir = sessionDir ?? path.join(findProjectRoot(), DEFAULT_SESSION_DIR);
+    if (sessionDir === undefined) this.pendingStoreRoot = findProjectRoot();
   }
 
   /**
@@ -162,7 +197,10 @@ export class SessionStore {
     if (!this.persistDisabled) {
       const line = encodeEntry(fullEntry);
 
-      if (!this.fileCreated) {
+      if (!this.fileCreated && !this.storeReady()) {
+        // No project store yet: keep the line until there is one.
+        this.writeBuffer.push(fullEntry, line);
+      } else if (!this.fileCreated) {
         // First write: synchronous for write-ahead guarantee
         this.ensureDirectory();
         this.writeBuffer.push(fullEntry, line);
@@ -269,6 +307,13 @@ export class SessionStore {
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }
+  }
+
+  private storeReady(): boolean {
+    if (this.pendingStoreRoot === null) return true;
+    if (!isProjectInitialized(this.pendingStoreRoot)) return false;
+    this.pendingStoreRoot = null;
+    return true;
   }
 
   private accept(entry: SessionEntry): void {

@@ -1,0 +1,58 @@
+{
+  "tool": "qe/embeddings/search",
+  "definition": {
+    "description": "Search for semantically similar texts using vector search",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "Query text to search for"
+        },
+        "namespace": {
+          "type": "string",
+          "description": "Namespace to search in",
+          "default": "default"
+        },
+        "topK": {
+          "type": "number",
+          "description": "Number of results to return",
+          "default": 10
+        },
+        "threshold": {
+          "type": "number",
+          "description": "Minimum similarity threshold (0-1)",
+          "default": 0.5
+        }
+      },
+      "required": [
+        "query"
+      ]
+    }
+  },
+  "cases": {
+    "bad-input": {
+      "request": {
+        "name": "qe/embeddings/search",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Validation failed: Missing required field: query",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "learning-optimization",
+            "toolName": "qe/embeddings/search",
+            "dataSource": "real"
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

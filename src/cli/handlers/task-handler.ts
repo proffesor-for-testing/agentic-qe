@@ -19,6 +19,7 @@ import { parseJsonOption } from '../helpers/safe-json.js';
 import { validateIndexTaskPayload } from '../../domains/code-intelligence/index-path-guard.js';
 import { type OutputFormat, writeOutput, toJSON } from '../utils/ci-output.js';
 import { taskResultLines } from '../utils/task-result.js';
+import { requireInitializedProject } from '../helpers/require-initialized.js';
 
 // ============================================================================
 // Task Handler
@@ -254,6 +255,8 @@ export class TaskHandler implements ICommandHandler {
   }
 
   private async executeList(options: ListOptions, context: CLIContext): Promise<void> {
+    // #1498: read-only; never create a store in an uninitialized project.
+    if (!requireInitializedProject({ json: options.format === 'json' })) return this.cleanupAndExit(1);
     if (!await this.ensureInitialized()) return this.cleanupAndExit(1);
 
     // #1117: an unvalidated filter silently matches nothing, which reads as
@@ -313,6 +316,8 @@ export class TaskHandler implements ICommandHandler {
   }
 
   private async executeCancel(taskId: string, context: CLIContext): Promise<void> {
+    // An uninitialized project has no tasks to cancel.
+    if (!requireInitializedProject()) return this.cleanupAndExit(1);
     if (!await this.ensureInitialized()) return this.cleanupAndExit(1);
 
     try {
@@ -334,6 +339,7 @@ export class TaskHandler implements ICommandHandler {
   }
 
   private async executeTaskStatus(taskId: string, options: { format?: string; output?: string }, context: CLIContext): Promise<void> {
+    if (!requireInitializedProject({ json: options.format === 'json' })) return this.cleanupAndExit(1);
     if (!await this.ensureInitialized()) return this.cleanupAndExit(1);
 
     try {

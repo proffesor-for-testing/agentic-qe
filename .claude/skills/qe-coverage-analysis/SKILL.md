@@ -187,17 +187,19 @@ quality_gates:
 
 ## Run History
 
-After each coverage analysis, append results to `run-history.json` in this skill directory:
+After each coverage analysis, append results to the project's run history, `.agentic-qe/run-history/qe-coverage-analysis.json` (the snippet creates it on the first run):
 ```bash
 # Read current history, append new entry, write back
 node -e "
 const fs = require('fs');
-const h = JSON.parse(fs.readFileSync('.claude/skills/qe-coverage-analysis/run-history.json'));
+const f = '.agentic-qe/run-history/qe-coverage-analysis.json';
+fs.mkdirSync(require('path').dirname(f), {recursive: true});
+const h = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : {runs: []};
 h.runs.push({date: new Date().toISOString().split('T')[0], statements_pct: STATEMENTS, branches_pct: BRANCHES, gaps_found: GAPS});
-fs.writeFileSync('.claude/skills/qe-coverage-analysis/run-history.json', JSON.stringify(h, null, 2));
+fs.writeFileSync(f, JSON.stringify(h, null, 2));
 "
 ```
-Read `run-history.json` before each run to detect trends (e.g., "coverage dropped 3 consecutive times").
+Read `.agentic-qe/run-history/qe-coverage-analysis.json` before each run to detect trends (e.g., "coverage dropped 3 consecutive times"). Older installs kept this history in `run-history.json` inside the skill's own folder; if that file lists runs, copy them into the new file once.
 
 ## Skill Composition
 

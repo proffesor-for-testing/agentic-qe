@@ -9,7 +9,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rm
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 // @ts-expect-error — .mjs sibling script, no type decls
-import { classifyTransitions, decideDisposition, renderMarkdown, auditUsable, cell } from '../../../scripts/dependency-update.mjs';
+import { classifyTransitions, decideDisposition, renderMarkdown, auditUsable, cell, residualAdvisoriesOnly } from '../../../scripts/dependency-update.mjs';
 
 type Pkgs = Record<string, Record<string, unknown>>;
 const lock = (packages: Pkgs) =>
@@ -45,6 +45,31 @@ const AFTER_1399 = lock({
 
 const okAudit = { ok: true, findings: [], totals: { info: 0, low: 0, moderate: 0, high: 0, critical: 0, total: 0 } };
 const kinds = (ts: Array<{ kind: string; path: string }>) => Object.fromEntries(ts.map((t) => [t.path, t.kind]));
+
+// A post-update audit that still lists one advisory (the propagator-jaeger
+// shape: a transitive exact pin that no in-range update can move).
+const residualAudit = {
+  ok: true,
+  findings: [{ name: '@opentelemetry/propagator-jaeger', severity: 'high', range: '<2.9.0', fixAvailable: 'in-range', advisories: [] }],
+  totals: { info: 0, low: 0, moderate: 0, high: 1, critical: 0, total: 1 },
+};
+const RESIDUAL_AUDIT_JSON = JSON.stringify({
+  vulnerabilities: {
+    '@opentelemetry/propagator-jaeger': {
+      severity: 'high', range: '<2.9.0', fixAvailable: true,
+      via: [{ title: 'DoS in JaegerPropagator', url: 'https://github.com/advisories/GHSA-45rx-2jwx-cxfr', severity: 'high', range: '<2.9.0' }],
+    },
+  },
+  metadata: { vulnerabilities: residualAudit.totals },
+});
+// Upgrades only: the in-range fixes `npm audit fix` applied before exiting 1.
+const UPGRADE_ONLY = lock({
+  '': ROOT_ENTRY,
+  'node_modules/@claude-flow/security': reg('@claude-flow/security', '3.0.7', { dev: true }),
+  'node_modules/@claude-flow/shared': reg('@claude-flow/shared', '3.0.6', { dev: true }),
+  'node_modules/helmet': reg('helmet', '7.2.0', { dev: true }),
+  'node_modules/opt-native': reg('opt-native', '1.0.0', { optional: true }),
+});
 
 describe('classifyTransitions', () => {
   it('should_classifyUpgradeDowngradeAddedRemoved_when_given1399ShapedLocks', () => {
@@ -157,6 +182,46 @@ describe('decideDisposition', () => {
   });
 });
 
+describe('residualAdvisoriesOnly (audit fix exit 1 = advisories remain)', () => {
+  const residual = { mode: 'security', command: { status: 1, signal: null, npmErrorReported: false }, auditAfter: residualAudit };
+
+  it('should_acceptExit1_when_noNpmErrorAndAuditStillListsAdvisories', () => {
+    expect(residualAdvisoriesOnly(residual)).toBe(true);
+  });
+
+  it('should_refuse_when_anyPieceOfEvidenceIsMissing', () => {
+    const cases = [
+      { command: { status: 1, signal: null, npmErrorReported: true } },
+      { command: { status: 1, signal: null } },
+      { command: { status: 2, signal: null, npmErrorReported: false } },
+      { command: { status: 1, signal: 'SIGTERM', npmErrorReported: false } },
+      { mode: 'maintenance' },
+      { mode: undefined },
+      { auditAfter: okAudit },
+      { auditAfter: { ok: false, findings: [], totals: {} } },
+      { auditAfter: undefined },
+    ];
+    for (const c of cases) expect(residualAdvisoriesOnly({ ...residual, ...c }), JSON.stringify(c)).toBe(false);
+  });
+
+  it('should_admitUpgrades_when_auditFixExits1OnlyForRemainingAdvisories', () => {
+    const d = decideDisposition({
+      mode: 'security', command: residual.command, lockChanged: true, transitions: [{ kind: 'UPGRADE' }],
+      auditBefore: residualAudit, auditAfter: residualAudit, droppedOptionals: [],
+    });
+    expect(d).toEqual({ disposition: 'ADMITTED', reasons: [] });
+  });
+
+  it('should_stillReject_when_npmReportedAnErrorAlongsideRemainingAdvisories', () => {
+    const d = decideDisposition({
+      mode: 'security', command: { status: 1, signal: null, npmErrorReported: true }, lockChanged: true,
+      transitions: [{ kind: 'UPGRADE' }], auditBefore: residualAudit, auditAfter: residualAudit, droppedOptionals: [],
+    });
+    expect(d.disposition).toBe('REJECTED');
+    expect(d.reasons.join(' ')).toMatch(/exited with status 1/);
+  });
+});
+
 describe('renderMarkdown', () => {
   it('should_listDowngradesAndRemovalsUpFront_when_reviewRequired', () => {
     const transitions = classifyTransitions(BEFORE_1399, AFTER_1399);
@@ -236,16 +301,18 @@ describe.skipIf(process.platform === 'win32')('dependency-update main (stub npm)
   let dir: string;
   let bin: string;
 
-  function setup(opts: { fixStatus?: number; fixWrites?: string | null; auditOut?: string; initialLock?: string }) {
+  function setup(opts: { fixStatus?: number; fixWrites?: string | null; auditOut?: string; initialLock?: string; fixStdout?: string; fixStderr?: string }) {
     writeFileSync(join(dir, 'package-lock.json'), opts.initialLock ?? BEFORE_1399);
     writeFileSync(join(dir, 'after.json'), opts.fixWrites ?? '');
+    writeFileSync(join(dir, 'fix-stdout.txt'), opts.fixStdout ?? '');
+    writeFileSync(join(dir, 'fix-stderr.txt'), opts.fixStderr ?? 'stub: fix\n');
     writeFileSync(join(dir, 'audit.json'), opts.auditOut ?? JSON.stringify({ vulnerabilities: {}, metadata: { vulnerabilities: okAudit.totals } }));
     writeFileSync(
       join(bin, 'npm'),
       [
         '#!/usr/bin/env bash',
         'case "$*" in',
-        `  "audit fix --package-lock-only"|"update --package-lock-only") ${opts.fixWrites ? 'cp after.json package-lock.json;' : ''} echo "stub: fix" >&2; exit ${opts.fixStatus ?? 0};;`,
+        `  "audit fix --package-lock-only"|"update --package-lock-only") ${opts.fixWrites ? 'cp after.json package-lock.json;' : ''} cat fix-stdout.txt; cat fix-stderr.txt >&2; exit ${opts.fixStatus ?? 0};;`,
         '  "audit --json") cat audit.json; exit 0;;',
         '  *) echo "stub npm: unexpected $*" >&2; exit 2;;',
         'esac',
@@ -254,16 +321,16 @@ describe.skipIf(process.platform === 'win32')('dependency-update main (stub npm)
     chmodSync(join(bin, 'npm'), 0o755);
   }
 
-  function runMain() {
+  function runMain(extraEnv: Record<string, string> = {}) {
     const r = spawnSync(process.execPath, [join(dir, 'scripts', 'dependency-update.mjs')], {
       cwd: dir,
       encoding: 'utf8',
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_OUTPUT: join(dir, 'gh-output') },
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_OUTPUT: join(dir, 'gh-output'), GITHUB_ACTIONS: '', ...extraEnv },
     });
     const reportPath = join(dir, 'reports', 'dependency-update.json');
     const report = existsSync(reportPath) ? JSON.parse(readFileSync(reportPath, 'utf8')) : null;
     const ghOutput = existsSync(join(dir, 'gh-output')) ? readFileSync(join(dir, 'gh-output'), 'utf8') : '';
-    return { status: r.status, stderr: r.stderr, report, ghOutput };
+    return { status: r.status, stdout: r.stdout, stderr: r.stderr, report, ghOutput };
   }
 
   beforeEach(() => {
@@ -328,6 +395,43 @@ describe.skipIf(process.platform === 'win32')('dependency-update main (stub npm)
     expect(readFileSync(join(dir, 'package-lock.json'), 'utf8')).toBe(AFTER_1399);
     expect(ghOutput).toContain('disposition=REVIEW_REQUIRED');
     expect(readFileSync(join(dir, 'reports', 'dependency-update.md'), 'utf8')).toMatch(/DOWNGRADE/);
+  });
+
+  it('should_proposeFixesAndListRemaining_when_auditFixExits1OnlyBecauseAdvisoriesRemain', () => {
+    setup({ fixStatus: 1, fixWrites: UPGRADE_ONLY, auditOut: RESIDUAL_AUDIT_JSON, fixStdout: '# npm audit report\n1 high severity vulnerability\n' });
+    const { status, stdout, report, ghOutput } = runMain({ GITHUB_ACTIONS: 'true' });
+    expect(status).toBe(0);
+    expect(report.disposition).toBe('ADMITTED');
+    expect(report.command).toMatchObject({ status: 1, npmErrorReported: false });
+    expect(readFileSync(join(dir, 'package-lock.json'), 'utf8')).toBe(UPGRADE_ONLY);
+    expect(ghOutput).toContain('disposition=ADMITTED');
+    expect(report.audit.remaining).toEqual([{ name: '@opentelemetry/propagator-jaeger', severity: 'high', range: '<2.9.0', fixAvailable: 'in-range' }]);
+    const md = readFileSync(join(dir, 'reports', 'dependency-update.md'), 'utf8');
+    expect(md).toContain('## Advisories this update could not fix');
+    expect(md).toContain('`@opentelemetry/propagator-jaeger`');
+    expect(stdout).toContain('::warning title=Advisories without an in-range fix::@opentelemetry/propagator-jaeger (high)');
+  });
+
+  it('should_reportNoChangeWithWarning_when_nothingIsFixableAndAdvisoriesRemain', () => {
+    setup({ fixStatus: 1, auditOut: RESIDUAL_AUDIT_JSON });
+    const { status, stdout, report } = runMain();
+    expect(status).toBe(0);
+    expect(report.disposition).toBe('NO_CHANGE');
+    expect(stdout).toContain('1 advisories remain that no in-range update fixes');
+    expect(stdout).not.toContain('::warning');
+  });
+
+  it('should_rejectAndShowNpmOutput_when_npmReportsAnErrorEvenWithAdvisoriesRemaining', () => {
+    setup({
+      fixStatus: 1, fixWrites: UPGRADE_ONLY, auditOut: RESIDUAL_AUDIT_JSON,
+      fixStdout: '# npm audit report\n', fixStderr: 'npm warn install-scripts ...\nnpm error audit endpoint returned an error\n',
+    });
+    const { status, stderr, report } = runMain();
+    expect(status).toBe(1);
+    expect(report.disposition).toBe('REJECTED');
+    expect(report.command.npmErrorReported).toBe(true);
+    expect(readFileSync(join(dir, 'package-lock.json'), 'utf8')).toBe(BEFORE_1399);
+    expect(stderr).toContain('npm stdout (tail):\n# npm audit report');
   });
 
   it('should_reportNoChange_when_nothingMoves', () => {

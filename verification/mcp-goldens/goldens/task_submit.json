@@ -1,0 +1,84 @@
+{
+  "tool": "task_submit",
+  "definition": {
+    "description": "Submit a QE task to the Queen Coordinator for assignment. Example: task_submit({ type: \"test-generation\", priority: \"p1\" })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "Task type"
+        },
+        "priority": {
+          "type": "string",
+          "description": "Task priority",
+          "enum": [
+            "p0",
+            "p1",
+            "p2",
+            "p3"
+          ],
+          "default": "p1"
+        },
+        "targetDomains": {
+          "type": "array",
+          "description": "Target domains (e.g. [\"coverage-analysis\"]); unknown domains are rejected",
+          "items": {
+            "type": "string"
+          }
+        },
+        "payload": {
+          "type": "object",
+          "description": "Task payload data"
+        }
+      },
+      "required": [
+        "type"
+      ]
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "task_submit",
+        "arguments": {
+          "type": "generate-tests",
+          "payload": {
+            "sourceFiles": []
+          }
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Invalid generate-tests payload: missing sourceFiles",
+          "data": {
+            "taskId": "<id>",
+            "type": "generate-tests",
+            "priority": "p1",
+            "status": "failed",
+            "error": "Invalid generate-tests payload: missing sourceFiles",
+            "assignedDomain": "test-generation"
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "task_submit",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Unknown task type 'undefined': no domain is configured for it and no loaded domain handles it. Pass a target domain."
+        }
+      }
+    }
+  },
+  "cli": {}
+}

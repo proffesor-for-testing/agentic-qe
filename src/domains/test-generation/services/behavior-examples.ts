@@ -2,11 +2,12 @@ import ts from 'typescript';
 import type { BehaviorExample } from '../interfaces.js';
 import { CallerInputError } from '../../../shared/error-utils.js';
 import { assertBehaviorJsonValue, validateBehaviorExamples } from './behavior-example-validation.js';
+import { toJsLiteral } from '../../../shared/security/js-literal.js';
 
 /** JSON-only data is emitted as a parsed string, never interpolated as source. */
 function literal(value: unknown): string {
   assertBehaviorJsonValue(value);
-  return `JSON.parse(${JSON.stringify(JSON.stringify(value))})`;
+  return `JSON.parse(${toJsLiteral(JSON.stringify(value))})`;
 }
 
 export function generateBehaviorExamples(source: string, sourceFile: string, importPath: string,
@@ -36,14 +37,14 @@ export function generateBehaviorExamples(source: string, sourceFile: string, imp
     limits.push('Scaffolding only: supply behaviorExamples from a specification or trusted fixtures. No behavior or coverage has been verified.');
     lines.push(`test.skip('Scaffolding: behaviorExamples required for ${exports.size} supported named exports', () => {});`);
   } else {
-    lines.push(`import * as subject from ${JSON.stringify(importPath)};`);
+    lines.push(`import * as subject from ${toJsLiteral(importPath)};`);
     for (const [index, example] of examples.entries()) {
       if (!example || typeof example.functionName !== 'string' || !exports.has(example.functionName)) throw new CallerInputError(`Behavior example ${index + 1} must target a named exported function with required simple parameters; '${String(example?.functionName)}' is not one (supported: ${[...exports.keys()].join(', ') || 'none'})`);
       if (!Array.isArray(example.args) || example.args.length !== exports.get(example.functionName)) throw new CallerInputError(`Behavior example argument count does not match ${example.functionName}`);
       if (!Object.prototype.hasOwnProperty.call(example, 'expected')) throw new CallerInputError('Behavior example requires an explicit expected value');
-      const call = `await subject[${JSON.stringify(example.functionName)}](${Array.from(example.args).map(a => literal(a)).join(', ')})`;
+      const call = `await subject[${toJsLiteral(example.functionName)}](${Array.from(example.args).map(a => literal(a)).join(', ')})`;
       const assertion = framework === 'node-test' ? `assert.deepStrictEqual(${call}, ${literal(example.expected)});` : `expect(${call}).toStrictEqual(${literal(example.expected)});`;
-      lines.push(`test(${JSON.stringify(`${example.functionName}: specification example ${index + 1}`)}, async () => { ${assertion} });`);
+      lines.push(`test(${toJsLiteral(`${example.functionName}: specification example ${index + 1}`)}, async () => { ${assertion} });`);
     }
     const uncovered = [...exports.keys()].filter(name => !examples.some(e => e.functionName === name));
     if (uncovered.length) limits.push(`No supplied behavior examples for: ${uncovered.join(', ')}`);

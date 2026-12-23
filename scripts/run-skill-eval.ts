@@ -5,10 +5,17 @@
  * Runs skill evaluation test suites defined in YAML format.
  * Integrates with AQE MCP tools for shared learning and QualityFeedbackLoop.
  *
+ * IMPORTANT (#1544): this CLI has no live model provider wired in. Its built-in
+ * "skill output" is a simulation derived from each case's own expectations, so
+ * it can only be run with an explicit `--mock`, and mock results are labelled
+ * `evidence.valid_evidence: false`. Without `--mock` (and without `--dry-run`)
+ * the CLI exits 2. Live runs subclass SkillEvaluationRunner and override
+ * produceSkillOutput()/isLive() (see scripts/validate-live-oracle.ts).
+ *
  * Usage:
- *   npx tsx scripts/run-skill-eval.ts --skill security-testing --model claude-sonnet-5
- *   npx tsx scripts/run-skill-eval.ts --eval-file .claude/skills/security-testing/evals/security-testing.yaml
- *   npx tsx scripts/run-skill-eval.ts --skill security-testing --all-models
+ *   npx tsx scripts/run-skill-eval.ts --skill security-testing --dry-run
+ *   npx tsx scripts/run-skill-eval.ts --skill security-testing --mock
+ *   npx tsx scripts/run-skill-eval.ts --eval-file .claude/skills/security-testing/evals/security-testing.yaml --mock
  *
  * MCP Integration (per docs/specs/skill-validation-mcp-integration.md):
  *   - Queries patterns before running: mcp__agentic-qe__memory_query
@@ -25,6 +32,10 @@ import { readFileSync, writeFileSync, existsSync } from 'fs';
 import { join, dirname, basename } from 'path';
 import { fileURLToPath } from 'url';
 import { evaluateOracle } from '../src/validation/oracle-eval.js';
+import {
+  selectCasesForMode,
+  type HoldoutMode,
+} from '../src/validation/eval-contamination.js';
 
 // For YAML parsing - using dynamic import for ESM compatibility
 let yaml: typeof import('yaml');
@@ -72,7 +83,7 @@ interface TestInput {
   context?: {
     language?: string;
     framework?: string;
-    environment?: 'development' | 'staging' | 'production';
+    environment?: 'development' | 'ci' | 'staging' | 'production';
   };
   options?: Record<string, unknown>;
 }
@@ -81,7 +92,8 @@ interface ExpectedOutput {
   must_contain?: string[];
   must_not_contain?: string[];
   must_match_regex?: string[];
-  severity_classification?: 'critical' | 'high' | 'medium' | 'low' | 'info';
+  severity_classification?:
+    | 'critical' | 'serious' | 'high' | 'medium' | 'moderate' | 'low' | 'minor' | 'info';
   finding_count?: { min?: number; max?: number };
   recommendation_count?: { min?: number; max?: number };
   schema_path?: string;
@@ -247,7 +259,22 @@ interface EvalRunResult {
     recommendations: string[];
   };
   mcp_integration_log: MCPIntegrationLog;
+  /** Where the graded output came from. Mock output is never valid evidence. */
+  evidence: EvalEvidence;
 }
+
+/**
+ * Provenance of the outputs an eval run graded (#1544).
+ */
+export interface EvalEvidence {
+  mode: 'live' | 'mock';
+  valid_evidence: boolean;
+  note: string;
+}
+
+export const MOCK_EVIDENCE_NOTE =
+  'MOCK RUN: output was simulated from each case\'s own expectations, not produced by a model. ' +
+  'These results are NOT valid evidence of skill quality.';
 
 /**
  * Log of MCP tool calls made during evaluation
@@ -722,50 +749,29 @@ export class SkillEvaluationRunner {
     }
   }
 
-  /**
-   * Simulate skill execution (placeholder for actual LLM call)
-   * In production, this would:
-   * 1. Load the skill from .claude/skills/{skill}/SKILL.md
-   * 2. Call the LLM API with the skill prompt and test input
-   * 3. Return the actual LLM output
-   */
   /** True when produceSkillOutput calls a real provider. Overridden by live runners. */
   protected isLive(): boolean {
     return false;
   }
 
-  protected async produceSkillOutput(testCase: TestCase, model: string): Promise<string> {
-    // Simulate some processing time
-    await new Promise((resolve) => setTimeout(resolve, 100));
+  /**
+   * Produce the skill's output for a test case. The base runner has no provider,
+   * so it refuses rather than fabricating output (#1544). Live runners override
+   * this (and isLive()); MockSkillEvaluationRunner overrides it with a labelled
+   * simulation for plumbing checks only.
+   */
+  protected async produceSkillOutput(_testCase: TestCase, _model: string): Promise<string> {
+    throw new Error(
+      'No model provider is wired into SkillEvaluationRunner; refusing to fabricate output. ' +
+        'Use a live runner subclass, or MockSkillEvaluationRunner (--mock) for non-evidence plumbing checks.'
+    );
+  }
 
-    // For demonstration, generate mock output based on test case category
-    const category = testCase.category || 'general';
-
-    // This is a simulation - in production this would be the actual LLM response
-    if (category === 'negative') {
-      return JSON.stringify({
-        findings: [],
-        summary: 'The code appears to follow security best practices. No critical vulnerabilities detected.',
-        recommendations: ['Continue following current security patterns'],
-        severity: 'info',
-      });
-    }
-
-    // For injection/auth/crypto tests, return findings
-    return JSON.stringify({
-      findings: [
-        {
-          type: testCase.expected_output.must_contain?.[0]?.toLowerCase() || 'vulnerability',
-          severity: testCase.expected_output.severity_classification || 'high',
-          description: `Detected potential ${testCase.expected_output.must_contain?.[0] || 'security issue'}`,
-          cwe: 'CWE-89',
-          owasp: 'A03:2021',
-          remediation: 'Use parameterized queries and proper input validation',
-        },
-      ],
-      summary: `Security analysis complete. Found ${testCase.expected_output.finding_count?.min || 1} issue(s).`,
-      recommendations: ['Implement secure coding practices', 'Use prepared statements'],
-    });
+  /** Provenance label attached to every run result. */
+  protected evidence(): EvalEvidence {
+    return this.isLive()
+      ? { mode: 'live', valid_evidence: true, note: 'Outputs produced by a live model provider.' }
+      : { mode: 'mock', valid_evidence: false, note: MOCK_EVIDENCE_NOTE };
   }
 
   /**
@@ -1146,7 +1152,51 @@ export class SkillEvaluationRunner {
         recommendations,
       },
       mcp_integration_log: this.mcpClient.getLog(),
+      evidence: this.evidence(),
     };
+  }
+}
+
+/**
+ * Simulating runner for plumbing checks only (`--mock`).
+ *
+ * Its output is fabricated from each test case's own `must_contain` /
+ * `severity_classification`, so a pass proves nothing about the skill or the
+ * model. Every result it produces is labelled `evidence.valid_evidence: false`.
+ */
+export class MockSkillEvaluationRunner extends SkillEvaluationRunner {
+  protected async produceSkillOutput(testCase: TestCase, _model: string): Promise<string> {
+    // Simulate some processing time
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    // For demonstration, generate mock output based on test case category
+    const category = testCase.category || 'general';
+
+    // Simulation only: derived from the case's own expectations. NOT evidence.
+    if (category === 'negative') {
+      return JSON.stringify({
+        findings: [],
+        summary: 'The code appears to follow security best practices. No critical vulnerabilities detected.',
+        recommendations: ['Continue following current security patterns'],
+        severity: 'info',
+      });
+    }
+
+    // For injection/auth/crypto tests, return findings
+    return JSON.stringify({
+      findings: [
+        {
+          type: testCase.expected_output.must_contain?.[0]?.toLowerCase() || 'vulnerability',
+          severity: testCase.expected_output.severity_classification || 'high',
+          description: `Detected potential ${testCase.expected_output.must_contain?.[0] || 'security issue'}`,
+          cwe: 'CWE-89',
+          owasp: 'A03:2021',
+          remediation: 'Use parameterized queries and proper input validation',
+        },
+      ],
+      summary: `Security analysis complete. Found ${testCase.expected_output.finding_count?.min || 1} issue(s).`,
+      recommendations: ['Implement secure coding practices', 'Use prepared statements'],
+    });
   }
 }
 
@@ -1163,6 +1213,37 @@ interface CLIOptions {
   verbose?: boolean;
   dryRun?: boolean;
   useMcp?: boolean;
+  mock?: boolean;
+  /** Which cases to run against the held-out split in config/eval-holdout.json (#1548). */
+  cases?: HoldoutMode;
+}
+
+const HOLDOUT_RECORD = 'config/eval-holdout.json';
+
+/**
+ * Keep only the cases `mode` asks for. `tuning` drops the suite's held-out
+ * cases (use it for day-to-day prompt or skill tuning); `held-out` runs only
+ * them (release and model-change gates). Fails closed: a suite with no
+ * recorded split cannot be filtered.
+ */
+export function applyHoldoutMode<T extends { skill: string; test_cases: Array<{ id: string }> }>(
+  suite: T,
+  evalPath: string,
+  mode: HoldoutMode,
+  recordPath: string = HOLDOUT_RECORD
+): T {
+  if (mode === 'all') return suite;
+  if (!existsSync(recordPath)) throw new Error(`--cases ${mode} needs ${recordPath}`);
+  const record = JSON.parse(readFileSync(recordPath, 'utf-8')) as {
+    suites?: Record<string, { heldOut?: string[] }>;
+  };
+  const key = `${suite.skill}/${basename(evalPath)}`;
+  const split = record.suites?.[key];
+  if (!split) throw new Error(`--cases ${mode}: no held-out split recorded for ${key} in ${recordPath}`);
+  return {
+    ...suite,
+    test_cases: selectCasesForMode(suite.test_cases, new Set(split.heldOut ?? []), mode),
+  };
 }
 
 function parseArgs(args: string[]): CLIOptions {
@@ -1202,6 +1283,17 @@ function parseArgs(args: string[]): CLIOptions {
       case '--use-mcp':
         options.useMcp = true;
         break;
+      case '--mock':
+        options.mock = true;
+        break;
+      case '--cases': {
+        const mode = args[++i];
+        if (mode !== 'all' && mode !== 'tuning' && mode !== 'held-out') {
+          throw new Error(`--cases must be all, tuning or held-out (got "${mode}")`);
+        }
+        options.cases = mode;
+        break;
+      }
       case '--help':
       case '-h':
         printUsage();
@@ -1228,20 +1320,28 @@ Options:
   -v, --verbose           Include raw LLM output in results
   --dry-run               Parse and validate eval file without running
   --use-mcp               Enable MCP integration for shared learning
+  --cases <mode>          all (default) | tuning | held-out. tuning skips the suite's
+                          held-out cases in config/eval-holdout.json; use it for any
+                          run whose results feed back into skill or prompt edits (#1548)
+  --mock                  Run with SIMULATED output (required: no live provider is
+                          wired into this CLI). Mock results are labelled
+                          "evidence.valid_evidence": false and are NOT evidence.
   -h, --help              Show this help message
 
+Exit codes:
+  0  suite passed (with --mock: the simulation passed; still not evidence)
+  1  suite failed or error
+  2  refused: no live provider and --mock not given
+
 Examples:
-  # Run security-testing evals against default model
-  npx tsx scripts/run-skill-eval.ts --skill security-testing
+  # Parse and validate an eval file
+  npx tsx scripts/run-skill-eval.ts --skill security-testing --dry-run
 
-  # Run against specific model
-  npx tsx scripts/run-skill-eval.ts --skill security-testing --model claude-sonnet-5
+  # Plumbing check with simulated output (NOT evidence)
+  npx tsx scripts/run-skill-eval.ts --skill security-testing --mock
 
-  # Run with MCP integration for learning
-  npx tsx scripts/run-skill-eval.ts --skill security-testing --use-mcp
-
-  # Output results to file
-  npx tsx scripts/run-skill-eval.ts --skill security-testing --output results.json
+  # Mock run with MCP integration, results to file
+  npx tsx scripts/run-skill-eval.ts --skill security-testing --mock --use-mcp --output results.json
 
 MCP Integration:
   When --use-mcp is enabled, the runner will:
@@ -1286,7 +1386,7 @@ async function loadEvalSuite(options: CLIOptions): Promise<EvalSuite> {
     yaml = await import('yaml');
   }
 
-  const suite = yaml.parse(content) as EvalSuite;
+  const suite = applyHoldoutMode(yaml.parse(content) as EvalSuite, evalPath, options.cases ?? 'all');
 
   // Apply CLI overrides
   if (options.model && !options.allModels) {
@@ -1310,6 +1410,11 @@ async function loadEvalSuite(options: CLIOptions): Promise<EvalSuite> {
   return suite;
 }
 
+function printMockBanner(): void {
+  const line = '!'.repeat(72);
+  console.log(`\n${line}\n${MOCK_EVIDENCE_NOTE}\n${line}`);
+}
+
 function printResults(result: EvalRunResult): void {
   console.log(`\n${'='.repeat(60)}`);
   console.log('EVALUATION RESULTS');
@@ -1318,7 +1423,8 @@ function printResults(result: EvalRunResult): void {
   console.log(`\nSkill: ${result.skill} v${result.version}`);
   console.log(`Run ID: ${result.run_id}`);
   console.log(`Timestamp: ${result.timestamp}`);
-  console.log(`Overall: ${result.overall_passed ? 'PASSED' : 'FAILED'}`);
+  console.log(`Overall: ${result.overall_passed ? 'PASSED' : 'FAILED'}${result.evidence.valid_evidence ? '' : ' (MOCK - NOT VALID EVIDENCE)'}`);
+  console.log(`Evidence: ${result.evidence.mode} (valid_evidence=${result.evidence.valid_evidence})`);
 
   console.log(`\nCross-Model Summary:`);
   console.log(`  Models tested: ${result.models_tested.join(', ')}`);
@@ -1367,24 +1473,42 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  const options = parseArgs(args);
+  let options: CLIOptions;
+  try {
+    options = parseArgs(args);
+  } catch (error) {
+    console.error('\nError:', error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  }
 
   try {
     const suite = await loadEvalSuite(options);
 
     console.log(`\nLoaded eval suite: ${suite.skill} v${suite.version}`);
     console.log(`Test cases: ${suite.test_cases.length}`);
-    console.log(`Models: ${suite.models_to_test.join(', ')}`);
+    console.log(`Models: ${suite.models_to_test?.join(', ') ?? '(none)'}`);
 
     if (options.dryRun) {
       console.log('\n[Dry run] Eval file parsed successfully. Exiting.');
       process.exit(0);
     }
 
-    const runner = new SkillEvaluationRunner(suite, options.verbose);
+    if (!options.mock) {
+      console.error(
+        '\nRefusing to run: scripts/run-skill-eval.ts has no live model provider wired in, ' +
+          'and its built-in output is simulated from each case\'s own expectations (#1544).\n' +
+          'Pass --mock to run the simulation explicitly (results are labelled as NOT valid evidence), ' +
+          'or use --dry-run to only validate the eval file.'
+      );
+      process.exit(2);
+    }
+
+    printMockBanner();
+    const runner = new MockSkillEvaluationRunner(suite, options.verbose);
     const result = await runner.runFull();
 
     printResults(result);
+    if (!result.evidence.valid_evidence) printMockBanner();
 
     // Output to file if specified
     if (options.output) {

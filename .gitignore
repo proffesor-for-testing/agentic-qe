@@ -293,3 +293,6 @@ security-audit-*.json
 
 # Local opt-out of ruflo helper auto-refresh, which would revert the patched helpers (#837)
 .claude/helpers/.LOCKED
+
+# Eval run records (#1549): per-trial JSONL, uploaded as CI artefacts, not committed
+eval-results/

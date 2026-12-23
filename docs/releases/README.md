@@ -4,6 +4,13 @@ All Agentic QE release notes organized by version.
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v3.16.1](v3.16.1.md) | 2026-12-21 | Safety hooks actually run; no auto-approval; code_impact over MCP. |
+| [v3.16.0](v3.16.0.md) | 2026-12-18 | Google Antigravity support; hardened brain import; honest impact risk. |
+| [v3.15.28](v3.15.28.md) | 2026-12-14 | Pattern text cleaned before prompts; no stale vectors; honest CI health. |
+| [v3.15.27](v3.15.27.md) | 2026-12-11 | npx/npm on Windows everywhere; skill evals use the skill's own SKILL.md. |
+| [v3.15.26](v3.15.26.md) | 2026-12-10 | Safe advisor npx fallback; dream off-switch; single-model vector index. |
+| [v3.15.25](v3.15.25.md) | 2026-12-01 | Hooks learn real outcomes; no store until init; plugin works standalone. |
+| [v3.15.24](v3.15.24.md) | 2026-11-27 | Prove and routing report only measured results; real ruflo calls. |
 | [v3.15.23](v3.15.23.md) | 2026-11-24 | Gate binds evidence to the commit; a11y runs your standard; quality-gate works. |
 | [v3.15.22](v3.15.22.md) | 2026-11-20 | Plugin works on npm 12; no duplicate cloud experiences; no picomatch. |
 | [v3.15.21](v3.15.21.md) | 2026-11-17 | Unmark/revoke curation; no unproven LLM edge cases; node16 types; sync fixes. |

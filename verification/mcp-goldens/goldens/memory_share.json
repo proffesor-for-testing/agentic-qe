@@ -1,0 +1,149 @@
+{
+  "tool": "memory_share",
+  "definition": {
+    "description": "Share knowledge from one agent to others within a domain. Example: memory_share({ sourceAgentId: \"a1\", targetAgentIds: [\"a2\",\"a3\"], knowledgeDomain: \"patterns\", knowledgeContent: { pattern: \"retry flaky network calls\" } })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "sourceAgentId": {
+          "type": "string",
+          "description": "Source agent ID"
+        },
+        "targetAgentIds": {
+          "type": "array",
+          "description": "Target agent IDs",
+          "items": {
+            "type": "string"
+          }
+        },
+        "knowledgeDomain": {
+          "type": "string",
+          "description": "Knowledge domain"
+        },
+        "knowledgeContent": {
+          "type": "object",
+          "description": "Knowledge to share (non-empty object); without it nothing is shared"
+        }
+      },
+      "required": [
+        "sourceAgentId",
+        "targetAgentIds",
+        "knowledgeDomain",
+        "knowledgeContent"
+      ]
+    }
+  },
+  "cases": {
+    "unknown-agents": {
+      "request": {
+        "name": "memory_share",
+        "arguments": {
+          "sourceAgentId": "agent-a",
+          "targetAgentIds": [
+            "agent-b"
+          ],
+          "knowledgeDomain": "golden"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Missing required parameter 'knowledgeContent' (non-empty object): there is nothing to share, so nothing was shared."
+        }
+      }
+    },
+    "stores-content": {
+      "request": {
+        "name": "memory_share",
+        "arguments": {
+          "sourceAgentId": "agent-a",
+          "targetAgentIds": [
+            "agent-b"
+          ],
+          "knowledgeDomain": "golden",
+          "knowledgeContent": {
+            "pattern": "retry flaky network calls"
+          }
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "shared": true,
+            "stored": true,
+            "key": "<ignored>",
+            "namespace": "agent-knowledge",
+            "note": "Stored in memory, addressed to the target agent ids. No agent is notified; read it with memory_retrieve({ key, namespace }).",
+            "sourceAgent": "agent-a",
+            "targetAgents": [
+              "agent-b"
+            ],
+            "domain": "golden"
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "memory_share",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Missing required parameter 'sourceAgentId' (non-empty string)."
+        }
+      }
+    }
+  },
+  "cli": {
+    "aqe-memory-share-no-content-json": {
+      "argv": [
+        "memory",
+        "share",
+        "--from",
+        "agent-a",
+        "--to",
+        "agent-b",
+        "--domain",
+        "golden",
+        "--content",
+        "{}",
+        "--json"
+      ],
+      "exit": 1,
+      "fields": [
+        {
+          "cli": "success",
+          "mcp": "success",
+          "value": false
+        },
+        {
+          "cli": "error",
+          "mcp": "error",
+          "value": "Missing required parameter 'knowledgeContent' (non-empty object): there is nothing to share, so nothing was shared."
+        }
+      ]
+    },
+    "aqe-memory-search-shared-json": {
+      "argv": [
+        "memory",
+        "search",
+        "--pattern",
+        "shared:golden:*",
+        "--namespace",
+        "agent-knowledge",
+        "--json"
+      ],
+      "exit": 0,
+      "fields": []
+    }
+  }
+}

@@ -1,0 +1,80 @@
+{
+  "tool": "migration_status",
+  "definition": {
+    "description": "Get RVF migration status: current stage, metrics, consistency, and gate evaluation. Example: migration_status({})",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "migration_status",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "stage": 2,
+            "stageName": "dual-write-sqlite-primary",
+            "metrics": {
+              "stage": 2,
+              "stageName": "dual-write-sqlite-primary",
+              "totalWrites": 0,
+              "totalReads": 0,
+              "rvfWriteFailures": 0,
+              "rvfReadFailures": 0,
+              "fallbacksUsed": 0,
+              "sqliteReadLatencyAvgMs": "<duration>",
+              "rvfReadLatencyAvgMs": "<duration>",
+              "sqliteWriteLatencyAvgMs": "<duration>",
+              "rvfWriteLatencyAvgMs": "<duration>"
+            },
+            "consistencyHistory": {
+              "totalChecks": 0,
+              "rollingDivergenceRate": 0,
+              "lastCheck": null
+            },
+            "gateEvaluation": {
+              "canPromote": false,
+              "currentStage": 2,
+              "targetStage": 3,
+              "checks": [
+                {
+                  "name": "consistency-checks-count",
+                  "passed": false,
+                  "actual": "0 checks",
+                  "threshold": ">= 10 checks"
+                },
+                {
+                  "name": "divergence-rate",
+                  "passed": true,
+                  "actual": "0.0000%",
+                  "threshold": "<= 0.0100%"
+                },
+                {
+                  "name": "read-latency-ratio",
+                  "passed": true,
+                  "actual": "0.00x",
+                  "threshold": "<= 2x"
+                }
+              ],
+              "summary": "Blocked: consistency-checks-count failed"
+            },
+            "engineStatus": {
+              "sqliteVectorCount": 2,
+              "rvfAvailable": true,
+              "rvfVectorCount": 2,
+              "rvfDeadSpaceRatio": 0
+            }
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

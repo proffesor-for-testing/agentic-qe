@@ -1,0 +1,61 @@
+{
+  "tool": "requirements_validate",
+  "definition": {
+    "description": "Validate requirements for completeness and generate BDD scenarios. Saves results (saveResults). Example: requirements_validate({ requirementsPath: \"docs/requirements.md\" })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "requirementsPath": {
+          "type": "string",
+          "description": "Path to requirements"
+        },
+        "saveResults": {
+          "type": "boolean",
+          "description": "Save the validation results under .agentic-qe/results/other/ (default true). Set false to validate without writing any files under .agentic-qe/results/. The server state store (.agentic-qe/memory.db) is updated either way.",
+          "default": true
+        }
+      }
+    }
+  },
+  "cases": {
+    "missing-file": {
+      "request": {
+        "name": "requirements_validate",
+        "arguments": {
+          "requirementsPath": "docs/missing.md"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Invalid validate-requirements payload: requirementsPath cannot be read: docs/missing.md (not-found). Pass regular files or directories inside the project.",
+          "data": {
+            "callerError": true
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "requirements_validate",
+        "arguments": {
+          "requirementsPath": 12345
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Invalid validate-requirements payload: 'requirementsPath' must be a non-empty path string, got number",
+          "data": {
+            "callerError": true
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

@@ -1,5 +1,6 @@
 skill: cicd-pipeline-qe-orchestrator
 version: 1.0.0
+canary: "aqe-eval-canary:e259fba8-0aab-4143-a808-b754078e5b52"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Evaluation suite for CI/CD pipeline QE orchestration.
   Tests orchestration plan generation, test execution scheduling,

@@ -100,7 +100,7 @@ for pattern in "\${SKIP_PATTERNS[@]}"; do
     exit 1
   fi
 done`;
-      const r = h.run('bash', ['-c', OLD_GUIDE_BLOCK, '_', "it.skip('x', () => {});"]);
+      const r = h.runInline(OLD_GUIDE_BLOCK, ['_', "it.skip('x', () => {});"]);
       expect(r.status).toBe(0); // the defect: a skip is allowed
       expect(r.stderr).toMatch(/invalid option -- P/);
     });

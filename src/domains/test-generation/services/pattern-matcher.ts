@@ -162,7 +162,7 @@ export class PatternMatcherService implements IPatternMatchingService {
         return err(new Error(`Cannot read file: ${filePath}${reason}`));
       }
 
-      return this.matchTestablePatternsFromCode(content, filePath);
+      return await this.matchTestablePatternsFromCode(content, filePath);
     } catch (error) {
       return err(toError(error));
     }

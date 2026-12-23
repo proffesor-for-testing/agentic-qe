@@ -843,7 +843,7 @@ ${data.recommendations.length === 0 ? noRecommendations : data.recommendations.m
       const candidate = attempt === 0 ? filePath : path.join(dir, `${stem}-${attempt}${ext}`);
       try {
         await fs.writeFile(candidate, content, { flag: 'wx' });
-        return this.createFileEntry(candidate, format);
+        return await this.createFileEntry(candidate, format);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
       }

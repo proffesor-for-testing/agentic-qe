@@ -9,14 +9,15 @@ import { v4 as uuidv4 } from 'uuid';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { ok, err, type Result } from '../../shared/types';
-import { toError } from '../../shared/error-utils.js';
+import { CallerInputError, toError } from '../../shared/error-utils.js';
 import type { TaskHandlerContext } from './handler-types';
 import { capDiagnostics, getTestRunnerExecutionError, TestRunnerExecutionError } from '../../shared/test-runner-verdict.js';
 import { createVitestJsonReport } from '../../shared/vitest-json-report.js';
-import { jestExactPathPattern, runnerFilePath } from '../../shared/test-runner-args.js';
+import { isAllowedTestPathSpelling, jestExactPathPattern, runnerFilePath } from '../../shared/test-runner-args.js';
 import { testCaseFailureMessage, testCasesFromRunnerReport } from '../../domains/test-execution/services/runner-test-cases.js';
 import { createPytestJunitReport, isPythonTestFile, pytestCommand, pytestRunFromReport, PYTEST_ENV } from '../../shared/pytest-junit-report.js';
-import { runTestRunnerProcess } from '../../shared/test-runner-process.js';
+import { runTestRunnerProcess, type TestRunnerProcessResult } from '../../shared/test-runner-process.js';
+import { npmCliUnavailableError, shellFreeCommand } from '../../shared/npm-cli-invocation.js';
 import { MAX_PAYLOAD_FILE_BYTES, requirePayloadFiles } from '../../shared/io/payload-path-guard.js';
 import { groupByRunnerProject, requireTestRunTargets, runnerFrameworkFor } from '../../shared/test-runner-project.js';
 import { unexecutableReason } from '../../domains/test-generation/gates/gate-verdict.js';
@@ -109,6 +110,17 @@ async function runPytestTests(testFiles: string[], cwd: string): Promise<Result<
 }
 
 /**
+ * `npx <args>` through runTestRunnerProcess: node + npx-cli.js on Windows,
+ * where npx.cmd cannot start without a shell (#1530); a spawn-style ENOENT
+ * result when neither is available.
+ */
+function runNpx(args: string[], options: { cwd: string; timeout: number }): Promise<TestRunnerProcessResult> {
+  const npx = shellFreeCommand('npx', args);
+  if (!npx) return Promise.resolve({ status: null, signal: null, stdout: '', stderr: '', error: npmCliUnavailableError('npx') });
+  return runTestRunnerProcess(npx[0], npx[1], options);
+}
+
+/**
  * Run `testFiles` (paths relative to the process cwd, or absolute) with the
  * runner started in `cwd`.
  */
@@ -117,7 +129,7 @@ async function runProjectTests(testFiles: string[], cwd: string): Promise<Result
   // #1074: run the runner asynchronously so the MCP server keeps serving
   // other requests (task_status, task_cancel, ...) during the test run.
   const options = { cwd, timeout: 120000 };
-  const runJest = () => runTestRunnerProcess('npx', ['jest', ...testFiles.map(file => jestExactPathPattern(file)), '--json'], options);
+  const runJest = () => runNpx(['jest', ...testFiles.map(file => jestExactPathPattern(file)), '--json'], options);
   let runner = 'vitest';
   let execution;
   let output = '';
@@ -132,7 +144,7 @@ async function runProjectTests(testFiles: string[], cwd: string): Promise<Result
     const report = createVitestJsonReport();
     try {
       // #909: absolute paths cannot be read as flags (e.g. a "--watch" entry).
-      execution = await runTestRunnerProcess('npx', ['vitest', 'run', ...testFiles.map(file => runnerFilePath(file)), '--reporter=json', ...report.args], options);
+      execution = await runNpx(['vitest', 'run', ...testFiles.map(file => runnerFilePath(file)), '--reporter=json', ...report.args], options);
       output = execution.error || execution.signal
         ? ''
         : report.read(execution.stdout || '') ?? '';
@@ -194,6 +206,16 @@ export function registerTestExecutionHandlers(ctx: TaskHandlerContext): void {
       behaviorExamples?: import('../../domains/test-generation/interfaces').BehaviorExample[];
       aiEnhancement?: boolean;
     };
+
+    // #1683: a malformed payload (e.g. from task_submit) is the caller's error,
+    // named here rather than surfacing as a Node fs or JavaScript error.
+    if (payload.sourceCode !== undefined && typeof payload.sourceCode !== 'string') {
+      return err(new CallerInputError('Invalid generate-tests payload: sourceCode must be a string.'));
+    }
+    if (payload.sourceFiles !== undefined && (!Array.isArray(payload.sourceFiles)
+      || payload.sourceFiles.some((f) => typeof f !== 'string'))) {
+      return err(new CallerInputError('Invalid generate-tests payload: sourceFiles must be an array of file paths.'));
+    }
 
     try {
       // #567: honor the tool's documented `aiEnhancement` knob (default true).
@@ -376,13 +398,19 @@ export function registerTestExecutionHandlers(ctx: TaskHandlerContext): void {
     try {
       const requestedFiles = payload.testFiles || [];
 
+      // #1683: a testFiles value that is not a list of paths is the caller's error.
+      if (!Array.isArray(requestedFiles) || requestedFiles.some((file) => typeof file !== 'string')) {
+        return err(new CallerInputError('Invalid execute-tests payload: testFiles must be an array of test file paths.'));
+      }
+
       if (requestedFiles.length === 0) {
         return err(new TestRunnerExecutionError('No test files specified. Provide testFiles array with paths to test files.'));
       }
 
-      // Validate test file paths before invoking a runner.
-      const safePathPattern = /^[a-zA-Z0-9_./@-]+$/;
-      if (requestedFiles.some(file => !safePathPattern.test(file))) {
+      // Validate test file paths before invoking a runner. #1607: absolute
+      // Windows paths (C:\..., C:/..., UNC) are allowed on Windows; the
+      // confinement below still refuses any path outside the project root.
+      if (requestedFiles.some(file => !isAllowedTestPathSpelling(file))) {
         return err(new TestRunnerExecutionError('Some test file paths contain invalid characters and were rejected. Provide concrete paths; expand glob patterns before calling.'));
       }
       // #1126: a runner executes what it is given, so only files and

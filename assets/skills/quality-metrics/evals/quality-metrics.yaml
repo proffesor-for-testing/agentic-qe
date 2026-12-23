@@ -20,6 +20,7 @@
 
 skill: quality-metrics
 version: 1.0.0
+canary: "aqe-eval-canary:8d043361-4235-45b9-aea3-301498148267"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Comprehensive evaluation suite for the quality-metrics skill.
   Tests DORA metrics calculation, quality gate definition, bug escape rate

@@ -1,6 +1,11 @@
 ---
 name: "Verification & Quality Assurance"
 description: "Verify agent-written changes before they are kept: run the tests, measure coverage, scan for vulnerabilities, apply AQE's fail-closed quality gate, and revert with git when the verdict is a failure. Use when an agent's output needs a measured pass/fail decision rather than a self-reported one."
+trust_tier: 3
+validation:
+  schema_path: schemas/output.json
+  validator_path: scripts/validate-config.json
+  eval_path: evals/verification-quality.yaml
 ---
 
 # Verification & Quality Assurance Skill

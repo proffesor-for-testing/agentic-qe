@@ -1,0 +1,72 @@
+{
+  "tool": "memory_store",
+  "definition": {
+    "description": "Store a key-value pair in memory with optional namespace and TTL. Example: memory_store({ key: \"pattern-auth\", value: { type: \"jwt\" }, namespace: \"patterns\" })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "Memory key"
+        },
+        "value": {
+          "type": "object",
+          "description": "Value to store"
+        },
+        "namespace": {
+          "type": "string",
+          "description": "Memory namespace",
+          "default": "default"
+        }
+      },
+      "required": [
+        "key",
+        "value"
+      ]
+    }
+  },
+  "cases": {
+    "store": {
+      "request": {
+        "name": "memory_store",
+        "arguments": {
+          "key": "golden-key",
+          "value": {
+            "v": 1
+          },
+          "namespace": "golden"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "stored": true,
+            "key": "golden-key",
+            "namespace": "golden",
+            "timestamp": "<time>",
+            "persisted": true,
+            "vectorIndex": "<ignored>"
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "memory_store",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Invalid memory_store params: 'key' is required (non-empty string); 'value' is required"
+        }
+      }
+    }
+  },
+  "cli": {}
+}

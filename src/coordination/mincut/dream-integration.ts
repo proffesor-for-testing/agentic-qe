@@ -31,6 +31,7 @@ import { StrangeLoopController, StrangeLoopConfig } from './strange-loop';
 import { MinCutPersistence } from './mincut-persistence';
 import { SwarmGraph } from './swarm-graph';
 import { DEFAULT_PROVENANCE_TIER } from '../../learning/provenance-tier.js';
+import { isAutomaticDreamingEnabled, isDreamExecutionDisabled } from '../../learning/dream/dream-policy.js';
 import {
   reExecutePathGate,
   pathGateFingerprint,
@@ -1154,6 +1155,12 @@ export class DreamMinCutController {
    * 5. Records meta-learning
    */
   async dream(durationMs?: number): Promise<DreamCycleResult | null> {
+    // #1581: no dream (and no fallback result) while AQE_DREAM_EXECUTION refuses dreams.
+    if (isDreamExecutionDisabled()) {
+      console.warn('[DreamMinCutController] Dream cycles are disabled by operator policy (AQE_DREAM_EXECUTION)');
+      return null;
+    }
+
     // Try to load dream engine
     if (!this.dreamEngine) {
       try {
@@ -1302,7 +1309,8 @@ export class DreamMinCutController {
     let dreamTriggered = false;
     let dreamResult: DreamCycleResult | null = null;
 
-    if (this.integration.shouldTriggerDream()) {
+    // #1581: an observation-triggered dream is an automatic one.
+    if (isAutomaticDreamingEnabled() && this.integration.shouldTriggerDream()) {
       dreamTriggered = true;
       dreamResult = await this.dream();
     }
@@ -1369,6 +1377,7 @@ export class DreamMinCutController {
 
   private async checkAndTriggerDream(): Promise<void> {
     if (!this.running) return;
+    if (!isAutomaticDreamingEnabled()) return; // #1581: a timed dream is an automatic one
 
     if (this.integration.shouldTriggerDream()) {
       console.log('[DreamMinCutController] Triggering scheduled dream cycle');

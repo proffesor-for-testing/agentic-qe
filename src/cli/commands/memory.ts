@@ -10,11 +10,12 @@ import { Command } from 'commander';
 import chalk from 'chalk';
 import type { CLIContext } from '../handlers/interfaces.js';
 import { toErrorMessage } from '../../shared/error-utils.js';
+import type { EnsureMemoryReady } from '../helpers/standalone-memory.js';
 
 export function createMemoryCommand(
   context: CLIContext,
   cleanupAndExit: (code: number) => Promise<never>,
-  ensureMemoryReady: () => Promise<boolean>
+  ensureMemoryReady: EnsureMemoryReady
 ): Command {
   const memory = new Command('memory')
     .description('Memory store, retrieve, search, and delete operations')
@@ -97,7 +98,7 @@ Examples:
     .option('--include-metadata', 'Include metadata in response')
     .option('--json', 'Output as JSON')
     .action(async (options) => {
-      if (!await ensureMemoryReady()) return;
+      if (!await ensureMemoryReady({ readOnly: true, json: options.json })) return;
 
       try {
         const { handleMemoryRetrieve } = await import('../../mcp/handlers/memory-handlers.js');
@@ -147,7 +148,7 @@ Examples:
         await cleanupAndExit(1);
       }
 
-      if (!await ensureMemoryReady()) return;
+      if (!await ensureMemoryReady({ readOnly: true, json: options.json })) return;
 
       try {
         const { handleMemoryQuery } = await import('../../mcp/handlers/memory-handlers.js');
@@ -193,7 +194,7 @@ Examples:
     .option('--limit <n>', 'Maximum results', '50')
     .option('--json', 'Output as JSON')
     .action(async (options) => {
-      if (!await ensureMemoryReady()) return;
+      if (!await ensureMemoryReady({ readOnly: true, json: options.json })) return;
 
       try {
         const { handleMemoryQuery } = await import('../../mcp/handlers/memory-handlers.js');
@@ -232,7 +233,7 @@ Examples:
     .option('--namespace <ns>', 'Namespace', 'default')
     .option('--json', 'Output as JSON')
     .action(async (options) => {
-      if (!await ensureMemoryReady()) return;
+      if (!await ensureMemoryReady({ readOnly: true, json: options.json })) return;
 
       try {
         const { handleMemoryDelete } = await import('../../mcp/handlers/memory-handlers.js');
@@ -295,9 +296,12 @@ Examples:
 
         if (options.json) {
           console.log(JSON.stringify(result, null, 2));
+          // #1681: a refused share exits non-zero in JSON mode too.
+          if (!result.success) await cleanupAndExit(1);
         } else if (result.success && result.data) {
-          console.log(chalk.green(`  ✓ Shared knowledge from ${result.data.sourceAgent} to ${result.data.targetAgents.join(', ')}`));
+          console.log(chalk.green(`  ✓ Stored knowledge from ${result.data.sourceAgent} for ${result.data.targetAgents.join(', ')} (no agent is notified)`));
           console.log(chalk.gray(`    Domain: ${result.data.domain}`));
+          console.log(chalk.gray(`    Key: ${result.data.key} (namespace ${result.data.namespace})`));
         } else {
           console.error(chalk.red(`  ✗ ${result.error}`));
           await cleanupAndExit(1);
@@ -314,7 +318,7 @@ Examples:
     .description('Show memory usage statistics')
     .option('--json', 'Output as JSON')
     .action(async (options) => {
-      if (!await ensureMemoryReady()) return;
+      if (!await ensureMemoryReady({ readOnly: true, json: options.json })) return;
 
       try {
         const { handleMemoryUsage } = await import('../../mcp/handlers/memory-handlers.js');

@@ -1,0 +1,73 @@
+{
+  "tool": "team_broadcast",
+  "definition": {
+    "description": "Broadcast a message to all agents in a domain. Example: team_broadcast({ domain: \"test-execution\", type: \"alert\", payload: { msg: \"new build\" } })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "type": "string",
+          "description": "Domain to broadcast to"
+        },
+        "type": {
+          "type": "string",
+          "description": "Message type",
+          "enum": [
+            "task-assignment",
+            "finding",
+            "challenge",
+            "consensus",
+            "alert",
+            "heartbeat",
+            "idle-notification",
+            "completion-report"
+          ]
+        },
+        "payload": {
+          "type": "object",
+          "description": "Message payload"
+        }
+      },
+      "required": [
+        "domain",
+        "type",
+        "payload"
+      ]
+    }
+  },
+  "cases": {
+    "no-team": {
+      "request": {
+        "name": "team_broadcast",
+        "arguments": {
+          "domain": "test-generation",
+          "type": "alert",
+          "payload": {}
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "No team found for domain: test-generation"
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "team_broadcast",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Invalid message type: 'undefined'. Valid types: task-assignment, finding, challenge, consensus, alert, heartbeat, idle-notification, completion-report"
+        }
+      }
+    }
+  },
+  "cli": {}
+}

@@ -6,8 +6,8 @@
 # Tests quality gates, metrics aggregation, trend analysis, deployment
 # readiness evaluation, and quality scoring.
 #
-# Schema: .claude/skills/.validation/schemas/skill-eval.schema.json
-# Validator: .claude/skills/qe-quality-assessment/scripts/validate-config.json
+# Schema: node_modules/agentic-qe/assets/skills/.validation/schemas/skill-eval.schema.json
+# Validator: scripts/validate-config.json (in this skill directory)
 #
 # Coverage:
 # - Code quality metrics (complexity, maintainability, duplication)
@@ -20,6 +20,7 @@
 
 skill: qe-quality-assessment
 version: 1.0.0
+canary: "aqe-eval-canary:66b0db88-5504-40cc-801c-a3a9da6aab45"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Comprehensive evaluation suite for the qe-quality-assessment skill.
   Tests automated quality gates, metrics aggregation, trend analysis,

@@ -30,7 +30,8 @@
  * time.
  */
 
-import Database, { type Database as DatabaseType } from 'better-sqlite3';
+import Database from 'better-sqlite3';
+import type { SqliteDatabase as DatabaseType } from '../shared/sqlite-types.js';
 import { toErrorMessage } from '../shared/error-utils.js';
 import { ensurePatternFtsInSync, patternFtsNeedsRepair } from './pattern-fts-self-heal.js';
 
@@ -84,6 +85,8 @@ export const STARTUP_SCHEMA_STEPS: readonly StartupSchemaStep[] = [
         if (!m.deduplicateQePatterns(db)) throw new Error('qe_patterns deduplication failed (see debug log)');
         m.ensurePatternEmbeddingSpaceSchema(db);
         m.ensurePatternReuseSchema(db);
+        // #1585: the RVF re-index queue and its triggers on qe_pattern_embeddings.
+        m.ensureRvfReindexQueueSchema(db);
       };
     },
   },

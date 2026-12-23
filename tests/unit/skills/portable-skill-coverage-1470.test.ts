@@ -122,7 +122,7 @@ else
   echo "MICHELIN STAR: \${coverage}% coverage"
 fi`;
     const p = project({ output: 'All files: 93.50%\n' });
-    const r = h.run('bash', ['-c', OLD_PARSER], { cwd: p.dir, env: p.env });
+    const r = h.runInline(OLD_PARSER, [], { cwd: p.dir, env: p.env });
     expect(r.stderr).toMatch(/invalid option -- P/);
     expect(r.stdout).toMatch(/MICHELIN STAR: % coverage/); // the defect
   });

@@ -1,0 +1,41 @@
+{
+  "tool": "session_cache_stats",
+  "definition": {
+    "description": "Get session operation cache statistics: hit rate, cache size, tokens saved via O(1) fingerprint reuse. Example: session_cache_stats({})",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "session_cache_stats",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "size": 0,
+            "hits": 0,
+            "misses": 0,
+            "hitRate": 0,
+            "estimatedTokensSaved": 0,
+            "hitRatePercent": "0.0%",
+            "description": "Session cache provides O(1) exact-match lookups before HNSW similarity search",
+            "compaction": {
+              "conversationMessages": "<ignored>",
+              "budget": "<ignored>",
+              "recentFiles": [],
+              "isCompacting": false
+            }
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

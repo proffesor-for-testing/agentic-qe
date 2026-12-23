@@ -62,9 +62,30 @@ function getMemoryBackend(): MemoryBackend | null {
 // Memory Store Handler
 // ============================================================================
 
+/**
+ * #1683: caller errors for malformed memory_store input, named by parameter,
+ * instead of the SQLite or JavaScript error the store would raise.
+ */
+function memoryStoreInputError(params: MemoryStoreParams): string | undefined {
+  const problems: string[] = [];
+  if (typeof params.key !== 'string' || params.key.trim() === '') {
+    problems.push("'key' is required (non-empty string)");
+  }
+  if (params.value === undefined) {
+    problems.push("'value' is required");
+  }
+  if (params.namespace !== undefined && typeof params.namespace !== 'string') {
+    problems.push("'namespace' must be a string");
+  }
+  return problems.length > 0 ? `Invalid memory_store params: ${problems.join('; ')}` : undefined;
+}
+
 export async function handleMemoryStore(
   params: MemoryStoreParams
 ): Promise<ToolResult<MemoryStoreResult>> {
+  const inputError = memoryStoreInputError(params ?? ({} as MemoryStoreParams));
+  if (inputError) return { success: false, error: inputError };
+
   const memory = getMemoryBackend();
   if (!memory) {
     return {
@@ -267,6 +288,14 @@ function isNaturalLanguageQuery(pattern: string): boolean {
 export async function handleMemoryQuery(
   params: MemoryQueryParams
 ): Promise<ToolResult<MemoryQueryResult>> {
+  // #1683: a non-string pattern or namespace is the caller's error, named here
+  // rather than surfacing as a JavaScript error from the matcher.
+  for (const field of ['pattern', 'namespace'] as const) {
+    if (params?.[field] !== undefined && typeof params[field] !== 'string') {
+      return { success: false, error: `Invalid memory_query params: '${field}' must be a string` };
+    }
+  }
+
   const memory = getMemoryBackend();
   if (!memory) {
     return {
@@ -493,15 +522,50 @@ interface MemoryShareParams {
 }
 
 interface MemoryShareResult {
+  /** Kept for compatibility: true when the knowledge was stored. */
   shared: boolean;
+  /** #1681: the knowledge was written to memory under key/namespace. */
+  stored: boolean;
+  key: string;
+  namespace: string;
+  /** #1681: what a share does and does not do (no agent is notified). */
+  note: string;
   sourceAgent: string;
   targetAgents: string[];
   domain: string;
 }
 
+/** Namespace memory_share writes to; read with memory_retrieve({ key, namespace }). */
+const SHARE_NAMESPACE = 'agent-knowledge';
+
+/**
+ * #1681: a share needs a source, at least one target, a domain and content.
+ * Without content nothing is shared, so the call is refused, not reported as
+ * shared. Returns the caller error, or null when the parameters are usable.
+ */
+function memoryShareInputError(params: Partial<MemoryShareParams> | undefined): string | null {
+  const p = params ?? {};
+  const nonEmpty = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '';
+  if (!nonEmpty(p.sourceAgentId)) return "Missing required parameter 'sourceAgentId' (non-empty string).";
+  if (!Array.isArray(p.targetAgentIds) || p.targetAgentIds.length === 0 || !p.targetAgentIds.every(nonEmpty)) {
+    return "Missing required parameter 'targetAgentIds' (non-empty array of agent ID strings).";
+  }
+  if (!nonEmpty(p.knowledgeDomain)) return "Missing required parameter 'knowledgeDomain' (non-empty string).";
+  const content = p.knowledgeContent;
+  if (typeof content !== 'object' || content === null || Array.isArray(content) || Object.keys(content).length === 0) {
+    return "Missing required parameter 'knowledgeContent' (non-empty object): there is nothing to share, so nothing was shared.";
+  }
+  return null;
+}
+
 export async function handleMemoryShare(
   params: MemoryShareParams
 ): Promise<ToolResult<MemoryShareResult>> {
+  const inputError = memoryShareInputError(params);
+  if (inputError) {
+    return { success: false, error: inputError };
+  }
+
   const memory = getMemoryBackend();
   if (!memory) {
     return {
@@ -560,9 +624,9 @@ export async function handleMemoryShare(
       }
     }
 
-    await memory.set(sharedKey, sharedContent, {
-      namespace: 'agent-knowledge',
-    });
+    // #1681: stored the way memory_store stores (`<namespace>:<key>`), so the
+    // shared knowledge can be read back with memory_retrieve / memory_query.
+    await memory.set(`${SHARE_NAMESPACE}:${sharedKey}`, sharedContent);
 
     // ADR-058: Register pattern after successful share
     if (isMemoryWriteGateEnabled()) {
@@ -575,6 +639,11 @@ export async function handleMemoryShare(
       success: true,
       data: {
         shared: true,
+        stored: true,
+        key: sharedKey,
+        namespace: SHARE_NAMESPACE,
+        note: 'Stored in memory, addressed to the target agent ids. No agent is notified; ' +
+          'read it with memory_retrieve({ key, namespace }).',
         sourceAgent: params.sourceAgentId,
         targetAgents: params.targetAgentIds,
         domain: params.knowledgeDomain,

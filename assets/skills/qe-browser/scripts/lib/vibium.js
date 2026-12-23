@@ -9,6 +9,8 @@
 'use strict';
 
 const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const SKILL_NAME = 'qe-browser';
 const SKILL_VERSION = '1.0.0';
@@ -44,9 +46,36 @@ function injectHeadless(args) {
   return ['--headless', ...args];
 }
 
+// Windows (#1602): `npm install -g vibium` creates a vibium.cmd shim, which
+// spawnSync refuses to start without a shell (EINVAL since CVE-2024-27980),
+// and a shell would route these arguments (URLs, scripts) through cmd.exe.
+// Run the shim's JS entry, <shim dir>\node_modules\vibium\bin\cli.js, with
+// node instead. Only absolute PATH entries are searched. Returns
+// [command, args], or null when the shim's JS entry is missing.
+function vibiumCommand(args, host = {}) {
+  const platform = host.platform || process.platform;
+  if (platform !== 'win32') return ['vibium', args];
+  const exists = host.existsSync || fs.existsSync;
+  const pathEnv = host.pathEnv !== undefined ? host.pathEnv : process.env.PATH;
+  for (const raw of (pathEnv || '').split(';')) {
+    const dir = raw.trim().replace(/^"(.*)"$/, '$1');
+    if (!/^[A-Za-z]:[\\/]/.test(dir) && !/^[\\/]{2}[^\\/]/.test(dir)) continue;
+    if (!exists(path.win32.join(dir, 'vibium.cmd'))) continue;
+    const cli = path.win32.join(dir, 'node_modules', 'vibium', 'bin', 'cli.js');
+    return exists(cli) ? [host.execPath || process.execPath, [cli, ...args]] : null;
+  }
+  return ['vibium', args];
+}
+
 function vibium(args, { input, timeoutMs = 30000 } = {}) {
   const finalArgs = injectHeadless(args);
-  const result = spawnSync('vibium', finalArgs, {
+  const command = vibiumCommand(finalArgs);
+  if (!command) {
+    throw new VibiumUnavailableError(
+      'vibium.cmd was found on PATH but its node_modules\\vibium\\bin\\cli.js was not. Reinstall via `npm install -g vibium`.'
+    );
+  }
+  const result = spawnSync(command[0], command[1], {
     encoding: 'utf8',
     input,
     timeout: timeoutMs,
@@ -283,6 +312,12 @@ function readInlineOrFile(value) {
   return value;
 }
 
+function validateCheckList(checks, arrayError) {
+  if (!Array.isArray(checks)) return arrayError;
+  if (checks.length === 0) return 'checks must contain at least one assertion';
+  return null;
+}
+
 // Exit code contract (F1):
 //   0 — success: every assertion passed / operation completed cleanly
 //   1 — failed:  genuine assertion failure or operation error
@@ -317,6 +352,7 @@ module.exports = {
   isVibiumUnavailable,
   rethrowIfUnavailable,
   vibium,
+  vibiumCommand,
   vibiumJson,
   vibiumEval,
   vibiumEvalStdin,
@@ -325,6 +361,7 @@ module.exports = {
   runOrSkip,
   parseArgs,
   readInlineOrFile,
+  validateCheckList,
   emit,
   fail,
 };

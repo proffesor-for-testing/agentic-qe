@@ -1,0 +1,161 @@
+{
+  "tool": "test_generate_enhanced",
+  "definition": {
+    "description": "Generate unit/integration/e2e tests with AI pattern recognition and anti-pattern detection. By default saves a manifest and report under .agentic-qe/results/tests/, plus each generated test source under .agentic-qe/results/tests/generated/ (paths returned in savedFiles); pass saveResults: false to generate without writing any result files. Example: test_generate_enhanced({ sourceCode: \"function add(a,b){return a+b}\", testType: \"unit\", framework: \"jest\" })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "sourceCode": {
+          "type": "string",
+          "description": "Source code to generate tests for"
+        },
+        "filePath": {
+          "type": "string",
+          "description": "Original source file path (used as the import target in generated tests; if omitted, generated tests reference the temp source)"
+        },
+        "sourceFiles": {
+          "type": "array",
+          "description": "Source files inside the project to generate tests for; used instead of sourceCode/filePath.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "language": {
+          "type": "string",
+          "description": "Programming language (one of: typescript, javascript, python, java, csharp, go, rust, swift, kotlin, dart). Issue #474.",
+          "enum": [
+            "typescript",
+            "javascript",
+            "python",
+            "java",
+            "csharp",
+            "go",
+            "rust",
+            "swift",
+            "kotlin",
+            "dart"
+          ]
+        },
+        "testType": {
+          "type": "string",
+          "description": "Type of tests",
+          "enum": [
+            "unit",
+            "integration",
+            "e2e"
+          ]
+        },
+        "framework": {
+          "type": "string",
+          "description": "Test framework to use. If omitted, derived from `language`.",
+          "enum": [
+            "jest",
+            "vitest",
+            "mocha",
+            "pytest",
+            "node-test",
+            "junit5",
+            "testng",
+            "xunit",
+            "nunit",
+            "go-test",
+            "rust-test",
+            "swift-testing",
+            "xctest",
+            "kotlin-junit",
+            "flutter-test",
+            "jest-rn"
+          ]
+        },
+        "coverageGoal": {
+          "type": "number",
+          "description": "Target coverage percentage (0-100)",
+          "default": 80
+        },
+        "behaviorExamples": {
+          "type": "array",
+          "description": "Trusted specification fixtures: [{functionName: \"add\", args: [2,3], expected: 5}]. Named JS/TS functions with required simple parameters; unit vitest/jest/node-test. No source-derived oracle. Omit for scaffolding.",
+          "items": {
+            "type": "object",
+            "description": "One caller-owned specification example",
+            "properties": {
+              "functionName": {
+                "type": "string",
+                "description": "Named export of the source file to call"
+              },
+              "args": {
+                "type": "array",
+                "description": "Positional JSON arguments; length must equal the function arity",
+                "items": {}
+              },
+              "expected": {
+                "description": "Expected JSON return value (use null for a null result)"
+              }
+            },
+            "required": [
+              "functionName",
+              "args",
+              "expected"
+            ]
+          }
+        },
+        "aiEnhancement": {
+          "type": "boolean",
+          "description": "Enable AI-powered enhancement",
+          "default": true
+        },
+        "detectAntiPatterns": {
+          "type": "boolean",
+          "description": "Detect and report anti-patterns",
+          "default": false
+        },
+        "saveResults": {
+          "type": "boolean",
+          "description": "Save a manifest and report under .agentic-qe/results/tests/ (default true). Set false to generate without writing any files under .agentic-qe/results/. The server state store (.agentic-qe/memory.db) is updated either way.",
+          "default": true
+        }
+      }
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "test_generate_enhanced",
+        "arguments": {
+          "sourceFiles": []
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Failed to generate tests: sourceFiles must be a non-empty array of file paths.",
+          "data": {
+            "callerError": true
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "test_generate_enhanced",
+        "arguments": {
+          "sourceCode": 12345
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Failed to generate tests: sourceCode must be a string.",
+          "data": {
+            "callerError": true
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

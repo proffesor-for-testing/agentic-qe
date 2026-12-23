@@ -21,7 +21,7 @@
  * the scheduler ACTUALLY STARTED, not just that the kernel didn't crash.
  */
 
-import { describe, it, expect, afterEach, beforeEach } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -148,6 +148,42 @@ describe('Kernel DreamScheduler wiring (ADR-094)', () => {
       // And that dispose stops it cleanly (no throw + sets back to undefined).
       await kernel.dispose();
       expect((kernel as unknown as { _dreamScheduler: unknown })._dreamScheduler).toBeUndefined();
+    });
+  });
+
+  // ==========================================================================
+  // #1581: operator env switches keep the scheduler from starting
+  // ==========================================================================
+
+  describe('operator env switches (#1581)', () => {
+    let dataDir: string;
+
+    beforeEach(() => {
+      dataDir = freshDataDir('env-off');
+    });
+
+    afterEach(() => {
+      vi.unstubAllEnvs();
+      cleanupDataDir(dataDir);
+    });
+
+    it.each([
+      ['AQE_DREAM_SCHEDULER_ENABLED', 'false'],
+      ['AQE_DREAM_SCHEDULER_ENABLED', '0'],
+      ['AQE_DREAM_EXECUTION', 'disabled'],
+    ])('%s=%s: the scheduler is not started even with enableDreamScheduler: true', async (name, value) => {
+      vi.stubEnv(name, value);
+      const kernel = createKernel({
+        memoryBackend: 'hybrid',
+        dataDir,
+        enableDreamScheduler: true,
+        enableExperienceBridge: false,
+        lazyLoading: true,
+      }) as QEKernelImpl;
+
+      await kernel.initialize();
+      expect((kernel as unknown as { _dreamScheduler: unknown })._dreamScheduler).toBeUndefined();
+      await kernel.dispose();
     });
   });
 

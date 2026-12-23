@@ -1,0 +1,115 @@
+{
+  "tool": "pipeline_list",
+  "definition": {
+    "description": "List all loaded YAML pipelines. Example: pipeline_list({})",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "pipeline_list",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "pipelines": [
+              {
+                "id": "<id>",
+                "name": "Comprehensive Testing Workflow",
+                "description": "test-generation -> test-execution -> coverage-analysis -> quality-assessment",
+                "version": "1.0.0",
+                "stepCount": 5,
+                "tags": [
+                  "testing",
+                  "quality"
+                ]
+              },
+              {
+                "id": "<id>",
+                "name": "Defect Prevention Workflow",
+                "description": "code-intelligence (impact) -> defect-intelligence (predict) -> test-generation (for risky areas)",
+                "version": "1.0.0",
+                "stepCount": 3,
+                "tags": [
+                  "defect",
+                  "prevention",
+                  "ai"
+                ],
+                "triggers": [
+                  "code-intelligence.ImpactAnalysisCompleted"
+                ]
+              },
+              {
+                "id": "<id>",
+                "name": "Pre-Release Workflow",
+                "description": "security-audit -> quality-gate -> deployment-advisor",
+                "version": "1.0.0",
+                "stepCount": 3,
+                "tags": [
+                  "release",
+                  "security",
+                  "deployment"
+                ],
+                "triggers": [
+                  "quality-assessment.QualityGateEvaluated"
+                ]
+              },
+              {
+                "id": "<id>",
+                "name": "Continuous Learning Workflow",
+                "description": "Collect patterns -> consolidate -> transfer -> optimize",
+                "version": "1.0.0",
+                "stepCount": 4,
+                "tags": [
+                  "learning",
+                  "optimization",
+                  "ai"
+                ]
+              },
+              {
+                "id": "<id>",
+                "name": "Morning Sync Protocol",
+                "description": "Daily quality synchronization across all domains",
+                "version": "1.0.0",
+                "stepCount": 5,
+                "tags": [
+                  "protocol",
+                  "daily",
+                  "sync"
+                ]
+              },
+              {
+                "id": "<id>",
+                "name": "QCSD Ideation Swarm",
+                "description": "Quality Conscious Software Delivery ideation phase: [url-extraction] -> [flag-detection] -> quality-criteria (HTSM) -> [testability, risk, requirements, security*, accessibility*, qx*] in parallel -> aggregated report. Supports live website URLs with conditional agent spawning based on HAS_UI, HAS_SECURITY, HAS_UX flags.",
+                "version": "3.0.0",
+                "stepCount": 10,
+                "tags": [
+                  "qcsd",
+                  "ideation",
+                  "quality-criteria",
+                  "htsm",
+                  "shift-left",
+                  "url-analysis"
+                ],
+                "triggers": [
+                  "requirements-validation.EpicCreated",
+                  "requirements-validation.SprintPlanningStarted"
+                ]
+              }
+            ],
+            "total": 6
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

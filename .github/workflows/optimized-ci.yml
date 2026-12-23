@@ -95,6 +95,79 @@ jobs:
           fi
           echo "Publish assets match their sources."
 
+  # ─── Plugin versions and package contents (#1641) ───
+  # `npm version` bumps the plugin manifests and MCP pins, and package.json
+  # `files` decides which hook and skill assets reach npm. Nothing checked
+  # either before a release, so a plugin version left behind or a hook file
+  # dropped from the tarball would ship unnoticed. The pack checks use
+  # `npm pack --dry-run` and need no build.
+  plugin-packaging:
+    name: Plugin Versions & Package Contents
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: '24.22.1' }
+      - run: npm ci --ignore-scripts
+      - name: Plugin versions and MCP pins match package.json
+        run: node scripts/sync-plugin-versions.cjs --check
+      - name: Claude Code fleet plugin contract
+        run: npm run plugin:smoke
+      - name: Codex package contents
+        run: npm run verify:codex-package
+      - name: Antigravity package contents
+        run: npm run verify:antigravity-package
+
+  # Eval contamination guard (#1548, eval plan A21): eval cases must not copy
+  # their skill's or agent's text, every suite carries a canary, and the
+  # held-out split is recorded. Workflow secret lint (#1545, A17): provider
+  # keys stay out of reach of fork PRs. Both are deterministic and need no build.
+  eval-guards:
+    name: Eval & Workflow Secret Guards
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: '24.22.1' }
+      - run: npm ci --ignore-scripts
+      - name: Eval contamination, canary and held-out split
+        run: npm run verify:eval-guards
+      - name: Provider keys unreachable from fork PRs
+        run: npm run lint:workflow-secrets
+
+  # ─── Public declarations (#1443) ───
+  # Our .d.ts files ship to every consumer. A type imported from a package
+  # whose types the consumer does not get (a devDependency, or better-sqlite3
+  # whose @types package is a devDependency) is TS7016/TS2307 for consumers
+  # with skipLibCheck: false and a silent `any` for everyone else. Scan the
+  # built declarations, then type-check every typed `exports` entry from a
+  # clean install of the packed tarball with skipLibCheck: false.
+  public-declarations:
+    name: Public Declarations
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: '24.22.1', cache: 'npm' }
+      - run: npm ci
+      - run: npm run build
+      - name: Scan declarations for imports consumers cannot resolve
+        run: node scripts/check-public-declarations.mjs
+      - name: Type-check the packed tarball as a consumer (skipLibCheck false)
+        run: |
+          set -euo pipefail
+          TARBALL=$(npm pack --ignore-scripts --json --pack-destination "${RUNNER_TEMP}" | jq -r '.[0].filename')
+          node scripts/check-public-declarations.mjs --consumer "${RUNNER_TEMP}/${TARBALL}"
+
   # ─── Witness chain audit gate (ADR-070 Phase 6.2 / A13) ───
   # Seeds a throwaway chain (append -> archive -> verify, then a deliberate
   # tamper) and exercises the real `aqe audit verify --chain=audit` path
@@ -111,6 +184,31 @@ jobs:
         with: { node-version: '24.22.1', cache: 'npm' }
       - run: npm ci
       - run: npx tsx scripts/witness-chain-audit-gate.ts
+
+  # ─── MCP contract goldens (evals lane, #1543) ───
+  # One deterministic, offline, $0 request/response golden per advertised MCP
+  # tool, run against the built server in a fresh empty fixture per tool:
+  # response contract, empty-project truthfulness (no invented findings),
+  # bad-input error shapes and CLI-MCP parity. Known product bugs are listed
+  # in verification/mcp-goldens/manifest.json and must keep reproducing.
+  mcp-contract-goldens:
+    name: MCP Contract Goldens
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: '24.22.1', cache: 'npm' }
+      - run: npm ci
+      - run: npm run build
+      - name: Check MCP contract goldens
+        run: timeout 600 npm run test:mcp:goldens -- --json mcp-contract-goldens-report.json
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mcp-contract-goldens-report
+          path: mcp-contract-goldens-report.json
+          retention-days: 14
 
   # ─── Journey Tests: 4 parallel shards ───
   # Previously a single 25-min job that timed out. Now 4 shards of ~5-8 min each.

@@ -2,6 +2,38 @@
 
 Newest first. One `## <version> — <date>` heading per version, then `feat:`, `fix:`, `breaking:` and `chore:` bullets. Since 3.15.0 the plugin version tracks the `agentic-qe` npm package version (see [ADR-0001](docs/adrs/0001-agentic-qe-fleet-contract.md)). Built from git history.
 
+## 3.16.1 — 2026-12-21
+
+- chore: MCP server pin and mod version move to `agentic-qe@3.16.1` (dangerous-command check and file guard read the real hook event, no auto-approval of commands and edits, honest Antigravity command outcomes, `code_impact` MCP tool, absolute paths from MCP `code_index`; see the root CHANGELOG).
+
+## 3.16.0 — 2026-12-18
+
+- chore: MCP server pin and mod version move to `agentic-qe@3.16.0` (Google Antigravity support, brain import hardening, clean pattern text in MCP learning tools, honest change-impact risk, timestamp and Windows path fixes; see the root CHANGELOG).
+
+## 3.15.28 — 2026-12-14
+
+- chore: MCP server pin and mod version move to `agentic-qe@3.15.28` (learned pattern text cleaned and capped before it reaches model context, re-index triggers keep pattern search in step after imports and downgrades, quality daemon CI alerts and unknown health; see the root CHANGELOG).
+
+## 3.15.27 — 2026-12-11
+
+- chore: MCP server pin and mod version move to `agentic-qe@3.15.27` (npx and npm run without a shell on Windows at every runtime site, skill evals built from each skill's own SKILL.md, dream gap check fixes; see the root CHANGELOG).
+
+## 3.15.26 — 2026-12-10
+
+- fix: the advisor helper's npx fallback works on Windows, using npm's `npx-cli.js` with the current Node binary instead of the `npx.cmd` shim (#1528).
+- fix: the advisor helper's npx fallback runs from a private per-user directory, so the project's `.npmrc`, a committed `node_modules` or a planted `node_modules/.bin` can't change what runs. The helper uses the same project-root rules as the CLI (#1534).
+- chore: MCP server pin and mod version move to `agentic-qe@3.15.26` (MCP advisor runs its own CLI, dream cycles can be turned off, vector index limited to the active embedding model; see the root CHANGELOG).
+
+## 3.15.25 — 2026-12-01
+
+- fix: the advisor step in qe-coverage-specialist, qe-fleet-commander and qe-test-architect works in a plugin-only install. The plugin ships `helpers/advisor-call.cjs`, called through `${CLAUDE_PLUGIN_ROOT}`, and its npx fallback runs `agentic-qe` instead of the unrelated `aqe` package (#1506).
+- fix: skills, agents and commands no longer link to skills or `.claude/` files the plugin doesn't ship; run history lives at `.agentic-qe/run-history/<skill>.json`, and CI checks every link from a plugin-only install (#1494, #1506).
+- chore: MCP server pin and mod version move to `agentic-qe@3.15.25` (hooks learn real outcomes from the Claude Code payload, no store created before `aqe init`, MCP session journal fixes; see the root CHANGELOG).
+
+## 3.15.24 — 2026-11-27
+
+- chore: MCP server pin and mod version move to `agentic-qe@3.15.24` (`aqe prove` and routing metrics report only measured results, Claude Flow bridges call real ruflo commands, shipped skill links fixed, published types check with `skipLibCheck: false`; see the root CHANGELOG).
+
 ## 3.15.23 — 2026-11-24
 - fix: Codex no longer warns that the plugin hooks file is invalid. The mod manifest moved to `hooks/aqe-mod.json` (referenced from `.claude-plugin/plugin.json`), and a new `.codex-plugin/plugin.json` declares no hooks (#1475).
 - chore: MCP server pin and mod version move to `agentic-qe@3.15.23` (measured quality gate bound to the gated commit, a real `accessibility_test` audit that runs the requested standard, `aqe quality-gate` works in user projects, portable skill hooks; see the root CHANGELOG).

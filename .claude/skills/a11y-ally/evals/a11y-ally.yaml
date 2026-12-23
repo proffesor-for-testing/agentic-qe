@@ -13,6 +13,7 @@
 
 skill: a11y-ally
 version: 1.0.0
+canary: "aqe-eval-canary:4f037fd7-b2c0-4097-93c3-64d97172e4d4"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Comprehensive evaluation suite for the a11y-ally accessibility auditing skill.
   Tests WCAG 2.2 compliance detection, accessibility findings classification,

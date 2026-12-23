@@ -29,6 +29,7 @@ import {
   type ToolOutcome,
 } from '../../learning/usage-outcome.js';
 import { redactLogText } from '../../logging/redaction.js';
+import { sanitizePatternDescription, sanitizePatternName } from '../../shared/security/untrusted-text.js';
 
 // ============================================================================
 // Types
@@ -102,6 +103,14 @@ export interface DomainHandlerConfig<TParams, TResult> {
 
   /** Optional: Include source code in routing context */
   includeCodeContext?: (params: TParams) => string | undefined;
+
+  /**
+   * Optional (#1684): a caller error found in a completed task's data, e.g. an
+   * input file that could not be read. When it returns a message, the tool
+   * answers `success: false` with that error and keeps the mapped result in
+   * `data`; the run is not recorded as learning.
+   */
+  callerFailure?: (data: Record<string, unknown>) => string | undefined;
 }
 
 /**
@@ -604,8 +613,9 @@ async function searchPatternsForTask(
     return result.value
       .filter(r => r.similarity >= 0.4)
       .map(r => ({
-        name: r.pattern.name,
-        description: r.pattern.description,
+        // #1611: hints reach agent prompts; stored text may come from an import
+        name: sanitizePatternName(r.pattern.name),
+        description: sanitizePatternDescription(r.pattern.description),
         similarity: r.similarity,
         confidence: r.pattern.confidence,
         canReuse: r.canReuse,
@@ -757,6 +767,7 @@ export function createDomainHandler<TParams, TResult extends BaseHandlerResult>(
     mapToResult,
     calculateTimeout,
     includeCodeContext,
+    callerFailure,
   } = config;
 
   return async (params: TParams): Promise<ToolResult<TResult>> => {
@@ -848,6 +859,18 @@ export function createDomainHandler<TParams, TResult extends BaseHandlerResult>(
       );
       // #933: every result-saving tool reports what it wrote, the same way.
       Object.assign(mappedResult, describeSavedResults(saveResults, result.savedFiles));
+
+      // #1684: a completed task can still carry a caller error (an input that
+      // could not be read). It is a failed call, not a success with the reason
+      // buried in data; the mapped fields stay readable in data.
+      const callerFailureMessage = callerFailure?.(data);
+      if (callerFailureMessage) {
+        return {
+          success: false,
+          error: redactLogText(callerFailureMessage, Number.POSITIVE_INFINITY),
+          data: { ...mappedResult, callerError: true } as TResult,
+        };
+      }
 
       // #1014: a run without evidence (a coverage estimate, an UNMEASURED
       // target, an insufficient-evidence gate) still succeeds as a tool call,

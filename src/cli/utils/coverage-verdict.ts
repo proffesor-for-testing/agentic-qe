@@ -320,6 +320,21 @@ export function coverageJson(outcome: CliCoverageOutcome, threshold: number, tar
     case 'analysis-failed':
       return { summary: nulls, meetsThreshold: null, threshold, measured: false, target, error: outcome.message };
     case 'no-sources':
-      return { summary: nulls, meetsThreshold: null, threshold, measured: false, target, warning: 'No source files found' };
+      // #1685: the same no-data fields MCP coverage_analyze_sublinear returns.
+      return {
+        summary: nulls,
+        meetsThreshold: null,
+        threshold,
+        measured: false,
+        unmeasured: true,
+        reason: 'no-source-files',
+        lineCoverage: null,
+        branchCoverage: null,
+        functionCoverage: null,
+        statementCoverage: null,
+        totalFiles: 0,
+        target,
+        warning: 'No source files found under the target, so no coverage was measured.',
+      };
   }
 }

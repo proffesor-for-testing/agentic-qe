@@ -1,0 +1,51 @@
+{
+  "tool": "team_health",
+  "definition": {
+    "description": "Get team health, agent utilization, and consensus status for a domain. Example: team_health({ domain: \"security-compliance\" })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "type": "string",
+          "description": "Domain to check"
+        }
+      },
+      "required": [
+        "domain"
+      ]
+    }
+  },
+  "cases": {
+    "no-team": {
+      "request": {
+        "name": "team_health",
+        "arguments": {
+          "domain": "test-generation"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "No team found for domain: test-generation"
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "team_health",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "No team found for domain: undefined"
+        }
+      }
+    }
+  },
+  "cli": {}
+}

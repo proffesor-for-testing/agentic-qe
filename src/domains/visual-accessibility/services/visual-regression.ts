@@ -44,6 +44,11 @@ import type {
 } from '../../../integrations/vibium/types.js';
 import { toError } from '../../../shared/error-utils.js';
 import {
+  ScreenshotNotCapturedError,
+  compareCapturedImages,
+  visualReportStatus,
+} from './visual-capture-evidence.js';
+import {
   getBrowserClientForUseCase,
   type IBrowserClient,
   type IAgentBrowserClient,
@@ -405,11 +410,12 @@ export class VisualRegressionService implements IVisualRegressionService {
           // Create new baseline
           const setResult = await this.setBaseline(currentScreenshot, 'Initial baseline creation');
           if (setResult.success) {
+            // #1696: a new baseline was recorded; nothing was compared, so it is not a pass
             return ok({
               testId,
               url,
               viewport,
-              passed: true,
+              passed: false,
               diff: null,
               baseline: null,
               current: currentScreenshot,
@@ -419,17 +425,18 @@ export class VisualRegressionService implements IVisualRegressionService {
           }
         }
 
+        // #1696: nothing was compared, so this is not a pass
         return ok({
           testId,
           url,
           viewport,
-          passed: true,
+          passed: false,
           diff: null,
           baseline: null,
           current: currentScreenshot,
           newBaseline: false,
           durationMs: Date.now() - startTime,
-          error: 'No baseline found',
+          error: 'No baseline found; nothing was compared',
         });
       }
 
@@ -485,40 +492,36 @@ export class VisualRegressionService implements IVisualRegressionService {
     let passed = 0;
     let failed = 0;
     let newBaselines = 0;
+    let notMeasured = 0;
 
     try {
       for (const url of urls) {
         for (const viewport of effectiveViewports) {
           const testResult = await this.runTest(url, { ...options, viewport });
 
-          if (testResult.success) {
-            const result = testResult.value;
-
-            if (result.newBaseline) {
-              newBaselines++;
-            }
-
-            if (result.passed) {
-              passed++;
-            } else {
-              failed++;
-            }
-
+          // #1696: a new baseline is `new`, an uncompared or uncaptured test is
+          // `not-measured`; neither is a pass or a failure
+          if (!testResult.success) {
+            notMeasured++;
+            results.push({ url, viewport, status: 'not-measured', notMeasuredReason: testResult.error.message });
+            continue;
+          }
+          const result = testResult.value;
+          if (result.newBaseline) {
+            newBaselines++;
+            results.push({ url, viewport, status: 'new', screenshot: result.current });
+          } else if (!result.diff) {
+            notMeasured++;
             results.push({
-              url,
-              viewport,
-              status: result.newBaseline ? 'new' : result.passed ? 'passed' : 'failed',
-              diff: result.diff ?? undefined,
-              screenshot: result.current,
+              url, viewport, status: 'not-measured', screenshot: result.current,
+              notMeasuredReason: result.error ?? 'No diff was measured',
             });
           } else {
-            // Test execution failed
-            failed++;
+            if (result.passed) passed++;
+            else failed++;
             results.push({
-              url,
-              viewport,
-              status: 'failed',
-              screenshot: this.createErrorScreenshot(url, viewport),
+              url, viewport, status: result.passed ? 'passed' : 'failed',
+              diff: result.diff, screenshot: result.current,
             });
           }
         }
@@ -529,6 +532,8 @@ export class VisualRegressionService implements IVisualRegressionService {
         passed,
         failed,
         newBaselines,
+        notMeasured,
+        status: visualReportStatus(results.length, notMeasured),
         results,
         duration: Date.now() - startTime,
       };
@@ -709,7 +714,7 @@ export class VisualRegressionService implements IVisualRegressionService {
   // ==========================================================================
 
   /**
-   * Compare two screenshots using Vibium or fallback algorithm
+   * Compare two screenshots using Vibium, or a byte check of the two images (#1696)
    */
   async compareScreenshots(
     baseline: Screenshot,
@@ -725,11 +730,12 @@ export class VisualRegressionService implements IVisualRegressionService {
         if (browserResult.success) {
           return browserResult;
         }
-        // Fall through to deterministic comparison on failure
       }
 
-      // Fallback: Use deterministic comparison
-      return ok(this.calculateDeterministicDiff(baseline, current, effectiveThreshold));
+      // #1696: no deterministic stand-in; only real images are compared
+      const local = await compareCapturedImages(baseline, current);
+      if (local.success) await this.storeDiff(local.value);
+      return local;
     } catch (error) {
       return err(toError(error));
     }
@@ -836,7 +842,7 @@ export class VisualRegressionService implements IVisualRegressionService {
    * Priority order:
    * 1. agent-browser (if preferAgentBrowser is true and available)
    * 2. Vibium (if available)
-   * 3. Metadata-only capture (fallback)
+   * 3. Otherwise not captured (#1696): an error, never metadata without an image
    */
   private async captureScreenshot(
     url: string,
@@ -850,7 +856,6 @@ export class VisualRegressionService implements IVisualRegressionService {
   ): Promise<Result<Screenshot, Error>> {
     const viewport = options.viewport || this.config.defaultViewport;
     const screenshotId = uuidv4();
-    const timestamp = new Date();
 
     try {
       if (this.config.useBrowserCapture) {
@@ -879,31 +884,13 @@ export class VisualRegressionService implements IVisualRegressionService {
         }
       }
 
-      // Fallback: Create screenshot metadata without actual image
-      const urlHash = this.hashUrl(url);
-      const viewportKey = `${viewport.width}x${viewport.height}`;
-      const path = FilePath.create(
-        `${this.config.currentDirectory}/${urlHash}_${viewportKey}_${screenshotId}.png`
-      );
-
-      const metadata: ScreenshotMetadata = {
-        browser: 'chromium',
-        os: process.platform,
-        selector: options.waitForSelector,
-        fullPage: options.fullPage ?? false,
-        loadTime: this.estimateLoadTime(url, viewport),
-      };
-
-      const screenshot: Screenshot = {
-        id: screenshotId,
-        url,
-        viewport,
-        timestamp,
-        path,
-        metadata,
-      };
-
-      return ok(screenshot);
+      // #1696: no metadata-only "capture"; without an image nothing was captured
+      return err(new ScreenshotNotCapturedError(
+        `Screenshot not captured for ${url} at ${viewport.width}x${viewport.height}: ` +
+        (this.config.useBrowserCapture
+          ? 'no browser capture backend (agent-browser or Vibium) produced an image.'
+          : 'browser capture is disabled (useBrowserCapture: false).')
+      ));
     } catch (error) {
       return err(toError(error));
     }
@@ -945,7 +932,9 @@ export class VisualRegressionService implements IVisualRegressionService {
           }
 
           // Navigate to URL
+          const navStartedAt = Date.now();
           const navResult = await client.navigate(url);
+          const loadTime = Date.now() - navStartedAt;
           if (!navResult.success) {
             throw new Error(`Failed to navigate to ${url}: ${navResult.error?.message ?? 'Unknown error'}`);
           }
@@ -975,7 +964,7 @@ export class VisualRegressionService implements IVisualRegressionService {
             os: process.platform,
             selector: options.waitForSelector,
             fullPage: options.fullPage ?? false,
-            loadTime: Date.now() - timestamp.getTime() + 500, // Estimate
+            loadTime, // #1696: measured navigation time, not an estimate
           };
 
           const screenshot: Screenshot = {
@@ -1105,142 +1094,6 @@ export class VisualRegressionService implements IVisualRegressionService {
     return err(lastError ?? new Error('Screenshot capture failed'));
   }
 
-  // ==========================================================================
-  // Private Methods - Deterministic Comparison
-  // ==========================================================================
-
-  /**
-   * Calculate diff using deterministic algorithm (fallback when browser unavailable)
-   */
-  private calculateDeterministicDiff(
-    baseline: Screenshot,
-    current: Screenshot,
-    threshold: number
-  ): VisualDiff {
-    let diffPercentage = 0;
-
-    // Factor 1: URL differences
-    if (baseline.url !== current.url) {
-      const urlSimilarity = this.calculateUrlSimilarity(baseline.url, current.url);
-      diffPercentage += (1 - urlSimilarity) * 3;
-    }
-
-    // Factor 2: Viewport differences
-    if (
-      baseline.viewport.width !== current.viewport.width ||
-      baseline.viewport.height !== current.viewport.height
-    ) {
-      const widthDiff = Math.abs(baseline.viewport.width - current.viewport.width);
-      const heightDiff = Math.abs(baseline.viewport.height - current.viewport.height);
-      diffPercentage += (widthDiff + heightDiff) / 100;
-    }
-
-    // Factor 3: Time-based variance
-    const timeDiffMs = Math.abs(
-      baseline.timestamp.getTime() - current.timestamp.getTime()
-    );
-    const daysDiff = timeDiffMs / (1000 * 60 * 60 * 24);
-    diffPercentage += Math.min(daysDiff * 0.1, 1);
-
-    // Factor 4: Mobile vs desktop
-    if (baseline.viewport.isMobile !== current.viewport.isMobile) {
-      diffPercentage += 2;
-    }
-
-    // Factor 5: Device scale factor
-    if (baseline.viewport.deviceScaleFactor !== current.viewport.deviceScaleFactor) {
-      diffPercentage += 0.5;
-    }
-
-    // Apply deterministic noise
-    const urlHash = this.hashUrl(baseline.url + current.url);
-    const hashNum = parseInt(urlHash.substring(0, 6), 36);
-    const noise = (hashNum % 100) / 1000;
-    diffPercentage += noise;
-
-    // Clamp to valid range
-    diffPercentage = Math.min(Math.max(diffPercentage, 0), 100);
-    diffPercentage = Math.round(diffPercentage * 100) / 100;
-
-    // Calculate pixel counts
-    const totalPixels = baseline.viewport.width * baseline.viewport.height;
-    const diffPixels = Math.floor((totalPixels * diffPercentage) / 100);
-
-    // Generate diff regions
-    const regions = this.generateDiffRegions(baseline, current, diffPercentage, hashNum);
-
-    // Determine status
-    const status = this.determineStatus(diffPercentage, threshold);
-
-    // Generate diff image path if there are differences
-    const diffImagePath = diffPercentage > threshold
-      ? FilePath.create(`${this.config.diffDirectory}/${current.id}_diff.png`)
-      : undefined;
-
-    const diff: VisualDiff = {
-      baselineId: baseline.id,
-      comparisonId: current.id,
-      diffPercentage,
-      diffPixels,
-      diffImagePath,
-      regions,
-      status,
-    };
-
-    // Store the diff asynchronously
-    void this.storeDiff(diff);
-
-    return diff;
-  }
-
-  /**
-   * Generate diff regions based on analysis
-   */
-  private generateDiffRegions(
-    baseline: Screenshot,
-    _current: Screenshot,
-    diffPercentage: number,
-    hashNum: number
-  ): DiffRegion[] {
-    const regions: DiffRegion[] = [];
-
-    if (diffPercentage < 0.1) {
-      return regions;
-    }
-
-    const regionCount = Math.min(Math.ceil(diffPercentage), 5);
-
-    for (let i = 0; i < regionCount; i++) {
-      const xOffset = ((hashNum + i * 1000) % 80) / 100;
-      const yOffset = ((hashNum + i * 500) % 80) / 100;
-
-      const x = Math.floor(baseline.viewport.width * xOffset);
-      const y = Math.floor(baseline.viewport.height * yOffset);
-      const width = 30 + (hashNum % 50);
-      const height = 20 + (hashNum % 40);
-
-      const changeTypes = ['added', 'removed', 'modified'] as const;
-      const changeType = changeTypes[(hashNum + i) % 3];
-
-      const significance =
-        diffPercentage > 2 ? 'high' : diffPercentage > 0.5 ? 'medium' : 'low';
-
-      regions.push({
-        x,
-        y,
-        width,
-        height,
-        changeType,
-        significance,
-      });
-    }
-
-    return regions;
-  }
-
-  /**
-   * Determine diff status based on percentage and threshold
-   */
   private determineStatus(diffPercentage: number, threshold: number): DiffStatus {
     if (diffPercentage === 0) return 'identical';
     if (diffPercentage <= threshold) return 'acceptable';
@@ -1365,78 +1218,6 @@ export class VisualRegressionService implements IVisualRegressionService {
       hash = hash & hash;
     }
     return Math.abs(hash).toString(36);
-  }
-
-  /**
-   * Calculate URL similarity (0-1)
-   */
-  private calculateUrlSimilarity(url1: string, url2: string): number {
-    if (url1 === url2) return 1;
-
-    const getUrlParts = (url: string) => {
-      try {
-        const parsed = new URL(url);
-        return { domain: parsed.hostname, path: parsed.pathname };
-      } catch {
-        return { domain: url, path: '' };
-      }
-    };
-
-    const parts1 = getUrlParts(url1);
-    const parts2 = getUrlParts(url2);
-
-    if (parts1.domain === parts2.domain) {
-      const pathParts1 = parts1.path.split('/').filter(Boolean);
-      const pathParts2 = parts2.path.split('/').filter(Boolean);
-      const commonParts = pathParts1.filter(p => pathParts2.includes(p)).length;
-      const maxParts = Math.max(pathParts1.length, pathParts2.length, 1);
-      return 0.5 + (commonParts / maxParts) * 0.5;
-    }
-
-    return 0;
-  }
-
-  /**
-   * Estimate page load time based on URL characteristics
-   */
-  private estimateLoadTime(url: string, viewport: Viewport): number {
-    let loadTime = 800;
-
-    const urlHash = this.hashUrl(url);
-    const hashNum = parseInt(urlHash.substring(0, 4), 36);
-
-    if (url.length > 100) loadTime += 200;
-    if (url.includes('?')) loadTime += 150;
-    if (url.includes('dashboard') || url.includes('admin')) loadTime += 300;
-    if (url.includes('api') || url.includes('json')) loadTime -= 200;
-
-    const pixelCount = viewport.width * viewport.height;
-    loadTime += Math.floor(pixelCount / 50000) * 50;
-
-    if (viewport.isMobile) loadTime -= 100;
-
-    loadTime += hashNum % 400;
-
-    return Math.max(300, Math.min(loadTime, 5000));
-  }
-
-  /**
-   * Create error screenshot placeholder
-   */
-  private createErrorScreenshot(url: string, viewport: Viewport): Screenshot {
-    return {
-      id: uuidv4(),
-      url,
-      viewport,
-      timestamp: new Date(),
-      path: FilePath.create(`${this.config.currentDirectory}/error_${Date.now()}.png`),
-      metadata: {
-        browser: 'unknown',
-        os: process.platform,
-        fullPage: false,
-        loadTime: 0,
-      },
-    };
   }
 
   /**

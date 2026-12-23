@@ -41,7 +41,8 @@ const QX_ANALYZE_SCHEMA: MCPToolSchema = {
     },
     context: {
       type: 'object',
-      description: 'Pre-collected QX context (optional)',
+      description: 'Pre-collected, measured page data (domMetrics, accessibility, performance, metadata, errorIndicators). ' +
+        'Needed for analysis: the tool does not fetch the target, and without measured context nothing is analysed.',
     },
     mode: {
       type: 'string',
@@ -75,6 +76,23 @@ const QX_ANALYZE_SCHEMA: MCPToolSchema = {
 };
 
 // ============================================================================
+// Measured evidence (#1681)
+// ============================================================================
+
+/** QXContext fields that carry measured page data (url/title/framework do not). */
+const MEASURED_CONTEXT_FIELDS = ['domMetrics', 'accessibility', 'performance', 'metadata', 'errorIndicators'] as const;
+
+/** True when the caller supplied at least one measured QXContext section. */
+export function hasMeasuredQXContext(context: unknown): context is QXContext {
+  if (typeof context !== 'object' || context === null || Array.isArray(context)) return false;
+  const record = context as Record<string, unknown>;
+  return MEASURED_CONTEXT_FIELDS.some((field) => {
+    const value = record[field];
+    return typeof value === 'object' && value !== null && Object.keys(value).length > 0;
+  });
+}
+
+// ============================================================================
 // Tool Implementation
 // ============================================================================
 
@@ -95,6 +113,18 @@ export class QXAnalyzeTool extends MCPToolBase<QXAnalyzeParams, QXAnalysisResult
     params: QXAnalyzeParams,
     context: MCPToolContext
   ): Promise<ToolResult<QXAnalysisResult>> {
+    // #1681: this tool analyses pre-collected page evidence; it never fetches
+    // or inspects `target` itself. Without measured context every score and
+    // finding would be invented, so nothing is analysed.
+    if (!hasMeasuredQXContext(params.context)) {
+      return {
+        success: false,
+        error: 'qe/qx/analyze needs a pre-collected `context` with measured page data ' +
+          `(${MEASURED_CONTEXT_FIELDS.join(', ')}); it does not fetch or inspect the target itself. ` +
+          'Nothing was analysed. Collect the page evidence first (for example with qe/a11y/audit or a browser), then pass it as `context`.',
+      };
+    }
+
     const {
       target,
       context: qxContext = this.createMinimalContext(target),

@@ -23,6 +23,7 @@
 import type { ActivationConfig } from './spreading-activation.js';
 import type { DreamEngine, DreamCycleResult } from './dream-engine.js';
 import { toErrorMessage } from '../../shared/error-utils.js';
+import { assertDreamExecutionAllowed } from './dream-policy.js';
 
 // ============================================================================
 // Types
@@ -167,6 +168,8 @@ export class SpeculativeDreamer {
     strategies: DreamStrategy[],
     options: SpeculativeDreamOptions = {},
   ): Promise<SpeculativeDreamResult> {
+    // #1581: refuse the whole run, not each strategy one by one.
+    assertDreamExecutionAllowed();
     if (strategies.length < 1) {
       throw new Error('At least one strategy is required');
     }

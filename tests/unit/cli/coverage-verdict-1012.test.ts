@@ -150,6 +150,34 @@ describe('#1012.2 / #1010 — shared CLI coverage verdict', () => {
     expect(md).not.toMatch(/33\.333/);
   });
 
+  // #1685: an empty target still has a JSON document: an honest no-data
+  // result with the same fields MCP coverage_analyze_sublinear returns.
+  it('a target with no source files gives a no-data JSON result, never an empty document', async () => {
+    fs.mkdirSync(path.join(root, 'empty'));
+    const api = fakeAnalyzer();
+    const outcome = await evaluateCliCoverage(api, path.join(root, 'empty'), 80);
+
+    expect(outcome).toEqual({ kind: 'no-sources' });
+    expect(api.analyze).not.toHaveBeenCalled();
+    const json = coverageJson(outcome, 80, path.join(root, 'empty'));
+    expect(json).toEqual({
+      summary: { line: null, branch: null, function: null, statement: null },
+      meetsThreshold: null,
+      threshold: 80,
+      measured: false,
+      unmeasured: true,
+      reason: 'no-source-files',
+      lineCoverage: null,
+      branchCoverage: null,
+      functionCoverage: null,
+      statementCoverage: null,
+      totalFiles: 0,
+      target: path.join(root, 'empty'),
+      warning: 'No source files found under the target, so no coverage was measured.',
+    });
+    expect(coverageToMarkdown(json as never)).toContain('not evaluated (UNMEASURED)');
+  });
+
   it('a missing target is an error (exit 1)', async () => {
     const outcome = await evaluateCliCoverage(fakeAnalyzer(), path.join(root, 'nope'), 80);
     expect(outcome).toMatchObject({ kind: 'error', reason: 'target-missing' });

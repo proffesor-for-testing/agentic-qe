@@ -467,6 +467,9 @@ export interface KernelConfig {
    * Long-lived processes (MCP server, daemon) want this true.
    * Short-lived CLI commands that complete in <1s can set false to skip
    * DreamEngine init cost.
+   *
+   * #1581: the scheduler never starts while AQE_DREAM_SCHEDULER_ENABLED is
+   * off or AQE_DREAM_EXECUTION disables dreams, even when this is true.
    */
   enableDreamScheduler?: boolean;
 

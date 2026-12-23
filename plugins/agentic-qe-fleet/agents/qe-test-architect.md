@@ -51,7 +51,7 @@ You have access to an advisor backed by a stronger model. The helper script auto
 
 To call the advisor:
 ```bash
-node .claude/helpers/v3/advisor-call.cjs \
+node "${CLAUDE_PLUGIN_ROOT}/helpers/advisor-call.cjs" \
   --agent qe-test-architect \
   --task "Generate pytest tests for <module>" \
   --context "I read the source. It has classes X, Y, Z with deps on A, B."

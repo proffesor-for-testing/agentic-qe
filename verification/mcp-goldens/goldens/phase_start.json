@@ -1,0 +1,64 @@
+{
+  "tool": "phase_start",
+  "definition": {
+    "description": "Trigger phase start hooks to get injected cross-phase signals for agents",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "phase": {
+          "type": "string",
+          "description": "QCSD phase name",
+          "enum": [
+            "ideation",
+            "refinement",
+            "development",
+            "cicd",
+            "production"
+          ]
+        },
+        "context": {
+          "type": "object",
+          "description": "Phase context data"
+        }
+      },
+      "required": [
+        "phase"
+      ]
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "phase_start",
+        "arguments": {
+          "phase": "development"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "injectedSignals": {},
+          "totalSignals": 0
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "phase_start",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "injectedSignals": {},
+          "totalSignals": 0
+        }
+      }
+    }
+  },
+  "cli": {}
+}

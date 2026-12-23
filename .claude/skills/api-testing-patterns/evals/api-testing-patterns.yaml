@@ -13,12 +13,13 @@
 # - Integration with QE agents
 #
 # Schema: .claude/skills/.validation/schemas/skill-eval.schema.json
-# Runner: scripts/run-skill-eval.ts
+# Runner: https://github.com/proffesor-for-testing/agentic-qe/blob/main/scripts/run-skill-eval.ts
 #
 # =============================================================================
 
 skill: api-testing-patterns
 version: 1.0.0
+canary: "aqe-eval-canary:51748b56-1ec2-41e8-9a74-695f056c5d82"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Comprehensive evaluation suite for the api-testing-patterns skill.
   Tests core API testing patterns across REST, GraphQL, contract testing,

@@ -12,7 +12,7 @@
  * - Unified storage via UnifiedMemoryManager (ADR-046)
  */
 
-import { type Database as DatabaseType, type Statement } from 'better-sqlite3';
+import type { SqliteDatabase as DatabaseType, SqliteStatement as Statement } from '../shared/sqlite-types.js';
 import { openDatabase } from '../shared/safe-db.js';
 import { v4 as uuidv4 } from 'uuid';
 import { safeJsonParse } from '../shared/safe-json.js';
@@ -34,6 +34,10 @@ import {
 } from './embedding-space.js';
 import { recordPatternUsage } from './pattern-usage-recorder.js';
 import { MEASURED_USAGE_SQL, USAGE_RUN_SQL } from './usage-outcome.js';
+import { OBSERVED_ROUTING_OUTCOME_SQL } from '../routing/routing-outcomes-migration.js';
+import { legacyHookUsageColumnsSql } from './hook-outcome-provenance.js';
+import { RVF_REINDEX_QUEUE_TABLE, ensureRvfReindexQueueSchema } from './rvf-reindex-queue.js';
+export { RVF_REINDEX_QUEUE_TABLE, ensureRvfReindexQueueSchema } from './rvf-reindex-queue.js';
 
 /**
  * SQLite persistence configuration
@@ -105,6 +109,9 @@ export interface PatternRow {
   reuse_count?: number;
   average_token_savings?: number;
   total_tokens_saved?: number;
+  // #1501: legacy hook fan-out usage (read-time subquery columns)
+  legacy_hook_uses?: number;
+  legacy_hook_successes?: number;
 }
 
 /** A qe_patterns row as a QEPattern (also used by read-only readers, #1422). */
@@ -143,6 +150,10 @@ export function patternFromRow(row: PatternRow): QEPattern {
     reuseCount: row.reuse_count || 0,
     averageTokenSavings: row.average_token_savings || 0,
     totalTokensSaved: row.total_tokens_saved,
+    // #1501: promotion leaves legacy hook fan-out uses out
+    ...((row.legacy_hook_uses ?? 0) > 0
+      ? { legacyHookUsage: { uses: row.legacy_hook_uses ?? 0, successes: row.legacy_hook_successes ?? 0 } }
+      : {}),
   };
 }
 
@@ -224,6 +235,9 @@ const UPSERT_CONTEXT_SQL = `CASE
    AND json_valid(excluded.context_json) AND json_extract(excluded.context_json, '$.curation') IS NULL
   THEN json_set(excluded.context_json, '$.curation', json_extract(qe_patterns.context_json, '$.curation'))
   ELSE excluded.context_json END`;
+
+/** #1585: warn once per process when the re-index queue schema is deferred (several stores may open). */
+let rvfQueueDeferralWarned = false;
 
 /**
  * SQLite-based pattern persistence
@@ -439,6 +453,25 @@ export class SQLitePatternStore {
   private ensureEmbeddingSpaceSchema(): void {
     if (!this.db) throw new Error('Database not initialized');
     ensurePatternEmbeddingSpaceSchema(this.db);
+    // #1585: installing the queue and its triggers is a write (the MCP server
+    // runs it in its startup step). Here it may meet a lock held past
+    // busy_timeout, or a read-only database file; neither may fail the
+    // pattern store. Retried on the next start. Until then the queue reads
+    // as empty, and a vector rewrite by a
+    // writer that relies on the triggers is not queued (as before #1585).
+    try {
+      ensureRvfReindexQueueSchema(this.db);
+    } catch (error) {
+      if (!rvfQueueDeferralWarned) {
+        rvfQueueDeferralWarned = true;
+        console.warn(`[SQLitePatternStore] RVF re-index queue schema deferred to a later start: ${toErrorMessage(error)}`);
+      }
+    }
+  }
+
+  private hasRvfReindexQueue(): boolean {
+    return this.db?.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
+      .get(RVF_REINDEX_QUEUE_TABLE) !== undefined;
   }
 
   private prepareStatements(): void {
@@ -476,7 +509,7 @@ export class SQLitePatternStore {
     `));
 
     this.prepared.set('getPatternWithEmbedding', this.db.prepare(`
-      SELECT p.*, e.embedding, e.dimension, e.space_id
+      SELECT p.*, e.embedding, e.dimension, e.space_id, ${legacyHookUsageColumnsSql('p')}
       FROM qe_patterns p
       LEFT JOIN qe_pattern_embeddings e ON p.id = e.pattern_id
       WHERE p.id = ?
@@ -504,11 +537,11 @@ export class SQLitePatternStore {
     `));
 
     this.prepared.set('getAllPatterns', this.db.prepare(`
-      SELECT * FROM qe_patterns ORDER BY quality_score DESC LIMIT ?
+      SELECT p.*, ${legacyHookUsageColumnsSql('p')} FROM qe_patterns p ORDER BY p.quality_score DESC LIMIT ?
     `));
 
     this.prepared.set('getPatternsByDomain', this.db.prepare(`
-      SELECT * FROM qe_patterns WHERE qe_domain = ? ORDER BY quality_score DESC LIMIT ?
+      SELECT p.*, ${legacyHookUsageColumnsSql('p')} FROM qe_patterns p WHERE p.qe_domain = ? ORDER BY p.quality_score DESC LIMIT ?
     `));
 
     this.prepared.set('getAllEmbeddings', this.db.prepare(`
@@ -522,6 +555,17 @@ export class SQLitePatternStore {
       SELECT e.pattern_id, e.embedding, e.dimension, e.space_id
         FROM qe_pattern_embeddings e
         LEFT JOIN qe_patterns p ON p.id = e.pattern_id
+       ORDER BY COALESCE(p.last_used_at, p.created_at, e.created_at) DESC
+       LIMIT ?
+    `));
+
+    // #1188: same, one embedding space only, so other-space and NULL-space
+    // rows do not use up the backfill cap.
+    this.prepared.set('getRecentEmbeddingsInSpace', this.db.prepare(`
+      SELECT e.pattern_id, e.embedding, e.dimension, e.space_id
+        FROM qe_pattern_embeddings e
+        LEFT JOIN qe_patterns p ON p.id = e.pattern_id
+       WHERE e.space_id = ?
        ORDER BY COALESCE(p.last_used_at, p.created_at, e.created_at) DESC
        LIMIT ?
     `));
@@ -804,20 +848,64 @@ export class SQLitePatternStore {
    * Used by the RVF backfill path so an operator-truncated patterns.rvf does
    * not trigger an unbounded re-ingest of every historical embedding (which
    * is what reproduces the "regrew to 59 GB" pathology after `: > patterns.rvf`).
+   *
+   * With `spaceId`, only rows recorded in that embedding space are returned
+   * (#1188), and the limit applies after that filter.
    */
-  getRecentEmbeddings(limit: number): Array<{ patternId: string; embedding: number[]; spaceId: string | null }> {
+  getRecentEmbeddings(limit: number, spaceId?: string): Array<{ patternId: string; embedding: number[]; spaceId: string | null }> {
     if (!this.db) throw new Error('Database not initialized');
     const cap = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 1000;
 
-    const stmt = this.prepared.get('getRecentEmbeddings');
+    const stmt = this.prepared.get(spaceId ? 'getRecentEmbeddingsInSpace' : 'getRecentEmbeddings');
     if (!stmt) throw new Error('Prepared statement not ready');
 
-    const rows = stmt.all(cap) as EmbeddingRow[];
+    const rows = (spaceId ? stmt.all(spaceId, cap) : stmt.all(cap)) as EmbeddingRow[];
     return rows.map(row => ({
       patternId: row.pattern_id,
       embedding: Array.from(new Float32Array(row.embedding.buffer, row.embedding.byteOffset, row.dimension)),
       spaceId: row.space_id,
     }));
+  }
+
+  /**
+   * Stored vectors with no recorded space or a space other than `spaceId` that
+   * `backfillEmbeddings()` would re-embed (#1188): same filter, so bench rows
+   * and vectors without a pattern row are not counted.
+   */
+  countEmbeddingsOutsideSpace(spaceId: string): number {
+    if (!this.db) throw new Error('Database not initialized');
+    const row = this.db.prepare(`
+      SELECT COUNT(*) AS count FROM qe_pattern_embeddings e
+        JOIN qe_patterns p ON p.id = e.pattern_id
+       WHERE (e.space_id IS NULL OR e.space_id <> ?) AND p.id NOT LIKE 'bench-%'
+    `).get(spaceId) as { count: number };
+    return row.count;
+  }
+
+  /** Pattern ids whose stored vector has no recorded space or another space (#1188). */
+  getEmbeddingIdsOutsideSpace(spaceId: string): string[] {
+    if (!this.db) throw new Error('Database not initialized');
+    const rows = this.db.prepare(
+      'SELECT pattern_id FROM qe_pattern_embeddings WHERE space_id IS NULL OR space_id <> ?',
+    ).all(spaceId) as Array<{ pattern_id: string }>;
+    return rows.map(row => row.pattern_id);
+  }
+
+  /** Up to `limit` ids whose SQLite vector was rewritten after the RVF index took it (#1188). */
+  getRvfReindexQueue(limit: number): string[] {
+    if (!this.db) throw new Error('Database not initialized');
+    const cap = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 1000;
+    if (!this.hasRvfReindexQueue()) return [];
+    const rows = this.db.prepare(
+      `SELECT pattern_id FROM ${RVF_REINDEX_QUEUE_TABLE} ORDER BY queued_at, pattern_id LIMIT ?`,
+    ).all(cap) as Array<{ pattern_id: string }>;
+    return rows.map(row => row.pattern_id);
+  }
+
+  clearRvfReindexQueue(ids: string[]): void {
+    if (!this.db || ids.length === 0 || !this.hasRvfReindexQueue()) return;
+    const stmt = this.db.prepare(`DELETE FROM ${RVF_REINDEX_QUEUE_TABLE} WHERE pattern_id = ?`);
+    this.db.transaction(() => { for (const id of ids) stmt.run(id); })();
   }
 
   getEmbeddingSpaceDiagnostics(activeSpaceId = getActiveEmbeddingSpaceIdentity()?.spaceId ?? null): EmbeddingSpaceDiagnostics {
@@ -963,7 +1051,9 @@ export class SQLitePatternStore {
     };
 
     // routing_outcomes carries (success, quality_score) per closed turn.
-    // Sentinels still have quality_score = -1, so filter to closed rows.
+    // Open sentinels (quality_score = -1) and swept stale sentinels carry no
+    // observed outcome, nor do hook rows closed by the constant --success true;
+    // the closed count, quality average and success count skip them (#1481).
     const routing = safeGet<{
       total: number;
       closed: number;
@@ -972,9 +1062,9 @@ export class SQLitePatternStore {
     }>(`
       SELECT
         COUNT(*) AS total,
-        COUNT(CASE WHEN quality_score >= 0 THEN 1 END) AS closed,
-        AVG(CASE WHEN quality_score >= 0 THEN quality_score END) AS avg_q,
-        COALESCE(SUM(CASE WHEN success = 1 THEN 1 ELSE 0 END), 0) AS succ
+        COUNT(CASE WHEN ${OBSERVED_ROUTING_OUTCOME_SQL} THEN 1 END) AS closed,
+        AVG(CASE WHEN ${OBSERVED_ROUTING_OUTCOME_SQL} THEN quality_score END) AS avg_q,
+        COALESCE(SUM(CASE WHEN success = 1 AND ${OBSERVED_ROUTING_OUTCOME_SQL} THEN 1 ELSE 0 END), 0) AS succ
       FROM routing_outcomes
     `);
 
@@ -1197,12 +1287,14 @@ export class SQLitePatternStore {
         };
       }
 
+      // #1606: created_at is SQLite datetime('now') text; the SQL wraps this
+      // ISO cutoff in datetime() so both sides compare in one format.
       const cutoffDate = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
 
       // Base query with optional pattern filter
       const whereClause = patternId
-        ? `WHERE pattern_id = ? AND created_at >= ?`
-        : `WHERE created_at >= ?`;
+        ? `WHERE pattern_id = ? AND created_at >= datetime(?)`
+        : `WHERE created_at >= datetime(?)`;
       const params = patternId ? [patternId, cutoffDate] : [cutoffDate];
 
       // Get aggregate stats
@@ -1228,7 +1320,7 @@ export class SQLitePatternStore {
           COUNT(*) as reuse_count,
           AVG(similarity_score) as avg_similarity
         FROM qe_pattern_reuse
-        WHERE created_at >= ?
+        WHERE created_at >= datetime(?)
         GROUP BY pattern_id
         ORDER BY reuse_count DESC
         LIMIT 10
@@ -1385,6 +1477,13 @@ export class SQLitePatternStore {
 
       // Insert computed embeddings in a sync transaction
       const embeddingTag = method === 'transformer' ? 'transformer-backfill' : 'hash-backfill';
+      // #1188: the RVF index may still hold the old vector under this id;
+      // reconcile only adds missing ids, so queue a replace. The schema may
+      // have been deferred at initialize (#1585).
+      ensureRvfReindexQueueSchema(this.db!);
+      const queueReindex = this.db!.prepare(
+        `INSERT OR IGNORE INTO ${RVF_REINDEX_QUEUE_TABLE} (pattern_id) VALUES (?)`,
+      );
       const insertBatch = this.db!.transaction(() => {
         for (let j = 0; j < textsWithIds.length; j++) {
           try {
@@ -1395,6 +1494,7 @@ export class SQLitePatternStore {
             }
             const buffer = Buffer.from(new Float32Array(embedding).buffer);
             insertEmbedding.run(textsWithIds[j].id, buffer, dimension, embeddingTag, activeSpaceId);
+            queueReindex.run(textsWithIds[j].id);
             processed++;
           } catch (e) {
             errors++;

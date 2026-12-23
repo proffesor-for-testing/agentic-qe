@@ -1,0 +1,173 @@
+{
+  "tool": "coverage_analyze_sublinear",
+  "definition": {
+    "description": "Analyze code coverage with O(log n) sublinear algorithm and ML-powered gap detection. Saves results (saveResults). Example: coverage_analyze_sublinear({ target: \"src/\", detectGaps: true })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "string",
+          "description": "Target path to analyze"
+        },
+        "detectGaps": {
+          "type": "boolean",
+          "description": "Detect coverage gaps",
+          "default": true
+        },
+        "saveResults": {
+          "type": "boolean",
+          "description": "Save coverage results and a report under .agentic-qe/results/coverage/ (default true). Set false to analyze without writing any files under .agentic-qe/results/. The server state store (.agentic-qe/memory.db) is updated either way.",
+          "default": true
+        }
+      },
+      "required": [
+        "target"
+      ]
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "coverage_analyze_sublinear",
+        "arguments": {
+          "target": "src"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "coverageByFile": [],
+            "gapAnalysis": {
+              "totalGaps": 0,
+              "highPriority": 0,
+              "gaps": []
+            },
+            "trends": {
+              "lineCoverageTrend": "no-data",
+              "branchCoverageTrend": "no-data",
+              "weeklyChange": 0
+            },
+            "aiInsights": {
+              "recommendations": [
+                "No coverage data found. Run tests with coverage first (e.g., npm test -- --coverage, or pytest --cov)"
+              ],
+              "riskAssessment": "unknown",
+              "confidence": 0
+            },
+            "learning": {
+              "enabled": true,
+              "agentId": "<id>",
+              "message": "Experience captured asynchronously via learning pipeline"
+            },
+            "taskId": "<id>",
+            "status": "completed",
+            "lineCoverage": null,
+            "branchCoverage": null,
+            "functionCoverage": null,
+            "statementCoverage": null,
+            "totalFiles": 0,
+            "gaps": [],
+            "duration": "<duration>",
+            "savedFiles": [
+              "<ROOT>/.agentic-qe/results/coverage/<stamp>_coverage.json",
+              "<ROOT>/.agentic-qe/results/coverage/<stamp>_report.md"
+            ],
+            "estimated": false,
+            "measured": false,
+            "coverageMethod": "none",
+            "branchDataCollected": false,
+            "functionDataCollected": false,
+            "warning": "vitest is not installed in <ROOT> (no node_modules/vitest found); nothing was run and nothing was downloaded. Install it, or generate a coverage report and pass it as the target.",
+            "resultsSaved": true,
+            "resultsNote": "Saved 2 result file(s) under .agentic-qe/results/; see savedFiles. Pass saveResults: false to skip."
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "coverage_analyze_sublinear",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "coverageByFile": [],
+            "gapAnalysis": {
+              "totalGaps": 0,
+              "highPriority": 0,
+              "gaps": []
+            },
+            "trends": {
+              "lineCoverageTrend": "no-data",
+              "branchCoverageTrend": "no-data",
+              "weeklyChange": 0
+            },
+            "aiInsights": {
+              "recommendations": [
+                "No coverage data found. Run tests with coverage first (e.g., npm test -- --coverage, or pytest --cov)"
+              ],
+              "riskAssessment": "unknown",
+              "confidence": 0
+            },
+            "learning": {
+              "enabled": true,
+              "agentId": "<id>",
+              "message": "Experience captured asynchronously via learning pipeline"
+            },
+            "taskId": "<id>",
+            "status": "completed",
+            "lineCoverage": null,
+            "branchCoverage": null,
+            "functionCoverage": null,
+            "statementCoverage": null,
+            "totalFiles": 0,
+            "gaps": [],
+            "duration": "<duration>",
+            "savedFiles": [
+              "<ROOT>/.agentic-qe/results/coverage/<stamp>_coverage.json",
+              "<ROOT>/.agentic-qe/results/coverage/<stamp>_report.md"
+            ],
+            "estimated": false,
+            "measured": false,
+            "coverageMethod": "none",
+            "branchDataCollected": false,
+            "functionDataCollected": false,
+            "warning": "vitest is not installed in <ROOT> (no node_modules/vitest found); nothing was run and nothing was downloaded. Install it, or generate a coverage report and pass it as the target.",
+            "resultsSaved": true,
+            "resultsNote": "Saved 2 result file(s) under .agentic-qe/results/; see savedFiles. Pass saveResults: false to skip."
+          }
+        }
+      }
+    }
+  },
+  "cli": {
+    "aqe-coverage-json": {
+      "argv": [
+        "coverage",
+        "src",
+        "-F",
+        "json"
+      ],
+      "exit": 0,
+      "fields": [
+        {
+          "cli": "measured",
+          "mcp": "data.measured",
+          "value": false
+        },
+        {
+          "cli": "lineCoverage",
+          "mcp": "data.lineCoverage",
+          "value": null
+        }
+      ]
+    }
+  }
+}

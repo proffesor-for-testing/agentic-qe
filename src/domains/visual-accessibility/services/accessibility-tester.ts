@@ -224,7 +224,7 @@ export class AccessibilityTesterService implements IAccessibilityAuditingService
         }
       }
 
-      if (this.config.simulationMode) return this.auditSimulated(url, wcagLevel, options);
+      if (this.config.simulationMode) return await this.auditSimulated(url, wcagLevel, options);
       return ok(this.notMeasuredReport(url, wcagLevel, this.notMeasuredReason(failures), profile));
     } catch (error) {
       return err(toError(error));

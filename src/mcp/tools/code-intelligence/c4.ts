@@ -19,6 +19,7 @@ import { InMemoryEventBus } from '../../../kernel/event-bus';
 import type { C4Diagrams, C4ConfidenceAssessment } from '../../../shared/c4-model';
 import { toErrorMessage } from '../../../shared/error-utils.js';
 import { requirePayloadPath } from '../../../shared/io/payload-path-guard.js';
+import * as path from 'node:path';
 
 // ============================================================================
 // Types
@@ -118,11 +119,13 @@ export class CodeC4Tool extends MCPToolBase<CodeC4Params, CodeC4Result> {
     const { action, projectPath: requestedPath = '.', level = 'all', query, limit = 10 } = params;
     // #1126: analyse (and report package names from) only a directory inside
     // the project.
-    let projectPath = requestedPath;
+    // #1663: analyse the absolute path, as `aqe code c4` does, so both cache
+    // and report the diagrams under the same project path.
+    let projectPath = path.resolve(requestedPath);
     if (requestedPath !== '.') {
       const confined = await requirePayloadPath('qe/code/c4', 'projectPath', requestedPath, { allowDirectory: true });
       if (!confined.success) return { success: false, error: confined.error.message };
-      projectPath = confined.value;
+      projectPath = path.resolve(confined.value);
     }
 
     try {

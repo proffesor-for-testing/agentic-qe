@@ -18,21 +18,29 @@
 //                      --live set, prints a COST PROJECTION and exits (no spend).
 //   --mock             synthetic pipeline validation — no network, no keys, no spend.
 //   --live             real api.cognitum.one calls. Without --confirm: projection only.
-//   --live --confirm   REAL run. Gated by --max-cost and AQE_MAX_BUDGET_USD; aborts
-//                      pre-flight if the projection exceeds the cap, and stops mid-run
-//                      if actual cumulative spend crosses it.
+//   --live --confirm   REAL run. Gated by --max-cost and AQE_MAX_BUDGET_USD (the lower
+//                      wins); aborts pre-flight if the projection exceeds the cap, and
+//                      checks the cap again BEFORE every call (#1525). Every call
+//                      has a deadline (--call-timeout, default 120000 ms, #1608).
 //
 // Cost is ground truth from each receipt's x_cognitum.price_usd (never estimated
-// on a live run). Projections use conservative token estimates and assume P3
-// always escalates (upper bound).
-import { writeFileSync, mkdirSync, readFileSync, existsSync } from 'node:fs';
+// on a live run; a missing receipt stays unknown, never $0). Projections use
+// conservative token estimates and assume P3 always escalates (upper bound).
+// Every call is appended to a spend ledger next to the run-record
+// (`<run>.ledger.jsonl`), see lib/ledger.mjs. The run-record itself is published
+// atomically (lib/publish.mjs, #1632); if it cannot be published the CLI says so
+// on stderr and exits 1.
+import { mkdirSync, readFileSync, existsSync, appendFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { selectTasks } from './corpus/index.mjs';
-import { makeClient, mockQuality } from './lib/cognitum.mjs';
+import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { makeClient, DEFAULT_CALL_TIMEOUT_MS, MAX_CALL_TIMEOUT_MS, isValidCallTimeout } from './lib/cognitum.mjs';
+import { runBench } from './lib/bench.mjs';
+import { publishFile, assertPublishable } from './lib/publish.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const SCHEMA_VERSION = 'cognitum-qe.v1';
 
 // Keys come from LOCAL CONFIG, never from code. Precedence: an already-set env
 // var (your ~/.zshrc / ~/.bashrc export) always wins; a .env file (harness dir,
@@ -54,92 +62,105 @@ loadDotenv();
 
 // ---- args ----
 const argv = process.argv.slice(2);
+// Every argument is checked before anything runs (#1525 review): an unknown
+// `--flag`, the `--flag=value` form (which the lookups below would silently
+// ignore, e.g. leaving the default $5 cap under `--max-cost=0.6`), a value flag
+// without a value, or a stray positional argument refuses to start.
+const BOOL_FLAGS = new Set(['--mock', '--live', '--confirm', '--keep-completions', '--no-call-estimate']);
+const VALUE_FLAGS = new Set(['--max-cost', '--escalate-bar', '--bar', '--samples', '--policies', '--out', '--tasks', '--call-timeout']);
+function validateArgv() {
+  const fail = (msg) => { console.error(`✗ ABORT: ${msg}. Refusing to start.`); process.exit(1); };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (!a.startsWith('--')) fail(`unexpected argument ${JSON.stringify(a)}`);
+    const eq = a.indexOf('=');
+    if (eq > 0) {
+      const name = a.slice(0, eq);
+      fail(VALUE_FLAGS.has(name) || BOOL_FLAGS.has(name)
+        ? `${JSON.stringify(a)}: the --flag=value form is not supported; use ${name} <value>`
+        : `unknown option ${JSON.stringify(name)}`);
+    }
+    if (BOOL_FLAGS.has(a)) continue;
+    if (!VALUE_FLAGS.has(a)) fail(`unknown option ${JSON.stringify(a)}`);
+    const v = argv[i + 1];
+    if (v === undefined || v.startsWith('--')) fail(`${a} needs a value (got ${v === undefined ? 'nothing' : JSON.stringify(v)})`);
+    i += 1;
+  }
+}
+validateArgv();
 const flag = (n) => argv.includes(n);
 const opt = (n, d) => { const i = argv.indexOf(n); return i >= 0 && argv[i + 1] ? argv[i + 1] : d; };
 const MOCK = flag('--mock');
 const LIVE = flag('--live');
 const CONFIRM = flag('--confirm');
-const MAX_COST = Number(opt('--max-cost', '5'));
+// A cap is a finite number >= 0; 0 means "spend nothing". An unset or empty
+// AQE_MAX_BUDGET_USD is not set; any other unusable value (NaN, text, negative,
+// Infinity) refuses to start — never a silent uncapped run. `--max-cost` must be
+// followed by a value; a following flag (`--max-cost --live`) is not a value.
+// The lower of --max-cost and the env var wins, and messages name its source.
+function maxCostArg() {
+  const i = argv.indexOf('--max-cost');
+  return i < 0 ? '5' : argv[i + 1]; // presence of a value is checked by validateArgv()
+}
+function parseCap(raw, name) {
+  if (raw == null || String(raw).trim() === '') return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) {
+    console.error(`✗ ABORT: ${name} must be a finite number >= 0 (got ${JSON.stringify(String(raw).slice(0, 40))}). Refusing to start.`);
+    process.exit(1);
+  }
+  return n;
+}
+const CLI_CAP = parseCap(maxCostArg(), '--max-cost');
+const ENV_CAP = parseCap(process.env.AQE_MAX_BUDGET_USD, 'AQE_MAX_BUDGET_USD');
+const MAX_COST = ENV_CAP == null ? CLI_CAP : Math.min(CLI_CAP, ENV_CAP);
+const CAP_SOURCE = ENV_CAP != null && ENV_CAP <= CLI_CAP ? 'AQE_MAX_BUDGET_USD' : '--max-cost';
+const CAP_LABEL = `$${MAX_COST} (${CAP_SOURCE})`;
+// #1608: the deadline for one provider call, in whole milliseconds (request,
+// headers and body). Anything else (0, negative, fractional, `30s`, beyond the
+// largest Node timer) refuses to start rather than running without a deadline.
+function parseCallTimeout() {
+  const i = argv.indexOf('--call-timeout');
+  if (i < 0) return DEFAULT_CALL_TIMEOUT_MS;
+  const raw = argv[i + 1]; // presence of a value is checked by validateArgv()
+  const n = /^\d+$/.test(raw) ? Number(raw) : NaN;
+  if (!isValidCallTimeout(n)) {
+    console.error(`✗ ABORT: --call-timeout must be a whole number of milliseconds from 1 to ${MAX_CALL_TIMEOUT_MS} (got ${JSON.stringify(String(raw).slice(0, 40))}). Refusing to start.`);
+    process.exit(1);
+  }
+  return n;
+}
+const CALL_TIMEOUT_MS = parseCallTimeout();
+const CALL_ESTIMATE = !flag('--no-call-estimate'); // pre-call worst-case estimate (#1525); off = post-response cap only
 const ESCALATE_BAR = Number(opt('--escalate-bar', '0.7')); // P3 escalates below this self-confidence
 const QUALITY_BAR = Number(opt('--bar', '0.8'));            // "clears the bar" for the Pareto pick
 const SAMPLES = opt('--samples', 'all');
 const POLICIES = opt('--policies', 'p1,p2,p3').split(',');
 const OUT = opt('--out', null);
+const KEEP_COMPLETIONS = flag('--keep-completions'); // store completion text for offline regrade (regrade.mjs)
 const tasks = selectTasks(opt('--tasks', 'all'));
 
 const WORKER_KEY = process.env.COG_QE_BENCH_WORKER_KEY || '';
 const JUDGE_KEY = process.env.COG_QE_BENCH_JUDGE_KEY || '';
-const keyForTier = (tier) => (tier === 'high' ? JUDGE_KEY : WORKER_KEY);
 
 // Conservative per-tier $/Mtok estimates for PROJECTION ONLY (real runs read the
 // receipt). Order-of-magnitude; deliberately high so projections don't under-call.
 const PROJ_PRICE = { low: { in: 0.15, out: 0.6 }, mid: { in: 0.6, out: 2.4 }, high: { in: 3, out: 15 } };
 
-const client = makeClient({ mock: MOCK });
-const RESOLVED = {}; // tier -> last resolved_model seen this run (e.g. high -> anthropic/claude-fable-5)
+const client = makeClient({ mock: MOCK, callTimeoutMs: CALL_TIMEOUT_MS });
+
+// Conservative cost of ONE call, for the pre-dispatch cap check (#1525): about
+// two characters per prompt token and the full maxTokens completion, at the
+// projection prices. An estimate, not a guarantee — the server-side key cap is
+// the hard ceiling.
+function estimateCallUsd({ tier, messages, maxTokens }) {
+  const p = PROJ_PRICE[tier];
+  if (!p) return null;
+  const chars = messages.reduce((s, m) => s + String(m.content ?? '').length, 0);
+  return (Math.ceil(chars / 2) * p.in + (maxTokens ?? 1024) * p.out) / 1e6;
+}
 
 function log(...a) { console.log(...a); }
-
-// ---- one model attempt ----
-async function attempt({ task, sample, tier, askConfidence }) {
-  const messages = task.buildPrompt(sample).slice();
-  if (askConfidence) {
-    messages.push({ role: 'system', content: 'After your answer, output a final line exactly: CONFIDENCE: <number 0..1> — your honest probability the answer is correct.' });
-  }
-  const r = await client.complete({ key: keyForTier(tier), tier, messages, maxTokens: task.maxTokens });
-  const confidence = askConfidence ? parseConfidence(r.text) : null;
-  return { ...r, tier, confidence };
-}
-function parseConfidence(text) {
-  const m = String(text).match(/confidence\s*[:=]\s*(0?\.\d+|1(?:\.0+)?|\d{1,3}%)/i);
-  if (!m) return null;
-  let v = m[1]; if (v.endsWith('%')) return Math.max(0, Math.min(1, parseFloat(v) / 100));
-  return Math.max(0, Math.min(1, parseFloat(v)));
-}
-
-// ---- policies ----
-const RUNNERS = {
-  p1: async (task, sample) => {
-    const a = await attempt({ task, sample, tier: 'low' });
-    return finalize(task, sample, a.text, [a], false);
-  },
-  p2: async (task, sample) => {
-    const a = await attempt({ task, sample, tier: 'high' });
-    return finalize(task, sample, a.text, [a], false);
-  },
-  p3: async (task, sample) => {
-    const cheap = await attempt({ task, sample, tier: 'low', askConfidence: true });
-    const conf = cheap.confidence ?? (MOCK ? (mockQuality(sample.id, 'low') ? 0.9 : 0.4) : 0.5);
-    if (conf >= ESCALATE_BAR) return finalize(task, sample, cheap.text, [cheap], false);
-    const strong = await attempt({ task, sample, tier: 'high' }); // escalate to the advisor
-    return finalize(task, sample, strong.text, [cheap, strong], true);
-  },
-};
-
-async function finalize(task, sample, finalText, calls, escalated) {
-  const costUsd = calls.reduce((s, c) => s + (c.priceUsd || 0), 0);
-  const latencyMs = calls.reduce((s, c) => s + (c.latencyMs || 0), 0);
-  const tokens = calls.reduce((s, c) => s + (c.promptTokens || 0) + (c.completionTokens || 0), 0);
-  const tierUsed = calls[calls.length - 1].tier;
-  let graded;
-  if (MOCK) {
-    graded = { pass: mockQuality(sample.id, tierUsed), detail: 'SYNTHETIC (mock)', provenance: 'mock' };
-  } else {
-    graded = await task.grade(sample, finalText, { judge: (m) => client.complete({ key: JUDGE_KEY, tier: 'high', messages: m }) });
-  }
-  const anyMissingCost = calls.some((c) => c.ok && c.costSource === 'missing');
-  for (const c of calls) if (c.resolvedModel) RESOLVED[c.tier] = c.resolvedModel; // track tier -> model
-  const last = calls[calls.length - 1];
-  return {
-    sampleId: sample.id, pass: graded.pass, costUsd, latencyMs, tokens, escalated, tierUsed,
-    score: typeof graded.score === 'number' ? graded.score : null, // continuous quality (e.g. mutation score)
-    validity: typeof graded.validity === 'number' ? graded.validity : null,
-    emitted: typeof graded.emitted === 'boolean' ? graded.emitted : null, // did the model produce runnable tests at all
-    resolvedModel: last.resolvedModel, requestId: last.requestId,
-    calls: calls.map((c) => ({ tier: c.tier, model: c.resolvedModel, requestId: c.requestId, priceUsd: round6(c.priceUsd || 0) })),
-    provenance: graded.provenance, detail: graded.detail, anyMissingCost,
-  };
-}
 
 // ---- projection (no spend) ----
 function projectCost() {
@@ -159,115 +180,103 @@ function projectCost() {
   return { calls, usd };
 }
 
-// ---- aggregation + pareto ----
-function aggregate(rows) {
-  const pass = rows.filter((r) => r.pass).length;
-  const passRate = rows.length ? pass / rows.length : 0;
-  const totalCost = rows.reduce((s, r) => s + r.costUsd, 0);
-  const avgCost = rows.length ? totalCost / rows.length : 0;
-  const lat = rows.map((r) => r.latencyMs).sort((a, b) => a - b);
-  const p = (q) => lat.length ? lat[Math.min(lat.length - 1, Math.floor(q * lat.length))] : 0;
-  const escalated = rows.filter((r) => r.escalated).length;
-  const scored = rows.filter((r) => typeof r.score === 'number');
-  const avgScore = scored.length ? scored.reduce((s, r) => s + r.score, 0) / scored.length : null;
-  const valid = rows.filter((r) => typeof r.validity === 'number');
-  const avgValidity = valid.length ? valid.reduce((s, r) => s + r.validity, 0) / valid.length : null;
-  const emittable = rows.filter((r) => typeof r.emitted === 'boolean');
-  const emissionRate = emittable.length ? emittable.filter((r) => r.emitted).length / emittable.length : null;
-  return {
-    n: rows.length, passRate, passes: pass, totalCostUsd: totalCost, avgCostUsd: avgCost,
-    avgScore, avgValidity, emissionRate, // continuous quality (mutation score) + did-it-emit, when the oracle reports them
-    costPer1kPasses: pass ? (totalCost / pass) * 1000 : null,
-    usdPerQuality: passRate ? avgCost / passRate : null, // ruflo $/quality
-    latencyMs: { p50: p(0.5), p95: p(0.95) },
-    escalationRate: rows.length ? escalated / rows.length : 0,
-  };
-}
-
-// Pareto pick per task: cheapest policy whose passRate >= QUALITY_BAR; if none
-// clears the bar, the highest-quality policy (and we say so). Mirrors ADR-149's
-// "cheapest that clears the bar," honest about the null.
-function paretoPick(perPolicy) {
-  const entries = Object.entries(perPolicy);
-  const clears = entries.filter(([, a]) => a.passRate >= QUALITY_BAR).sort((a, b) => a[1].avgCostUsd - b[1].avgCostUsd);
-  if (clears.length) return { policy: clears[0][0], clearedBar: true, bar: QUALITY_BAR };
-  const best = entries.slice().sort((a, b) => b[1].passRate - a[1].passRate)[0];
-  return { policy: best[0], clearedBar: false, bar: QUALITY_BAR };
-}
-
 // ---- main ----
 async function main() {
   const mode = MOCK ? 'mock' : (LIVE && CONFIRM ? 'live' : (LIVE ? 'projection' : 'mock'));
   log(`=== Cognitum QE cost-Pareto benchmark · mode=${mode} · policies=${POLICIES.join(',')} · tasks=${tasks.map((t) => t.id).join(',')} ===`);
 
   const proj = projectCost();
-  log(`projected: ${proj.calls} calls · ~$${proj.usd.toFixed(4)} (conservative upper bound, P3 all-escalate) · cap $${MAX_COST}`);
+  log(`projected: ${proj.calls} calls · ~$${proj.usd.toFixed(4)} (conservative upper bound, P3 all-escalate, before fixture qualification) · cap ${CAP_LABEL} · call timeout ${CALL_TIMEOUT_MS} ms`);
 
   if (mode === 'projection') {
-    log(proj.usd <= MAX_COST ? `✓ fits under --max-cost $${MAX_COST}. Re-run with --live --confirm to spend.` : `✗ EXCEEDS --max-cost $${MAX_COST}. Lower --samples or raise --max-cost.`);
+    log(proj.usd <= MAX_COST ? `✓ fits under the cap ${CAP_LABEL}. Re-run with --live --confirm to spend.` : `✗ EXCEEDS the cap ${CAP_LABEL}. Lower --samples or raise ${CAP_SOURCE}.`);
     return;
   }
   if (mode === 'live') {
-    if (proj.usd > MAX_COST) { log(`✗ ABORT: projection $${proj.usd.toFixed(4)} > --max-cost $${MAX_COST}. Refusing to start.`); process.exit(1); }
+    if (MAX_COST === 0) { log(`✗ ABORT: the cap is ${CAP_LABEL}: spend nothing. Refusing to start.`); process.exit(1); }
+    if (proj.usd > MAX_COST) { log(`✗ ABORT: projection $${proj.usd.toFixed(4)} > the cap ${CAP_LABEL}. Refusing to start.`); process.exit(1); }
     if (!WORKER_KEY || !JUDGE_KEY) { log('✗ ABORT: --live needs COG_QE_BENCH_WORKER_KEY and COG_QE_BENCH_JUDGE_KEY.'); process.exit(1); }
   }
 
-  const report = { schemaVersion: SCHEMA_VERSION, mode, startedAt: null, qualityBar: QUALITY_BAR, escalateBar: ESCALATE_BAR, perTask: [], overall: {}, notes: [] };
-  let cumCost = 0, aborted = false;
+  // Unique per run (milliseconds + 48 random bits), so two runs appending to one
+  // ledger file — the same --out, or the same moment — stay apart.
+  const runId = `cognitum-qe-${mode}-${stamp()}-${randomBytes(6).toString('hex')}`;
+  const outPath = OUT || join(__dirname, '..', '..', 'docs', 'benchmarks', 'runs', `${runId}.json`);
+  const ledgerPath = outPath.replace(/\.json$/i, '') + '.ledger.jsonl';
+  // #1632: a destination that can never hold the record refuses before anything is spent.
+  try { assertPublishable(outPath); }
+  catch (e) { console.error(`✗ ABORT: cannot publish the run-record to ${outPath}: ${e.message}. Refusing to start.`); process.exit(1); }
+  // The ledger must be writable before anything is spent.
+  try { mkdirSync(dirname(ledgerPath), { recursive: true }); appendFileSync(ledgerPath, ''); }
+  catch (e) { log(`✗ ABORT: cannot write the spend ledger ${ledgerPath}: ${e.message}`); process.exit(1); }
+  const onLedgerEntry = (e) => {
+    // A failed append must not lose the entry: the run-record keeps every entry under `spend.entries`.
+    try { appendFileSync(ledgerPath, JSON.stringify(e) + '\n'); }
+    catch (err) { console.error(`⚠ spend ledger append failed (entry ${e.seq}, kept in the run-record's spend.entries): ${err.message}`); }
+  };
 
-  for (const task of tasks) {
-    const n = SAMPLES === 'all' ? task.samples.length : Math.min(Number(SAMPLES), task.samples.length);
-    const samples = task.samples.slice(0, n);
-    const perPolicy = {};
-    for (const p of POLICIES) {
-      const rows = [];
-      for (const sample of samples) {
-        if (mode === 'live' && cumCost >= MAX_COST) { aborted = true; report.notes.push(`cap $${MAX_COST} reached — remaining ${task.id}/${p} samples SKIPPED (not counted)`); break; }
-        const r = await RUNNERS[p](task, sample);
-        cumCost += r.costUsd;
-        rows.push(r);
-      }
-      perPolicy[p] = { ...aggregate(rows), rows: rows.map((r) => ({ sampleId: r.sampleId, pass: r.pass, score: r.score, validity: r.validity, costUsd: round6(r.costUsd), latencyMs: Math.round(r.latencyMs), escalated: r.escalated, tierUsed: r.tierUsed, resolvedModel: r.resolvedModel, requestId: r.requestId, calls: r.calls, detail: r.detail, provenance: r.provenance })) };
-    }
-    const pick = paretoPick(perPolicy);
-    const provenance = samples.length ? (perPolicy[POLICIES[0]]?.rows?.[0]?.provenance || task.oracleType) : task.oracleType;
-    report.perTask.push({ task: task.id, title: task.title, oracle: task.oracleType, provenance, samples: samples.length, perPolicy: strip(perPolicy), paretoPick: pick });
-    printTaskTable(task, perPolicy, pick);
-  }
-
-  report.overall = { totalCostUsd: round6(cumCost), aborted, cap: MAX_COST };
-  report.resolvedModels = RESOLVED; // which concrete model each tier resolved to this run
-  if (Object.keys(RESOLVED).length) log(`\nresolved models: ${Object.entries(RESOLVED).map(([t, m]) => `${t}→${m}`).join('  ')}`);
-  emit(report);
+  const report = await runBench({
+    tasks, policies: POLICIES, client, mode, samples: SAMPLES, qualityBar: QUALITY_BAR, escalateBar: ESCALATE_BAR,
+    maxCost: MAX_COST, keys: { worker: WORKER_KEY, judge: JUDGE_KEY }, revision: gitRevision(), mock: mode === 'mock', keepCompletions: KEEP_COMPLETIONS,
+    runId, estimateCallUsd: CALL_ESTIMATE ? estimateCallUsd : null, onLedgerEntry,
+    onTask: (task, _perPolicy, pick, entry) => printTaskTable(task, entry, pick),
+  });
+  if (Object.keys(report.resolvedModels).length) log(`\nresolved models: ${Object.entries(report.resolvedModels).map(([t, m]) => `${t}→${m}`).join('  ')}`);
+  printSpend(report.spend, ledgerPath);
+  emit(report, outPath);
 }
 
-function strip(perPolicy) {
-  const o = {};
-  for (const [k, v] of Object.entries(perPolicy)) o[k] = { n: v.n, passRate: round(v.passRate), passes: v.passes, avgScore: v.avgScore == null ? null : round(v.avgScore), avgValidity: v.avgValidity == null ? null : round(v.avgValidity), emissionRate: v.emissionRate == null ? null : round(v.emissionRate), avgCostUsd: round6(v.avgCostUsd), totalCostUsd: round6(v.totalCostUsd), usdPerQuality: v.usdPerQuality == null ? null : round6(v.usdPerQuality), costPer1kPasses: v.costPer1kPasses == null ? null : round(v.costPer1kPasses), latencyMs: v.latencyMs, escalationRate: round(v.escalationRate), rows: v.rows };
-  return o;
+function printSpend(s, ledgerPath) {
+  const total = s.complete ? fmt$(s.totalUsd) : `unknown (known $${s.knownUsd}, ${s.unpricedCalls} unpriced call(s))`;
+  log(`\nspend: ${s.calls} call(s) · total ${total} · cap ${s.cap == null ? 'none' : CAP_LABEL}${s.enforced ? '' : ' (not enforced in this mode)'}${CALL_ESTIMATE ? '' : ' · pre-call estimate OFF'}`);
+  if (s.stopReason) log(`  dispatch stopped: ${s.stopReason} — ${s.stopDetail} (${s.refused} call(s) refused)`);
+  if (s.timedOutCalls) log(`  timed out: ${s.timedOutCalls} call(s) got no complete response within ${CALL_TIMEOUT_MS} ms (unpriced: the provider may still bill them)`);
+  if (s.overrunUsd) log(`  cap overrun: $${s.overrunUsd} (a call's price is only known after it returns)`);
+  log(`  ledger ${ledgerPath} · reconciled ${s.reconciled.ok ? 'ok' : `MISMATCH ${JSON.stringify(s.reconciled)}`}`);
 }
-function printTaskTable(task, perPolicy, pick) {
+
+function gitRevision() {
+  try { return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: __dirname, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim() || null; }
+  catch { return null; }
+}
+
+function printTaskTable(task, entry, pick) {
+  const perPolicy = entry.perPolicy;
   const hasScore = Object.values(perPolicy).some((a) => a.avgScore != null);
+  const c = entry.counts;
   log(`\n▸ ${task.id} — ${task.title}  [oracle: ${task.oracleType}]`);
-  log(`  policy        pass%   $/task      $/quality   esc%   p50ms${hasScore ? '   mut-score  valid  emit%' : ''}`);
+  log(`  fixtures: assigned ${c.assigned} · qualified ${c.qualified} · excluded ${c.excluded} · controls ${c.controls}${entry.fixture.hash ? ` · fixture ${entry.fixture.hash}` : ''}`);
+  for (const e of entry.excluded) log(`    excluded ${e.sampleId}: ${e.reason} — ${e.detail}`);
+  for (const e of entry.excludedMutants) log(`    excluded mutant ${e.sampleId}/${e.mutant}: ${e.reason}`);
+  log(`  policy        scored  pass%   $/task      $/quality   esc%   p50ms${hasScore ? '   mut-score  valid  emit%' : ''}`);
+  const pct = (x) => (x == null ? ' n/a' : `${(x * 100).toFixed(0).padStart(3)}%`);
   for (const [p, a] of Object.entries(perPolicy)) {
-    const extra = hasScore ? `   ${(a.avgScore == null ? 'n/a' : a.avgScore.toFixed(2)).padStart(8)}  ${(a.avgValidity == null ? 'n/a' : a.avgValidity.toFixed(2)).padStart(5)}  ${(a.emissionRate == null ? 'n/a' : (a.emissionRate * 100).toFixed(0) + '%').padStart(5)}` : '';
-    log(`  ${p.padEnd(12)}  ${(a.passRate * 100).toFixed(0).padStart(4)}%  ${fmt$(a.avgCostUsd).padStart(9)}  ${(a.usdPerQuality == null ? 'n/a' : fmt$(a.usdPerQuality)).padStart(10)}  ${(a.escalationRate * 100).toFixed(0).padStart(4)}%  ${String(a.latencyMs.p50).padStart(5)}${extra}`);
+    const extra = hasScore ? `   ${(a.avgScore == null ? 'n/a' : a.avgScore.toFixed(2)).padStart(8)}  ${(a.avgValidity == null ? 'n/a' : a.avgValidity.toFixed(2)).padStart(5)}  ${pct(a.emissionRate).padStart(5)}` : '';
+    const perTask = a.costComplete === false ? 'unpriced' : fmt$(a.avgCostUsd);
+    log(`  ${p.padEnd(12)}  ${`${a.scored}/${a.qualified}`.padStart(6)}  ${pct(a.passRate).padStart(5)}  ${perTask.padStart(9)}  ${(a.usdPerQuality == null ? 'n/a' : fmt$(a.usdPerQuality)).padStart(10)}  ${(a.escalationRate * 100).toFixed(0).padStart(4)}%  ${String(a.latencyMs.p50).padStart(5)}${extra}`);
+    if (a.costComplete === false) log(`    unpriced: ${a.unpricedCalls} call(s) without a price receipt · known subtotal $${a.knownCostUsd}`);
+    if (a.unavailable) log(`    unavailable ${a.unavailable}: ${Object.entries(a.unavailableReasons).map(([k, v]) => `${k}×${v}`).join(', ')}`);
   }
-  log(`  → Pareto: ${pick.clearedBar ? `${pick.policy} is cheapest clearing ${Math.round(pick.bar * 100)}% bar` : `NO policy clears ${Math.round(pick.bar * 100)}% — best is ${pick.policy}`}`);
+  if (!pick.policy) log(`  → Pareto: INCONCLUSIVE — ${pick.reason}`);
+  else log(`  → Pareto${pick.status === 'conclusive' ? '' : ' (INCONCLUSIVE: ' + pick.reason + ')'}: ${pick.clearedBar ? `${pick.policy} is cheapest clearing ${Math.round(pick.bar * 100)}% bar` : `NO policy clears ${Math.round(pick.bar * 100)}% — best is ${pick.policy}`} on ${pick.support} shared sample(s)`);
 }
-function emit(report) {
+function emit(report, outPath) {
   log('\n===BENCH_JSON===');
   log(JSON.stringify(report));
-  const outPath = OUT || join(__dirname, '..', '..', 'docs', 'benchmarks', 'runs', `cognitum-qe-${report.mode}-${stamp()}.json`);
-  try { mkdirSync(dirname(outPath), { recursive: true }); writeFileSync(outPath, JSON.stringify(report, null, 2)); log(`\nwrote ${outPath}`); }
-  catch (e) { log(`(could not write run-record: ${e.message})`); }
+  // #1632: publish atomically; success is only reported after the rename. On
+  // failure the stdout JSON above is the full record and the file at outPath
+  // (if any) is the previous complete record, untouched.
+  try { publishFile(outPath, JSON.stringify(report, null, 2)); }
+  catch (e) {
+    console.error(`✗ run-record NOT published to ${outPath}: ${e.message}. Any previous file there is unchanged; the full record is the JSON after ===BENCH_JSON=== on stdout.`);
+    process.exitCode = 1; // not exit(): a piped stdout must drain
+    return;
+  }
+  log(`\nwrote ${outPath}`);
 }
 
-const round = (x) => Math.round(x * 1000) / 1000;
-const round6 = (x) => Math.round(x * 1e6) / 1e6;
 const fmt$ = (x) => x == null ? 'n/a' : `$${x < 0.001 ? x.toExponential(2) : x.toFixed(4)}`;
 // Timestamp passed nowhere-sensitive; new Date() is fine in a normal script.
-function stamp() { return new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19) + 'Z'; }
+function stamp() { return new Date().toISOString().replace(/[:.]/g, '-'); }
 
 main().catch((e) => { console.error('FATAL', e?.stack || e); process.exit(1); });

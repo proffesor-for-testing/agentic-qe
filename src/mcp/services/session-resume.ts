@@ -1,7 +1,8 @@
 /** Bounded, fail-closed recovery for legacy JSONL session transcripts. */
 import * as fs from 'fs';
 import * as path from 'path';
-import type { SessionEntry, SessionMetadata } from './session-store';
+import { SESSION_ENTRY_SCHEMA_VERSION, type SessionEntry, type SessionMetadata } from './session-store';
+import { summarizeInvocations, type InvocationSummary } from './session-invocations';
 
 export type SessionRecoveryDisposition =
   | 'MISSING' | 'EMPTY' | 'LEGACY_UNVERIFIED' | 'INVALID' | 'UNTRUSTED' | 'RESOURCE_LIMIT';
@@ -23,6 +24,8 @@ export interface SessionResumeResult {
   canResume: boolean;
   disposition: SessionRecoveryDisposition;
   diagnostics: string[];
+  /** Pending/settled calls derived from matched start/terminal records (#1510). */
+  invocations: InvocationSummary;
 }
 
 const DEFAULT_MAX_FILE_BYTES = 16 * 1024 * 1024;
@@ -33,7 +36,9 @@ const ENTRY_TYPES = new Set(['tool_call', 'tool_result', 'state_change', 'error'
 const ENTRY_STATES = new Set(['idle', 'running', 'requires_action']);
 const ENTRY_KEYS = new Set([
   'uuid', 'parentUuid', 'timestamp', 'type', 'toolName', 'params', 'result', 'state', 'tokenEstimate',
+  'schemaVersion', 'invocationId', 'disposition',
 ]);
+const DISPOSITIONS = new Set(['completed', 'cache-served', 'failed', 'error']);
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function emptyResult(filePath: string, disposition: SessionRecoveryDisposition, diagnostics: string[] = []): SessionResumeResult {
@@ -43,6 +48,7 @@ function emptyResult(filePath: string, disposition: SessionRecoveryDisposition, 
       entryCount: 0, state: 'idle',
     },
     recentEntries: [], lastState: 'idle', canResume: false, disposition, diagnostics,
+    invocations: summarizeInvocations([]),
   };
 }
 
@@ -70,7 +76,23 @@ function isValidEntry(value: unknown): value is SessionEntry {
       typeof entry.tokenEstimate === 'number'
       && Number.isSafeInteger(entry.tokenEstimate)
       && entry.tokenEstimate >= 0
-    ));
+    ))
+    && hasValidInvocationFields(entry);
+}
+
+/**
+ * Version 2 fields (#1510). Legacy records carry none of them. A record from a
+ * newer, unknown version fails closed rather than being misread.
+ */
+function hasValidInvocationFields(entry: Record<string, unknown>): boolean {
+  const { schemaVersion, invocationId, disposition } = entry;
+  if (schemaVersion === undefined) return invocationId === undefined && disposition === undefined;
+  if (typeof schemaVersion !== 'number' || !Number.isSafeInteger(schemaVersion)
+    || schemaVersion < 2 || schemaVersion > SESSION_ENTRY_SCHEMA_VERSION) return false;
+  if (invocationId !== undefined && (typeof invocationId !== 'string' || !UUID_PATTERN.test(invocationId))) return false;
+  if (disposition === undefined) return true;
+  return typeof disposition === 'string' && DISPOSITIONS.has(disposition)
+    && (entry.type === 'tool_result' || entry.type === 'error');
 }
 
 /** Entries a session-store gap marker stands for (#910), or 0 for an ordinary entry. */
@@ -258,6 +280,8 @@ export function resumeSession(filePath: string, options: SessionResumeOptions): 
       recentEntries: entries.slice(-RECENT_ENTRY_LIMIT), lastState: lastEntry.state,
       canResume: options.allowLegacyUnverified === true,
       disposition: 'LEGACY_UNVERIFIED', diagnostics,
+      // A discarded torn tail may have been a terminal record.
+      invocations: summarizeInvocations(entries, { complete: !hasTornTail }),
     };
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;

@@ -1,0 +1,90 @@
+{
+  "tool": "qe/coherence/audit",
+  "definition": {
+    "description": "Audit QE memory for contradictions and coherence issues. Scans patterns, detects hotspots, and generates remediation recommendations.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "namespace": {
+          "type": "string",
+          "description": "Namespace to audit (default: qe-patterns)",
+          "default": "qe-patterns"
+        },
+        "maxPatterns": {
+          "type": "number",
+          "description": "Maximum patterns to scan (default: 1000)",
+          "default": 1000
+        },
+        "energyThreshold": {
+          "type": "number",
+          "description": "Energy threshold for flagging issues (default: 0.4)",
+          "default": 0.4
+        },
+        "includeDetails": {
+          "type": "boolean",
+          "description": "Include detailed pattern information in results",
+          "default": false
+        }
+      }
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "qe/coherence/audit",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "totalPatterns": 2,
+            "scannedPatterns": 2,
+            "contradictionCount": 0,
+            "globalEnergy": 0,
+            "hotspots": [],
+            "recommendations": [],
+            "durationMs": "<duration>",
+            "timestamp": "<time>",
+            "healthScore": 100
+          },
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "learning-optimization",
+            "toolName": "qe/coherence/audit",
+            "dataSource": "real"
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "qe/coherence/audit",
+        "arguments": {
+          "namespace": 12345
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Validation failed: namespace must be of type string, got number",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "learning-optimization",
+            "toolName": "qe/coherence/audit",
+            "dataSource": "real"
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

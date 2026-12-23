@@ -1,12 +1,20 @@
 /**
  * #1074: advisor_consult shelled out to `aqe llm advise` with execFileSync and
  * a 60s timeout, so the MCP server answered no other request until the advisor
- * returned. A stub `aqe` on PATH stands in for the advisor CLI.
+ * returned. A stub script stands in for the advisor CLI; since #1518 the server
+ * runs its own CLI, so the stub is injected through the CLI resolver.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { join } from 'node:path';
+
+const stub = vi.hoisted(() => ({ path: '' }));
+vi.mock('../../../src/mcp/own-cli-invocation.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/mcp/own-cli-invocation.js')>()),
+  resolveOwnCliInvocation: (cliArgs: string[]) => ({ command: stub.path, args: [...cliArgs], source: 'own-bundle' }),
+}));
+
 import { createMCPProtocolServer, type MCPProtocolServer } from '../../../src/mcp/protocol-server.js';
 
 describe.skipIf(process.platform === 'win32')('advisor_consult does not block the MCP server (#1074)', () => {
@@ -20,16 +28,14 @@ describe.skipIf(process.platform === 'win32')('advisor_consult does not block th
 
   beforeAll(() => {
     bin = mkdtempSync(join(tmpdir(), 'aqe-1074-advisor-'));
-    const stub = join(bin, 'aqe');
-    writeFileSync(stub, `#!${process.execPath}\nsetTimeout(() => process.stdout.write(JSON.stringify({ advice: 'stub', args: process.argv.slice(2) }) + '\\n'), 1500);\n`);
-    chmodSync(stub, 0o755);
-    vi.stubEnv('PATH', `${bin}${delimiter}${process.env.PATH ?? ''}`);
+    stub.path = join(bin, 'aqe-cli');
+    writeFileSync(stub.path, `#!${process.execPath}\nsetTimeout(() => process.stdout.write(JSON.stringify({ advice: 'stub', args: process.argv.slice(2) }) + '\\n'), 1500);\n`);
+    chmodSync(stub.path, 0o755);
     server = createMCPProtocolServer();
   });
 
   afterAll(async () => {
     await server?.stop();
-    vi.unstubAllEnvs();
     if (bin) rmSync(bin, { recursive: true, force: true });
   });
 

@@ -14,12 +14,13 @@
 # - Multi-model consistency
 #
 # Schema: .claude/skills/.validation/schemas/skill-eval.schema.json
-# Runner: scripts/run-skill-eval.ts
+# Runner: https://github.com/proffesor-for-testing/agentic-qe/blob/main/scripts/run-skill-eval.ts
 #
 # =============================================================================
 
 skill: compliance-testing
 version: 1.0.0
+canary: "aqe-eval-canary:12f0a2b2-3f22-4e14-97bc-69063f2e2efe"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Comprehensive evaluation suite for the compliance-testing skill.
   Validates detection of compliance violations across major regulatory frameworks

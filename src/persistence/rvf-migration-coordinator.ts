@@ -244,7 +244,7 @@ export class RvfMigrationCoordinator {
       this.currentStage,
       this.validator,
       this.adapter.getMetrics(),
-      force,
+      force === true,
     );
 
     if (promoted) {

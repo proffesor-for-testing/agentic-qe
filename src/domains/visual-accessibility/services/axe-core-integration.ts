@@ -23,6 +23,7 @@ import type {
 } from '../interfaces.js';
 import type { VibiumClient } from '../../../integrations/vibium/index.js';
 import { toError } from '../../../shared/error-utils.js';
+import { toJsLiteral } from '../../../shared/security/js-literal.js';
 
 // ============================================================================
 // axe-core Type Definitions
@@ -568,7 +569,7 @@ export async function runAxeAudit(
     }
 
     // Build the axe.run() call with options
-    const axeOptionsJson = JSON.stringify(options);
+    const axeOptionsJson = toJsLiteral(options);
 
     const auditScript = `
       return await axe.run(document, ${axeOptionsJson});

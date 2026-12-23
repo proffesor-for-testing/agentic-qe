@@ -24,7 +24,11 @@
 //   1. Snapshot the pre-update lockfile bytes, the optional platform entries and
 //      an in-repo audit. An unreadable lockfile or audit rejects the run.
 //   2. Run the chosen update command (in-range only) and record its exit status,
-//      signal and stderr tail.
+//      signal, stdout/stderr tails and whether npm reported an error.
+//      `npm audit fix` also exits 1 when it applied every in-range fix but
+//      advisories remain (e.g. a transitive exact pin). That exit counts as
+//      success only with evidence (see residualAdvisoriesOnly); the remaining
+//      advisories are listed in the report and as a workflow warning.
 //   3. Compare the UNION of lock paths before/after and classify each change as
 //      UPGRADE, DOWNGRADE, ADDED, REMOVED or REPLACED (semver comparison via the
 //      `semver` package; aliases, git/file/tarball sources and integrity-only
@@ -52,6 +56,10 @@ import { runRepoAudit } from './dependency-audit.mjs';
 const ROOT = resolve(process.cwd());
 const LOCK = join(ROOT, 'package-lock.json');
 const STDERR_TAIL = 2000;
+const STDOUT_TAIL = 4000;
+// npm prints every real failure (network, ERESOLVE, audit endpoint) as `npm error`
+// (npm >= 10) or `npm ERR!` (older) lines on stderr.
+const NPM_ERROR_LINE = /^npm (?:error|ERR!)/m;
 const REVIEW_KINDS = ['DOWNGRADE', 'REMOVED', 'REPLACED'];
 const KINDS = ['UPGRADE', 'DOWNGRADE', 'ADDED', 'REMOVED', 'REPLACED'];
 
@@ -203,11 +211,29 @@ export function countKinds(transitions) {
   return counts;
 }
 
+/**
+ * True when a non-zero `npm audit fix` exit only means "advisories remain".
+ * npm exits 1 after applying every in-range fix if any advisory is left. Treating that as a
+ * failed command lets one unfixable advisory block every fixable one. Accepted
+ * only with all of: security mode, exit 1 without a signal, no `npm error`
+ * line, and a readable post-update audit that still lists advisories. Pure.
+ */
+export function residualAdvisoriesOnly({ mode, command, auditAfter }) {
+  return mode === 'security'
+    && !command?.signal
+    && command?.status === 1
+    && command?.npmErrorReported === false
+    && auditUsable(auditAfter)
+    && auditAfter.totals.total > 0;
+}
+
 /** Overall verdict for a run. Pure; `errors` carries parse failures from main(). */
-export function decideDisposition({ command, lockChanged, transitions, auditBefore, auditAfter, droppedOptionals, errors = [] }) {
+export function decideDisposition({ mode, command, lockChanged, transitions, auditBefore, auditAfter, droppedOptionals, errors = [] }) {
   const reasons = [];
   if (command?.signal) reasons.push(`update command was terminated by ${command.signal}`);
-  else if (command?.status !== 0) reasons.push(`update command exited with status ${command?.status ?? 'unknown'}`);
+  else if (command?.status !== 0 && !residualAdvisoriesOnly({ mode, command, auditAfter })) {
+    reasons.push(`update command exited with status ${command?.status ?? 'unknown'}`);
+  }
   reasons.push(...errors);
   // `undefined` = not attempted (an earlier step already failed); anything else must be usable.
   if (auditBefore !== undefined && !auditUsable(auditBefore)) reasons.push('pre-update npm audit output could not be read');
@@ -256,6 +282,19 @@ export function renderMarkdown(report) {
   md.push(`Optional platform deps: ${optionalDeps.tracked} tracked, ` +
     (optionalDeps.dropped.length ? `**dropped: ${optionalDeps.dropped.join(', ')}**` : '0 dropped'));
 
+  const remaining = audit.remaining ?? [];
+  if (remaining.length && disposition !== 'REJECTED') {
+    md.push('');
+    md.push('## Advisories this update could not fix');
+    md.push('');
+    md.push('`npm audit fix` applied every in-range fix it could; these advisories remain and need a manual ' +
+      'change (for example a dependency or override that pins the vulnerable version).');
+    md.push('');
+    md.push('| Package | Severity | Vulnerable range | npm fixAvailable |');
+    md.push('|---|---|---|---|');
+    for (const f of remaining) md.push(`| ${codeCell(f.name)} | ${cell(f.severity)} | ${cell(f.range)} | ${cell(f.fixAvailable)} |`);
+  }
+
   const review = transitions.filter((t) => REVIEW_KINDS.includes(t.kind));
   if (review.length) {
     md.push('');
@@ -288,6 +327,7 @@ export function renderMarkdown(report) {
   md.push('- A bumped package changes behaviour within its semver range: covered by the PR\'s CI test run.');
   md.push('- An optional platform dependency is pruned from the lockfile: the updater rejects the run (ADR-115 guard, tests/unit/scripts/dependency-update.test.ts).');
   md.push('- The update command or npm audit fails: the updater rejects the run and proposes nothing (#1403, same test file).');
+  md.push('- `npm audit fix` exits 1 only because advisories remain: the fixes are proposed and the remaining advisories are listed above (same test file).');
   md.push('- A downgrade, removal or replacement is proposed: the run is REVIEW_REQUIRED and listed above (#1403, same test file).');
   md.push('');
   md.push('### Required check (issue #401)');
@@ -317,7 +357,7 @@ function main() {
   catch (e) { errors.push(e.message.replace(/^lockfile/, 'pre-update lockfile')); }
 
   const auditBefore = errors.length ? undefined : runRepoAudit(ROOT);
-  let command = { argv, status: null, signal: null, stderrTail: '', skipped: true };
+  let command = { argv, status: null, signal: null, stderrTail: '', stdoutTail: '', npmErrorReported: null, skipped: true };
   let afterText = beforeText;
   let auditAfter;
   let transitions = [];
@@ -327,7 +367,11 @@ function main() {
   if (!errors.length && auditUsable(auditBefore)) {
     console.log(`[deps:update] mode=${mode} — running \`${argv.join(' ')}\`...`);
     const upd = run(argv[0], argv.slice(1));
-    command = { argv, status: upd.status, signal: upd.signal, stderrTail: upd.stderr.slice(-STDERR_TAIL), skipped: false };
+    command = {
+      argv, status: upd.status, signal: upd.signal,
+      stderrTail: upd.stderr.slice(-STDERR_TAIL), stdoutTail: upd.stdout.slice(-STDOUT_TAIL),
+      npmErrorReported: NPM_ERROR_LINE.test(upd.stderr), skipped: false,
+    };
     try { afterText = readFileSync(LOCK, 'utf8'); } catch (e) { afterText = null; errors.push(`post-update lockfile unreadable: ${e.message}`); }
     if (afterText !== null) {
       try {
@@ -341,6 +385,7 @@ function main() {
 
   const lockChanged = afterText !== beforeText;
   const { disposition, reasons } = decideDisposition({
+    mode,
     command: command.skipped ? { status: 0, signal: null } : command,
     lockChanged, transitions, auditBefore, auditAfter, droppedOptionals: dropped, errors,
   });
@@ -362,7 +407,13 @@ function main() {
     lock: { beforeSha256: sha256(beforeText), afterSha256: sha256(afterText), changed: lockChanged, restored: disposition === 'REJECTED' && lockChanged },
     transitions,
     counts: countKinds(transitions),
-    audit: { before: summariseAudit(auditBefore), after: summariseAudit(auditAfter) },
+    audit: {
+      before: summariseAudit(auditBefore),
+      after: summariseAudit(auditAfter),
+      remaining: auditUsable(auditAfter)
+        ? auditAfter.findings.map(({ name, severity, range, fixAvailable }) => ({ name, severity, range, fixAvailable }))
+        : [],
+    },
     optionalDeps: { tracked: guard.size, before: [...beforeOptionals].sort(), dropped },
   };
   mkdirSync(join(ROOT, 'reports'), { recursive: true });
@@ -373,11 +424,18 @@ function main() {
   const summary = KINDS.map((k) => `${k.toLowerCase()} ${report.counts[k]}`).join(', ');
   if (disposition === 'REJECTED') {
     console.error(`[deps:update] REJECTED: ${reasons.join('; ')}`);
+    if (command.stdoutTail) console.error(`[deps:update] npm stdout (tail):\n${command.stdoutTail}`);
     if (command.stderrTail) console.error(`[deps:update] npm stderr (tail):\n${command.stderrTail}`);
     if (report.lock.restored) console.error('[deps:update] restored the pre-update package-lock.json bytes.');
     process.exit(1);
   }
   console.log(`[deps:update] ${disposition}${reasons.length ? ` (${reasons.join('; ')})` : ''}; ${summary}.`);
+  const remaining = report.audit.remaining;
+  if (remaining.length) {
+    const list = remaining.map((f) => `${f.name} (${f.severity})`).join(', ');
+    console.log(`[deps:update] ${remaining.length} advisories remain that no in-range update fixes: ${list}`);
+    if (process.env.GITHUB_ACTIONS) console.log(`::warning title=Advisories without an in-range fix::${list}`);
+  }
 }
 
 // Run as CLI; stay importable (without shelling out to npm) for unit tests.

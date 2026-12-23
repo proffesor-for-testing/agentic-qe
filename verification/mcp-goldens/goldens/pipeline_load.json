@@ -1,0 +1,55 @@
+{
+  "tool": "pipeline_load",
+  "definition": {
+    "description": "Load and register a YAML pipeline definition. Example: pipeline_load({ yaml: \"name: my-pipeline\\nsteps: ...\" })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "yaml": {
+          "type": "string",
+          "description": "YAML pipeline definition"
+        },
+        "variables": {
+          "type": "object",
+          "description": "Variable substitutions for the pipeline"
+        }
+      },
+      "required": [
+        "yaml"
+      ]
+    }
+  },
+  "cases": {
+    "invalid-yaml": {
+      "request": {
+        "name": "pipeline_load",
+        "arguments": {
+          "yaml": "name: golden\nsteps: []\n"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Missing or invalid required field 'id' (string)"
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "pipeline_load",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Parameter 'yaml' is required and must be a string."
+        }
+      }
+    }
+  },
+  "cli": {}
+}

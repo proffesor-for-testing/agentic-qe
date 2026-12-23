@@ -1,0 +1,123 @@
+{
+  "tool": "qe/mincut/health",
+  "definition": {
+    "description": "Analyze swarm topology health using MinCut algorithms. Reports connectivity, weak points, and health trends.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agents": {
+          "type": "array",
+          "description": "Agent vertices to add to the graph before analysis",
+          "items": {
+            "type": "object",
+            "description": "Agent vertex { id, domain, weight? }"
+          }
+        },
+        "edges": {
+          "type": "array",
+          "description": "Edges to add between agents",
+          "items": {
+            "type": "object",
+            "description": "Edge { source, target, weight? }"
+          }
+        },
+        "includeWeakVertices": {
+          "type": "boolean",
+          "description": "Include detailed weak vertex analysis",
+          "default": true
+        },
+        "includeHistory": {
+          "type": "boolean",
+          "description": "Include historical health data",
+          "default": false
+        }
+      }
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "qe/mincut/health",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "health": {
+              "status": "idle",
+              "minCutValue": 0,
+              "healthyThreshold": 3,
+              "warningThreshold": 2,
+              "weakVertexCount": 3,
+              "trend": "stable"
+            },
+            "topology": {
+              "vertexCount": 14,
+              "edgeCount": 11,
+              "isConnected": false
+            },
+            "weakVertices": [
+              {
+                "id": "<id>",
+                "domain": "defect-intelligence",
+                "weightedDegree": 0,
+                "riskScore": 0.8715635122126083,
+                "reason": "Isolated vertex with no connections"
+              },
+              {
+                "id": "<id>",
+                "domain": "enterprise-integration",
+                "weightedDegree": 0,
+                "riskScore": 0.8715635122126083,
+                "reason": "Isolated vertex with no connections"
+              },
+              {
+                "id": "<id>",
+                "domain": "coordination",
+                "weightedDegree": 0,
+                "riskScore": 0.8715635122126083,
+                "reason": "Isolated vertex with no connections"
+              }
+            ]
+          },
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "coordination",
+            "toolName": "qe/mincut/health",
+            "dataSource": "real"
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "qe/mincut/health",
+        "arguments": {
+          "agents": "not-a-array"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Validation failed: agents must be an array",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "coordination",
+            "toolName": "qe/mincut/health",
+            "dataSource": "real"
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

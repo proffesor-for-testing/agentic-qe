@@ -18,6 +18,7 @@ import { MemoryBackend } from '../../../kernel/interfaces';
 import { TEST_EXECUTION_CONSTANTS, RETRY_CONSTANTS } from '../../constants.js';
 import { toError } from '../../../shared/error-utils.js';
 import { safeJsonParse } from '../../../shared/safe-json.js';
+import { npmCliUnavailableError, shellFreeCommand } from '../../../shared/npm-cli-invocation.js';
 import { getTestRunnerExecutionError } from '../../../shared/test-runner-verdict.js';
 import { createVitestJsonReport, needsVitestJsonReportFile } from '../../../shared/vitest-json-report.js';
 import { isJestCommand, jestExactPathPattern, runnerFilePath } from '../../../shared/test-runner-args.js';
@@ -514,7 +515,14 @@ export class FlakyDetectorService implements IFlakyTestDetector {
         : undefined;
       const args = report ? [...baseArgs, ...report.args] : baseArgs;
 
-      const child = spawn(runner, args, {
+      // #1530: `npx` is node + npx-cli.js on Windows (npx.cmd needs a shell).
+      const runnable = shellFreeCommand(runner, args);
+      if (!runnable) {
+        report?.cleanup();
+        reject(new Error(`Failed to execute test runner: ${npmCliUnavailableError(runner === 'npm' ? 'npm' : 'npx').message}`));
+        return;
+      }
+      const child = spawn(runnable[0], runnable[1], {
         cwd,
         env: { ...process.env, ...this.config.env },
         stdio: ['ignore', 'pipe', 'pipe'],

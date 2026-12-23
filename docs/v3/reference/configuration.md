@@ -265,6 +265,48 @@ AQE_DISABLED_WORKERS=learning-consolidation
 AQE_WORKERS_ENABLED=false
 ```
 
+### Dream cycles
+
+Dream cycles write `dream_cycles`, `dream_insights`, `concept_nodes` and
+`concept_edges`. Any long-lived AQE process (the MCP server, the worker daemon)
+starts a dream scheduler that runs them on its own, and `AQE_WORKERS_ENABLED`
+does not stop it. Use these variables instead. They are read from the
+environment of the process that would dream, for example the `env` block in
+`.mcp.json` and the shell that runs `aqe`.
+
+Switches accept `false`, `0`, `off`, `no`, `none`, `disable` or `disabled`
+for off, and `true`, `1`, `on`, `yes`, `enable` or `enabled` for on. Case and
+surrounding spaces do not matter. Unset or empty means the default.
+
+| Variable | Default | Effect |
+|----------|---------|--------|
+| `AQE_DREAM_SCHEDULER_ENABLED` | on | Off stops automatic dreams and the automatic learning writes that go with them. The dream scheduler does not start, or does not schedule anything. The `learning-consolidation` worker skips its dream step. Nothing triggers a dream from hooks or events. `aqe hooks post-task` stops applying pending dream insights to `qe_patterns` after a successful task. Hook JSON reports `"dreamReason": "disabled-by-policy"`. Explicit requests (`aqe learning dream`, the MCP tool `qe/learning/dream`) still run. Any value that is neither on nor off also turns automatic dreams off, and a one-line warning on stderr names the value the first time a process reads it. |
+| `AQE_DREAM_EXECUTION` | enabled | `disabled` (or another off value) refuses every dream, explicit or automatic. `aqe learning dream` and `qe/learning/dream` fail with `Dream cycles are disabled by operator policy (AQE_DREAM_EXECUTION="disabled"); no dream ran and nothing was written.` Both also report `"code": "DREAM_EXECUTION_DISABLED"` (the CLI with `--json`). No dream table is written. Everything `AQE_DREAM_SCHEDULER_ENABLED=false` stops is stopped too. Reading past dreams (`--status`, `--history`, `--insights`, MCP `status`/`history`/`insights`) still works and writes nothing; the sweep that marks abandoned cycles as interrupted is skipped. Any value that is neither on nor off counts as `disabled`; the error names it, and so does a one-line warning on stderr the first time a process reads it. |
+| `AQE_DREAM_SCHEDULE_INTERVAL_MS` | `3600000` | Time between timed dreams, in whole milliseconds from 60000 to 2147483647. Whatever the interval, two timed dreams stay at least 5 minutes apart, counted from the start of the last attempt, failed attempts included. |
+| `AQE_DREAM_EXPERIENCE_THRESHOLD` | `20` | Recorded task experiences that trigger a dream, a whole number from 1 to 1000000. |
+| `AQE_DREAM_ON_QUALITY_FAILURE` | on | Off stops the dream that runs after a failed quality gate. |
+
+The last three apply to the dream scheduler and win over the values a caller
+configures in code. A value that cannot be read is ignored with a warning, and
+the default applies.
+
+Two explicit actions still write while `AQE_DREAM_EXECUTION=disabled`, because
+neither runs a dream:
+
+- Applying an existing insight (`aqe learning dream --apply <id>`, MCP
+  `qe/learning/dream` with `action: "apply"`) marks it applied and adds a
+  pattern to `qe_patterns`.
+- Importing a brain export (`aqe brain import`) restores the dream tables it
+  contains.
+
+```bash
+# Dreams only when someone asks for one
+AQE_DREAM_SCHEDULER_ENABLED=false
+
+# No dreams at all
+AQE_DREAM_EXECUTION=disabled
+```
+
 ## Per-Domain Configuration
 
 Configure individual domains:

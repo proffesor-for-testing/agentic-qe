@@ -87,6 +87,10 @@ jobs:
     timeout-minutes: 30
     # Only on release/dispatch, and only when the secret exists.
     if: ${{ github.event_name != 'pull_request' }}
+    # #1545 (eval plan A17): the provider key lives in this protected
+    # environment (required reviewer, its own spend-limited key), never in
+    # repo-wide secrets. Checked by scripts/lint-workflow-secrets.mjs.
+    environment: safety-eval-live
     steps:
       - uses: actions/checkout@v7
       - name: Setup Node.js

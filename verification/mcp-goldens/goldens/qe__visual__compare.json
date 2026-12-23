@@ -1,0 +1,150 @@
+{
+  "tool": "qe/visual/compare",
+  "definition": {
+    "description": "Visual regression testing with screenshot comparison, diff detection, and baseline management.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "urls": {
+          "type": "array",
+          "description": "URLs to capture and compare",
+          "items": {
+            "type": "string",
+            "description": "URL"
+          }
+        },
+        "viewports": {
+          "type": "array",
+          "description": "Viewport configurations",
+          "items": {
+            "type": "object",
+            "description": "Viewport",
+            "properties": {
+              "width": {
+                "type": "number",
+                "description": "Width in pixels"
+              },
+              "height": {
+                "type": "number",
+                "description": "Height in pixels"
+              },
+              "name": {
+                "type": "string",
+                "description": "Viewport name"
+              }
+            }
+          }
+        },
+        "baselineDir": {
+          "type": "string",
+          "description": "Directory for baseline images",
+          "default": ".visual-baselines"
+        },
+        "threshold": {
+          "type": "number",
+          "description": "Acceptable diff percentage (0-1)",
+          "default": 0.1
+        },
+        "fullPage": {
+          "type": "boolean",
+          "description": "Capture full page",
+          "default": true
+        },
+        "hideSelectors": {
+          "type": "array",
+          "description": "CSS selectors to hide before capture",
+          "items": {
+            "type": "string",
+            "description": "Selector"
+          }
+        },
+        "waitForSelector": {
+          "type": "string",
+          "description": "Wait for selector before capture"
+        }
+      },
+      "required": [
+        "urls"
+      ]
+    }
+  },
+  "cases": {
+    "unreachable-url": {
+      "request": {
+        "name": "qe/visual/compare",
+        "arguments": {
+          "urls": [
+            "http://127.0.0.1:9/"
+          ]
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "comparisons": [
+              {
+                "url": "http://127.0.0.1:9/",
+                "viewport": {
+                  "width": 1920,
+                  "height": 1080,
+                  "name": "desktop"
+                },
+                "status": "not-measured",
+                "diffPercentage": -1,
+                "diffPixels": 0,
+                "measured": false,
+                "notMeasuredReason": "Screenshot not captured for http://127.0.0.1:9/ at 1920x1080: no browser capture backend is available to VisualTesterService, so no image was taken and nothing was recorded."
+              }
+            ],
+            "summary": {
+              "total": 1,
+              "passed": 0,
+              "failed": 0,
+              "new": 0,
+              "notMeasured": 1,
+              "avgDiffPercentage": -1
+            },
+            "newBaselines": [],
+            "recommendations": [
+              "1 comparison(s) not measured: no screenshot was captured. Capture screenshots with a browser before comparing."
+            ]
+          },
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "visual-accessibility",
+            "toolName": "qe/visual/compare",
+            "dataSource": "real"
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "qe/visual/compare",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Validation failed: Missing required field: urls",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "visual-accessibility",
+            "toolName": "qe/visual/compare",
+            "dataSource": "real"
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

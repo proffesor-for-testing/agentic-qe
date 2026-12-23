@@ -11,12 +11,13 @@ last_optimized: 2025-12-03
 dependencies: []
 quick_reference_card: true
 tags: [code-review, honesty, critical-thinking, technical-criticism, quality]
-trust_tier: 2
+trust_tier: 3
 validation:
   schema_path: schemas/output.json
   validator_path: scripts/validate-config.json
   eval_path: evals/brutal-honesty-review.yaml
 ---
+
 # Brutal Honesty Review
 
 <default_to_action>

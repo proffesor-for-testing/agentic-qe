@@ -18,9 +18,10 @@ import {
   DreamEngine,
   createDreamEngine,
 } from '../../../learning/dream/index.js';
+import { assertDreamExecutionAllowed, DreamExecutionDisabledError } from '../../../learning/dream/dream-policy.js';
 import { DreamAlreadyRunningError, type DreamCycleResult } from '../../../learning/dream/dream-engine.js';
 import { describeDreamRetention } from '../../../learning/learning-retention.js';
-import type { DreamInsight } from '../../../learning/dream/insight-generator.js';
+import { withSafeInsightText, type DreamInsight } from '../../../learning/dream/insight-generator.js';
 import type { DreamCycle } from '../../../learning/dream/types.js';
 import { createQEReasoningBank } from '../../../learning/qe-reasoning-bank.js';
 import { toErrorMessage } from '../../../shared/error-utils.js';
@@ -61,6 +62,8 @@ export interface DreamCycleToolResult {
   history?: DreamHistorySummary[];
   status?: DreamStatusResult;
   error?: string;
+  /** #1581: `DREAM_EXECUTION_DISABLED` when operator policy refused the dream (same code the CLI prints). */
+  code?: string;
 }
 
 export interface DreamResultSummary {
@@ -163,6 +166,26 @@ const DREAM_CYCLE_SCHEMA: MCPToolSchema = {
   },
   required: ['action'],
 };
+
+/**
+ * An insight as this tool returns it. #1621: its text quotes stored pattern
+ * text and reaches the model, so it goes through withSafeInsightText (also for
+ * insights stored before the fix).
+ */
+function toInsightSummary(insight: DreamInsight): InsightSummary {
+  const i = withSafeInsightText(insight);
+  return {
+    id: i.id,
+    type: i.type,
+    description: i.description,
+    noveltyScore: i.noveltyScore,
+    confidenceScore: i.confidenceScore,
+    actionable: i.actionable,
+    applied: i.applied || false,
+    suggestedAction: i.suggestedAction,
+    createdAt: i.createdAt?.toISOString() || new Date().toISOString(),
+  };
+}
 
 // ============================================================================
 // Tool Implementation
@@ -273,20 +296,23 @@ export class DreamCycleTool extends MCPToolBase<DreamCycleParams, DreamCycleTool
 
     try {
       switch (action) {
+        // #1581/#1587: every case is awaited, so a rejection from any action
+        // reaches the catch below and fails with { action, error } (and the
+        // policy code), not the bridge's generic error.
         case 'dream':
-          return this.runDreamCycle(params, context);
+          return await this.runDreamCycle(params, context);
 
         case 'insights':
-          return this.getPendingInsights(params, context);
+          return await this.getPendingInsights(params, context);
 
         case 'apply':
-          return this.applyInsight(params, context);
+          return await this.applyInsight(params, context);
 
         case 'history':
-          return this.getDreamHistory(params, context);
+          return await this.getDreamHistory(params, context);
 
         case 'status':
-          return this.getDreamStatus(params, context);
+          return await this.getDreamStatus(params, context);
 
         default:
           return {
@@ -297,10 +323,11 @@ export class DreamCycleTool extends MCPToolBase<DreamCycleParams, DreamCycleTool
       }
     } catch (error) {
       const errorMessage = toErrorMessage(error);
+      const code = error instanceof DreamExecutionDisabledError ? error.code : undefined;
       return {
         success: false,
         error: errorMessage,
-        data: { action, success: false, error: errorMessage },
+        data: { action, success: false, error: errorMessage, ...(code ? { code } : {}) },
       };
     }
   }
@@ -315,6 +342,10 @@ export class DreamCycleTool extends MCPToolBase<DreamCycleParams, DreamCycleTool
     const durationMs = Math.min(params.durationMs || 30000, 60000);
     const minPatterns = params.minPatterns || 10;
     const loadFromRB = params.loadFromReasoningBank !== false;
+
+    // #1581: AQE_DREAM_EXECUTION=disabled refuses before the engine opens the
+    // database or loads concepts, so nothing is written.
+    assertDreamExecutionAllowed();
 
     this.logger.info(`Starting dream cycle (${durationMs}ms, min: ${minPatterns} patterns)`);
 
@@ -349,17 +380,7 @@ export class DreamCycleTool extends MCPToolBase<DreamCycleParams, DreamCycleTool
         : undefined,
     };
 
-    const insights: InsightSummary[] = result.insights.map((i: DreamInsight) => ({
-      id: i.id,
-      type: i.type,
-      description: i.description,
-      noveltyScore: i.noveltyScore,
-      confidenceScore: i.confidenceScore,
-      actionable: i.actionable,
-      applied: i.applied || false,
-      suggestedAction: i.suggestedAction,
-      createdAt: i.createdAt?.toISOString() || new Date().toISOString(),
-    }));
+    const insights: InsightSummary[] = result.insights.map(toInsightSummary);
 
     this.logger.info(
       `Dream cycle complete: ${result.cycle.insightsGenerated} insights, ` +
@@ -389,17 +410,7 @@ export class DreamCycleTool extends MCPToolBase<DreamCycleParams, DreamCycleTool
     const engine = await this.getEngine();
     const pending = await engine.getPendingInsights(limit);
 
-    const insights: InsightSummary[] = pending.map((i: DreamInsight) => ({
-      id: i.id,
-      type: i.type,
-      description: i.description,
-      noveltyScore: i.noveltyScore,
-      confidenceScore: i.confidenceScore,
-      actionable: i.actionable,
-      applied: i.applied || false,
-      suggestedAction: i.suggestedAction,
-      createdAt: i.createdAt?.toISOString() || new Date().toISOString(),
-    }));
+    const insights: InsightSummary[] = pending.map(toInsightSummary);
 
     return {
       success: true,

@@ -20,6 +20,7 @@ import type {
 } from '../interfaces';
 import { generateContentHash } from '../index';
 import { redactLogText } from '../../../logging/redaction.js';
+import { npmCliUnavailableError, shellFreeCommand } from '../../../shared/npm-cli-invocation.js';
 
 /** Output above this size is redacted in line-aligned pieces. */
 const REDACT_PIECE_CHARS = 256 * 1024;
@@ -293,8 +294,12 @@ export class OutputBasedVerifier {
       );
     }
 
+    // #1530: npm is node + npm-cli.js on Windows (npm.cmd needs a shell).
+    const runnable = shellFreeCommand(allowed.bin, allowed.args);
+    if (!runnable) throw npmCliUnavailableError('npm');
+
     try {
-      const { stdout, stderr } = await execFileAsync(allowed.bin, [...allowed.args], {
+      const { stdout, stderr } = await execFileAsync(runnable[0], runnable[1], {
         cwd: this.config.rootDir,
         timeout: this.config.timeout,
         maxBuffer: this.config.maxOutputSize,

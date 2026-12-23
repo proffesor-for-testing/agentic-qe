@@ -1,0 +1,90 @@
+{
+  "tool": "qe/planning/goap_status",
+  "definition": {
+    "description": "Get GOAP system status: world state, available goals, actions, or plans. Use to understand current state and available planning options.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "What to get status of",
+          "enum": [
+            "world",
+            "goals",
+            "actions",
+            "plans",
+            "execution"
+          ]
+        },
+        "filter": {
+          "type": "object",
+          "description": "Optional filters"
+        }
+      },
+      "required": [
+        "type"
+      ]
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "qe/planning/goap_status",
+        "arguments": {
+          "type": "plans"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "type": "plans",
+            "data": {
+              "plans": [],
+              "count": 0,
+              "reuseStats": {
+                "totalPlans": 0,
+                "reusedPlans": 0,
+                "reuseRate": 0,
+                "avgSuccessRate": 0
+              }
+            }
+          },
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "coordination",
+            "toolName": "qe/planning/goap_status",
+            "dataSource": "real"
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "qe/planning/goap_status",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Validation failed: Missing required field: type",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "coordination",
+            "toolName": "qe/planning/goap_status",
+            "dataSource": "real"
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

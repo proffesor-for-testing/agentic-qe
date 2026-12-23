@@ -1,0 +1,75 @@
+{
+  "tool": "qe/coherence/check",
+  "definition": {
+    "description": "Check mathematical coherence of beliefs/facts using Prime Radiant sheaf cohomology. Detects contradictions and computes coherence energy for multi-agent coordination.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "nodes": {
+          "type": "array",
+          "description": "Array of nodes to check for coherence. Each node must have an id and embedding vector.",
+          "items": {
+            "type": "object",
+            "description": "Node with id, embedding vector, optional weight and metadata"
+          }
+        },
+        "energyThreshold": {
+          "type": "number",
+          "description": "Custom energy threshold for contradiction detection (default: 0.4)"
+        }
+      },
+      "required": [
+        "nodes"
+      ]
+    }
+  },
+  "cases": {
+    "no-nodes": {
+      "request": {
+        "name": "qe/coherence/check",
+        "arguments": {
+          "nodes": []
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "At least one node is required for coherence check",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "learning-optimization",
+            "toolName": "qe/coherence/check",
+            "dataSource": "real"
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "qe/coherence/check",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Validation failed: Missing required field: nodes",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "learning-optimization",
+            "toolName": "qe/coherence/check",
+            "dataSource": "real"
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

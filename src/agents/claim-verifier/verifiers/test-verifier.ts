@@ -21,6 +21,7 @@ import type {
   VerificationOptions,
 } from '../interfaces';
 import { safeJsonParse } from '../../../shared/safe-json.js';
+import { npmCliUnavailableError, shellFreeCommand } from '../../../shared/npm-cli-invocation.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -453,7 +454,11 @@ export class TestBasedVerifier {
       );
     }
 
-    const { stdout, stderr } = await execFileAsync(allowed.bin, [...allowed.args], {
+    // #1530: npm is node + npm-cli.js on Windows (npm.cmd needs a shell).
+    const runnable = shellFreeCommand(allowed.bin, allowed.args);
+    if (!runnable) throw npmCliUnavailableError('npm');
+
+    const { stdout, stderr } = await execFileAsync(runnable[0], runnable[1], {
       cwd: this.config.rootDir,
       timeout: this.config.timeout,
     });

@@ -5,7 +5,8 @@
  * - File-based: JSON files in `.agentic-qe/notifications/`
  * - Webhook: POST to configured URL (with IMP-07 SSRF protection)
  *
- * Notification types: gate_failure, coverage_drop, flaky_detected, suggestion_available
+ * Notification types: gate_failure, coverage_drop, flaky_detected, suggestion_available,
+ * ci_failure, ci_recovered, daemon_health
  */
 
 import { writeFileSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from 'fs';
@@ -18,6 +19,7 @@ export type NotificationType =
   | 'flaky_detected'
   | 'suggestion_available'
   | 'ci_failure'
+  | 'ci_recovered'
   | 'daemon_health';
 
 export interface Notification {

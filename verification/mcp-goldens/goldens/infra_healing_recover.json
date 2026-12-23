@@ -1,0 +1,75 @@
+{
+  "tool": "infra_healing_recover",
+  "definition": {
+    "description": "Trigger infrastructure recovery for detected failures and optionally re-run affected tests. Example: infra_healing_recover({ services: [\"postgres\"], rerunTests: true })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "services": {
+          "type": "array",
+          "description": "Specific services to recover (empty = all failing)",
+          "items": {
+            "type": "string"
+          }
+        },
+        "rerunTests": {
+          "type": "boolean",
+          "description": "Re-run affected tests after recovery",
+          "default": true
+        }
+      }
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "infra_healing_recover",
+        "arguments": {
+          "services": [],
+          "rerunTests": false
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "recoveryResults": [],
+            "summary": {
+              "attempted": 0,
+              "succeeded": 0,
+              "failed": 0,
+              "testsToRerun": []
+            }
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "infra_healing_recover",
+        "arguments": {
+          "services": "not-a-array"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "recoveryResults": [],
+            "summary": {
+              "attempted": 0,
+              "succeeded": 0,
+              "failed": 0,
+              "testsToRerun": []
+            }
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

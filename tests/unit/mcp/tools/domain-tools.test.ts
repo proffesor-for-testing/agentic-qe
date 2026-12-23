@@ -550,11 +550,16 @@ describe('CodeAnalyzeTool', () => {
   });
 
   it('should support impact action (with demo mode)', async () => {
+    // #1663: changed files must lie inside the project; the suite's project
+    // root is a temp dir, so name the repository as the project here.
+    vi.stubEnv('AQE_PROJECT_ROOT', process.cwd());
     // Use demoMode to test output format
     const result = await tool.invoke({
       action: 'impact',
       changedFiles: ['src/service.ts'],
     }, { demoMode: true });
+
+    vi.unstubAllEnvs();
 
     expect(result.success).toBe(true);
     expect(result.data?.impactResult).toBeDefined();
@@ -698,6 +703,77 @@ describe('VisualCompareTool', () => {
     });
 
     expect(result.success).toBe(true);
+  });
+
+  // #1681: the default capture records metadata and a path but no image.
+  // Nothing captured means nothing compared and no baseline recorded.
+  function fakeService(screenshotPath: string, captureOk = true) {
+    const service = {
+      captureScreenshot: vi.fn().mockResolvedValue(captureOk
+        ? { success: true, value: { id: 's1', url: 'u', path: { value: screenshotPath }, viewport: {}, timestamp: new Date(), metadata: {} } }
+        : { success: false, error: new Error('net::ERR_CONNECTION_REFUSED') }),
+      getBaseline: vi.fn().mockResolvedValue(null),
+      setBaseline: vi.fn().mockResolvedValue({ success: true, value: 'b1' }),
+      compare: vi.fn(),
+    };
+    (tool as unknown as { visualTester: unknown }).visualTester = service;
+    return service;
+  }
+
+  it('should report not-measured and record no baseline when no screenshot image exists (#1681)', async () => {
+    const service = fakeService(join(tmpdir(), `aqe-1681-missing-${Date.now()}.png`));
+
+    const result = await tool.invoke({ urls: ['http://127.0.0.1:9/'] });
+
+    expect(result.success).toBe(true);
+    expect(result.data?.newBaselines).toEqual([]);
+    expect(result.data?.comparisons[0]).toMatchObject({ status: 'not-measured', measured: false, diffPercentage: -1 });
+    expect(result.data?.comparisons[0].notMeasuredReason).toMatch(/No screenshot image was captured/);
+    expect(result.data?.summary).toMatchObject({ total: 1, passed: 0, failed: 0, new: 0, notMeasured: 1, avgDiffPercentage: -1 });
+    expect(result.data?.recommendations.join(' ')).not.toMatch(/passed|baselines created/);
+    expect(service.setBaseline).not.toHaveBeenCalled();
+    expect(service.compare).not.toHaveBeenCalled();
+  });
+
+  it('should report a failed capture as not-measured, not as a 100% diff (#1681)', async () => {
+    const service = fakeService('unused.png', false);
+
+    const result = await tool.invoke({ urls: ['http://127.0.0.1:9/'] });
+
+    expect(result.data?.comparisons[0]).toMatchObject({ status: 'not-measured', diffPercentage: -1 });
+    expect(result.data?.comparisons[0].notMeasuredReason).toMatch(/ERR_CONNECTION_REFUSED/);
+    expect(result.data?.summary.failed).toBe(0);
+    expect(service.setBaseline).not.toHaveBeenCalled();
+  });
+
+  it('should pass through the service reason when no capture backend exists (#1696)', async () => {
+    const { VisualTesterService } = await import('../../../../src/domains/visual-accessibility/services/visual-tester');
+    const realService = new VisualTesterService({ memory: { get: vi.fn(), set: vi.fn() } as never });
+    (tool as unknown as { visualTester: unknown }).visualTester = realService;
+
+    const result = await tool.invoke({ urls: ['http://127.0.0.1:9/'] });
+
+    expect(result.data?.comparisons[0]).toMatchObject({ status: 'not-measured', measured: false });
+    expect(result.data?.comparisons[0].notMeasuredReason).toMatch(/^Screenshot not captured for http:\/\/127\.0\.0\.1:9\/ at 1920x1080: no browser capture backend/);
+    expect(result.data?.newBaselines).toEqual([]);
+  });
+
+  it('should record a new baseline when the screenshot image exists (#1681)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'aqe-1681-shot-'));
+    const shot = join(dir, 'shot.png');
+    writeFileSync(shot, 'png');
+    try {
+      const service = fakeService(shot);
+
+      const result = await tool.invoke({ urls: ['https://example.com'] });
+
+      expect(result.data?.comparisons[0]).toMatchObject({ status: 'new', screenshotPath: shot });
+      expect(result.data?.newBaselines).toEqual([shot]);
+      expect(result.data?.summary).toMatchObject({ new: 1, notMeasured: 0, avgDiffPercentage: 0 });
+      expect(service.setBaseline).toHaveBeenCalledTimes(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

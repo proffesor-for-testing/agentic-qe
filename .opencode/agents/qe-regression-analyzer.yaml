@@ -81,6 +81,7 @@ tools:
   - "mcp:agentic-qe:memory_retrieve"
   - "mcp:agentic-qe:defect_predict"
   - "mcp:agentic-qe:code_index"
+  - "mcp:agentic-qe:code_impact"
 permissions:
   read: allow
   grep: allow

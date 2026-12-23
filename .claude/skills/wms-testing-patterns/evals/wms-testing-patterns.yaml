@@ -5,6 +5,7 @@
 
 skill: wms-testing-patterns
 version: 1.0.0
+canary: "aqe-eval-canary:d1b3bb44-bf32-4bfb-861d-4a9a5e995862"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Evaluation suite for WMS testing patterns skill. Tests inventory operations,
   pick/pack/ship workflows, EDI compliance, RF scanning, and WMS-ERP integration.

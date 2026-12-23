@@ -9,7 +9,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
-import { collectMetrics } from '../../../../src/cli/commands/prove.js';
+import { collectUnboundFiles } from '../../../../src/cli/commands/prove.js';
 import { ProjectAnalyzer } from '../../../../src/init/project-analyzer.js';
 import { readCoverageSummary } from '../../../../src/mcp/tools/planning/world-state.js';
 import { TestBasedVerifier } from '../../../../src/agents/claim-verifier/verifiers/test-verifier.js';
@@ -35,6 +35,8 @@ vi.mock('../../../../src/kernel/unified-memory.js', async (importOriginal) => ({
 }));
 
 const fifoSupported = process.platform !== 'win32';
+/** Opens the FIFO named by argv[1] for writing after 6 s. No shell: the path is data. */
+const DELAYED_FIFO_WRITER = "setTimeout(() => require('node:fs').openSync(process.argv[1], 'w'), 6000)";
 
 const SUMMARY = JSON.stringify({
   total: { lines: { pct: 77 }, branches: { pct: 66 }, functions: { pct: 55 }, statements: { pct: 44 } },
@@ -42,10 +44,7 @@ const SUMMARY = JSON.stringify({
 
 /** Each reader, reduced to the line coverage it reports (null = not read). */
 const readers: Array<[string, (root: string) => Promise<number | null>]> = [
-  ['prove collectMetrics', async (root) => {
-    const m = await collectMetrics(root);
-    return m.coveragePercent === 0 ? null : m.coveragePercent;
-  }],
+  ['prove collectUnboundFiles', async (root) => (await collectUnboundFiles(root)).coverageSummary?.linesPct ?? null],
   ['ProjectAnalyzer.measureCoverage', async (root) => {
     // A refused report is no report: hasReport is false, not true with zeros.
     const c = await new ProjectAnalyzer(root).measureCoverage();
@@ -104,7 +103,7 @@ describe.each(readers)('%s (#1337)', (_name, read) => {
     execFileSync('mkfifo', [summaryPath()]);
     // A delayed writer: a blocking open waits for it, so the elapsed time
     // tells a refused read from a blocked one, and the suite cannot hang.
-    const writer = spawn('sh', ['-c', 'sleep 6; exec 3>"$0"', summaryPath()], { stdio: 'ignore' });
+    const writer = spawn(process.execPath, ['-e', DELAYED_FIFO_WRITER, summaryPath()], { stdio: 'ignore' });
     try {
       const started = Date.now();
       expect(await read(root)).toBeNull();

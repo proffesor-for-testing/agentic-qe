@@ -18,7 +18,8 @@ import {
 import { type HypergraphNode } from '../../integrations/ruvector/hypergraph-schema.js';
 import type { EventBus, MemoryBackend } from '../../kernel/interfaces';
 import { createEvent } from '../../shared/events/domain-events';
-import type { ImpactRequest, ImpactAnalysis } from './interfaces';
+import type { ImpactRequest, ImpactAnalysis, TestCandidate, TestDiscoveryStatus } from './interfaces';
+import { withDiscoverySources } from './services/impact-test-discovery';
 
 /**
  * Initialize V3 Hypergraph Engine for code intelligence
@@ -28,7 +29,7 @@ const logger = LoggerFactory.create('code-intelligence/hypergraph');
 export async function initializeHypergraph(
   hypergraphDbPath: string | undefined,
   enableGNN: boolean
-): Promise<{ engine: HypergraphEngine; db: import('better-sqlite3').Database }> {
+): Promise<{ engine: HypergraphEngine; db: import('../../shared/sqlite-types.js').SqliteDatabase }> {
   const { openDatabase } = await import('../../shared/safe-db.js');
   const fs = await import('fs');
   const path = await import('path');
@@ -254,10 +255,8 @@ export async function enhanceImpactWithHypergraph(
   try {
     const hypergraphTests = await hypergraph.findImpactedTests(request.changedFiles);
 
-    const allTests = new Set([
-      ...baseAnalysis.impactedTests,
-      ...hypergraphTests.map((t) => t.filePath || t.name),
-    ]);
+    const hypergraphPaths = hypergraphTests.map((t) => t.filePath || t.name);
+    const allTests = new Set([...baseAnalysis.impactedTests, ...hypergraphPaths]);
 
     let newRiskLevel = baseAnalysis.riskLevel;
     if (hypergraphTests.length > baseAnalysis.impactedTests.length) {
@@ -277,14 +276,58 @@ export async function enhanceImpactWithHypergraph(
       );
     }
 
+    const testCandidates = baseAnalysis.testCandidates
+      ? mergeHypergraphCandidates(baseAnalysis.testCandidates, hypergraphPaths)
+      : undefined;
+
     return {
       ...baseAnalysis,
       impactedTests: Array.from(allTests),
       riskLevel: newRiskLevel,
       recommendations: newRecommendations,
+      ...(testCandidates ? { testCandidates } : {}),
+      ...(baseAnalysis.testDiscovery
+        ? { testDiscovery: hypergraphDiscoveryStatus(baseAnalysis.testDiscovery, allTests.size, hypergraphPaths.length > 0) }
+        : {}),
     };
   } catch (error) {
     logger.error('Failed to enhance impact with hypergraph:', error instanceof Error ? error : undefined);
     return baseAnalysis;
   }
+}
+
+/**
+ * Count the merged candidates and, when the hypergraph proposed any, name it
+ * as a source (#1654) so a skipped static discovery reads as "hypergraph
+ * candidates only" instead of "skipped". The status itself is unchanged.
+ */
+function hypergraphDiscoveryStatus(
+  base: TestDiscoveryStatus,
+  candidateCount: number,
+  hypergraphProposed: boolean
+): TestDiscoveryStatus {
+  const counted = { ...base, candidateCount };
+  if (!hypergraphProposed) return counted;
+  const sources = base.sources ?? (base.status === 'skipped' ? [] : ['static' as const]);
+  return withDiscoverySources(counted, [...sources, 'hypergraph']);
+}
+
+/**
+ * Add hypergraph-linked tests to the candidate list, keeping one entry per path
+ * with every reason that proposed it (#1630).
+ */
+function mergeHypergraphCandidates(
+  candidates: TestCandidate[],
+  hypergraphPaths: string[]
+): TestCandidate[] {
+  const merged = new Map(candidates.map((c) => [c.path, { path: c.path, reasons: [...c.reasons] }]));
+  for (const path of hypergraphPaths) {
+    const existing = merged.get(path);
+    if (!existing) {
+      merged.set(path, { path, reasons: ['hypergraph_candidate'] });
+    } else if (!existing.reasons.includes('hypergraph_candidate')) {
+      existing.reasons.push('hypergraph_candidate');
+    }
+  }
+  return Array.from(merged.values());
 }

@@ -9,7 +9,10 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { SessionStore, type SessionEntryInput } from '../../../src/mcp/services/session-store';
-import { createSessionDurabilityMiddleware } from '../../../src/mcp/services/session-durability-middleware';
+import {
+  SessionInvocationRecorder,
+  createSessionDurabilityMiddleware,
+} from '../../../src/mcp/services/session-durability-middleware';
 
 // ============================================================================
 // Helpers
@@ -258,97 +261,69 @@ describe('createSessionDurabilityMiddleware', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it('should register with correct name and priority', () => {
+  function setup() {
     const store = new SessionStore(tmpDir);
     store.startSession();
+    const recorder = new SessionInvocationRecorder(store);
+    return { store, recorder, mw: createSessionDurabilityMiddleware(recorder) };
+  }
 
-    const mw = createSessionDurabilityMiddleware(store);
+  const ctx = () => ({
+    toolName: 'memory_store',
+    params: { key: 'test' },
+    timestamp: Date.now(),
+    metadata: {},
+    invocationId: 'inv-1',
+  });
+
+  it('should register with correct name and priority', () => {
+    const { mw } = setup();
 
     expect(mw.name).toBe('session-durability');
     expect(mw.priority).toBe(50);
   });
 
-  it('should have preToolCall, postToolResult, and onError hooks', () => {
-    const store = new SessionStore(tmpDir);
-    store.startSession();
-
-    const mw = createSessionDurabilityMiddleware(store);
+  it('should only journal the start; terminals are written at the response boundary (#1510)', () => {
+    const { mw } = setup();
 
     expect(typeof mw.preToolCall).toBe('function');
-    expect(typeof mw.postToolResult).toBe('function');
-    expect(typeof mw.onError).toBe('function');
+    expect(mw.postToolResult).toBeUndefined();
+    expect(mw.onError).toBeUndefined();
   });
 
   it('should append tool_call entry on preToolCall', async () => {
-    const store = new SessionStore(tmpDir);
-    store.startSession();
+    const { store, mw } = setup();
+    const context = ctx();
 
-    const mw = createSessionDurabilityMiddleware(store);
-
-    const ctx = {
-      toolName: 'memory_store',
-      params: { key: 'test' },
-      timestamp: Date.now(),
-      metadata: {},
-    };
-
-    const result = await mw.preToolCall!(ctx);
+    const result = await mw.preToolCall!(context);
 
     // Should return context unchanged
-    expect(result).toBe(ctx);
-
-    // Should have appended an entry
+    expect(result).toBe(context);
     const meta = store.getMetadata();
     expect(meta.entryCount).toBe(1);
     expect(meta.state).toBe('running');
   });
 
-  it('should append tool_result entry on postToolResult', async () => {
-    const store = new SessionStore(tmpDir);
-    store.startSession();
+  it('should append a correlated tool_result entry when the call settles', async () => {
+    const { store, recorder, mw } = setup();
 
-    const mw = createSessionDurabilityMiddleware(store);
-
-    const ctx = {
-      toolName: 'memory_store',
-      params: { key: 'test' },
-      timestamp: Date.now(),
-      metadata: {},
-    };
-
-    // Pre-hook first
-    await mw.preToolCall!(ctx);
-
-    // Post-hook
-    const toolResult = { success: true, data: 'stored' };
-    const returnedResult = await mw.postToolResult!(ctx, toolResult);
-
-    // Should return result unchanged
-    expect(returnedResult).toBe(toolResult);
+    await mw.preToolCall!(ctx());
+    recorder.settle('inv-1', { disposition: 'completed', result: { success: true, data: 'stored' } });
 
     const meta = store.getMetadata();
     expect(meta.entryCount).toBe(2);
     expect(meta.state).toBe('idle');
+    store.flush();
+    const entries = readJsonlLines(store.getFilePath()!) as Array<{ invocationId?: string; disposition?: string }>;
+    expect(entries.map(e => e.invocationId)).toEqual(['inv-1', 'inv-1']);
+    expect(entries[1].disposition).toBe('completed');
   });
 
-  it('should append error entry on onError', async () => {
-    const store = new SessionStore(tmpDir);
-    store.startSession();
+  it('should append error entry when the call settles with an error', async () => {
+    const { store, recorder, mw } = setup();
 
-    const mw = createSessionDurabilityMiddleware(store);
-
-    const ctx = {
-      toolName: 'memory_store',
-      params: { key: 'test' },
-      timestamp: Date.now(),
-      metadata: {},
-    };
-
-    // Pre-hook first
-    await mw.preToolCall!(ctx);
-
-    // Error hook
-    await mw.onError!(ctx, new Error('Connection timeout'));
+    await mw.preToolCall!(ctx());
+    recorder.settle('inv-1', { disposition: 'error', error: new Error('Connection timeout') });
 
     const meta = store.getMetadata();
     expect(meta.entryCount).toBe(2);

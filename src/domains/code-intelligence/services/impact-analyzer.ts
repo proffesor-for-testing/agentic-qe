@@ -10,12 +10,30 @@ import {
   ImpactRequest,
   ImpactAnalysis,
   ImpactedFile,
+  ImpactCoverageStatus,
+  TestCandidate,
+  TestDiscoveryStatus,
 } from '../interfaces';
 import { toError } from '../../../shared/error-utils.js';
 import {
   IKnowledgeGraphService,
   KnowledgeGraphService,
 } from './knowledge-graph';
+import { ImpactTestDiscovery, withDiscoverySources } from './impact-test-discovery';
+
+/**
+ * #1630: no test execution evidence is wired into impact analysis, so coverage
+ * of a change is always unknown. Static candidates stay run suggestions.
+ */
+const UNKNOWN_COVERAGE: ImpactCoverageStatus = {
+  status: 'unknown',
+  reason:
+    'No test execution evidence is available. Candidate tests come from import and file-name ' +
+    'matching and are not shown to run the changed code, so they get no coverage credit.',
+};
+
+/** Reasons that link a candidate to the changed code rather than only to its file name. */
+const LINKED_REASONS = new Set(['changed_test', 'dependency_candidate', 'hypergraph_candidate']);
 
 /**
  * Interface for the impact analyzer service
@@ -91,6 +109,7 @@ const DEFAULT_CONFIG: ImpactAnalyzerConfig = {
 export class ImpactAnalyzerService implements IImpactAnalyzerService {
   private readonly config: ImpactAnalyzerConfig;
   private readonly knowledgeGraph: IKnowledgeGraphService;
+  private readonly testDiscovery: ImpactTestDiscovery;
 
   constructor(
     private readonly memory: MemoryBackend,
@@ -99,6 +118,7 @@ export class ImpactAnalyzerService implements IImpactAnalyzerService {
   ) {
     this.config = { ...DEFAULT_CONFIG, ...config };
     this.knowledgeGraph = knowledgeGraph || new KnowledgeGraphService(memory);
+    this.testDiscovery = new ImpactTestDiscovery(memory, this.knowledgeGraph);
   }
 
   /**
@@ -119,6 +139,12 @@ export class ImpactAnalyzerService implements IImpactAnalyzerService {
           impactedTests: [],
           riskLevel: 'info',
           recommendations: [],
+          testCandidates: [],
+          testDiscovery: withDiscoverySources(
+            { status: includeTests ? 'complete' : 'skipped', candidateCount: 0, errors: [] },
+            includeTests ? ['static'] : []
+          ),
+          coverage: UNKNOWN_COVERAGE,
         });
       }
 
@@ -132,22 +158,28 @@ export class ImpactAnalyzerService implements IImpactAnalyzerService {
         depth
       );
 
-      // Find impacted tests
-      let impactedTests: string[] = [];
+      // Find candidate tests, keeping why each was proposed (#1630)
+      let testCandidates: TestCandidate[] = [];
+      let testDiscovery: TestDiscoveryStatus = withDiscoverySources(
+        { status: 'skipped', candidateCount: 0, errors: [] },
+        []
+      );
       if (includeTests) {
-        const testsResult = await this.getImpactedTests(changedFiles);
-        if (testsResult.success) {
-          impactedTests = testsResult.value;
-        }
+        const discovery = await this.testDiscovery.discover(changedFiles);
+        testCandidates = discovery.candidates;
+        testDiscovery = withDiscoverySources(discovery.status, ['static']);
       }
 
       // Build initial analysis
       const analysis: ImpactAnalysis = {
         directImpact,
         transitiveImpact,
-        impactedTests,
+        impactedTests: testCandidates.map((c) => c.path),
         riskLevel: 'info', // Will be calculated
         recommendations: [], // Will be generated
+        testCandidates,
+        testDiscovery,
+        coverage: UNKNOWN_COVERAGE,
       };
 
       // Calculate risk level
@@ -166,63 +198,16 @@ export class ImpactAnalyzerService implements IImpactAnalyzerService {
   }
 
   /**
-   * Get impacted tests for changed files
+   * Get candidate tests for changed files (unique paths).
+   * Candidates are run suggestions, not coverage evidence (#1630).
    */
   async getImpactedTests(changedFiles: string[]): Promise<Result<string[], Error>> {
     try {
-      const impactedTests = new Set<string>();
-
-      for (const changedFile of changedFiles) {
-        // Check if the changed file is itself a test
-        if (this.isTestFile(changedFile)) {
-          impactedTests.add(changedFile);
-          continue;
-        }
-
-        // Find tests that import/depend on the changed file
-        const dependencyResult = await this.knowledgeGraph.mapDependencies({
-          files: [changedFile],
-          direction: 'incoming',
-          depth: 3,
-        });
-
-        if (dependencyResult.success) {
-          for (const node of dependencyResult.value.nodes) {
-            if (this.isTestFile(node.path)) {
-              impactedTests.add(node.path);
-            }
-          }
-        }
-
-        // Search for test files by naming convention
-        const baseName = this.getBaseName(changedFile);
-        const possibleTestPatterns = [
-          `${baseName}.test`,
-          `${baseName}.spec`,
-          `test_${baseName}`,
-          `${baseName}_test`,
-        ];
-
-        // Search memory for matching test files
-        for (const pattern of possibleTestPatterns) {
-          const keys = await this.memory.search(
-            `code-intelligence:kg:node:*${pattern}*`,
-            10,
-            // KG persists under its own namespace (#511 parity) — read it there.
-            { namespace: 'code-intelligence:kg' }
-          );
-          for (const key of keys) {
-            const node = await this.memory.get<{ properties: { path: string } }>(key, {
-              namespace: 'code-intelligence:kg',
-            });
-            if (node?.properties?.path && this.isTestFile(node.properties.path)) {
-              impactedTests.add(node.properties.path);
-            }
-          }
-        }
+      const { candidates, status } = await this.testDiscovery.discover(changedFiles);
+      if (status.status === 'failed') {
+        return err(new Error(`Test discovery failed: ${status.errors.join('; ')}`));
       }
-
-      return ok(Array.from(impactedTests));
+      return ok(candidates.map((c) => c.path));
     } catch (error) {
       return err(toError(error));
     }
@@ -243,15 +228,9 @@ export class ImpactAnalyzerService implements IImpactAnalyzerService {
     const transitiveScore = Math.min(1, impact.transitiveImpact.length / 20);
     score += transitiveScore * weights.transitiveImpact;
 
-    // Test coverage contribution (inverse - fewer tests = higher risk)
-    const testScore =
-      impact.impactedTests.length > 0
-        ? Math.max(
-            0,
-            1 - impact.impactedTests.length / (impact.directImpact.length || 1)
-          )
-        : 1;
-    score += testScore * weights.testCoverage;
+    // Test coverage contribution (#1630). Only execution evidence may lower it;
+    // the number of candidate tests (dependency or file-name matches) never does.
+    score += this.coverageRiskScore(impact) * weights.testCoverage;
 
     // Critical path contribution
     const criticalCount = this.countCriticalFiles([
@@ -290,10 +269,9 @@ export class ImpactAnalyzerService implements IImpactAnalyzerService {
     }
 
     // Test coverage recommendations
-    if (impact.impactedTests.length === 0 && impact.directImpact.length > 0) {
-      recommendations.push('No tests found for impacted files - add test coverage');
-    } else if (impact.impactedTests.length < impact.directImpact.length / 2) {
-      recommendations.push('Test coverage appears low for impacted files');
+    const coverageRecommendation = this.getCoverageRecommendation(impact);
+    if (coverageRecommendation) {
+      recommendations.push(coverageRecommendation);
     }
 
     // Run specific tests recommendation
@@ -348,6 +326,40 @@ export class ImpactAnalyzerService implements IImpactAnalyzerService {
   // ============================================================================
   // Private Analysis Methods
   // ============================================================================
+
+  /**
+   * Risk contribution of missing coverage, 0 (covered) to 1 (unknown/uncovered).
+   * No execution evidence source exists yet, so coverage is unknown and the
+   * contribution stays at its conservative maximum (#1630).
+   */
+  private coverageRiskScore(_impact: ImpactAnalysis): number {
+    return 1;
+  }
+
+  /**
+   * One coverage recommendation that keeps a failed lookup, a completed search
+   * with no candidates, and name-only matches distinct (#1630).
+   */
+  private getCoverageRecommendation(impact: ImpactAnalysis): string | undefined {
+    const discovery = impact.testDiscovery;
+    if (discovery && (discovery.status === 'failed' || discovery.status === 'partial')) {
+      return `Test discovery ${discovery.status === 'failed' ? 'failed' : 'was incomplete'} - candidate tests may be missing; consider running the full test suite`;
+    }
+
+    if (impact.impactedTests.length === 0) {
+      return impact.directImpact.length > 0
+        ? 'No tests found for impacted files - add test coverage'
+        : undefined;
+    }
+
+    // Callers that build an analysis without reasons get the generic message.
+    const candidates = impact.testCandidates;
+    if (candidates && !candidates.some((c) => c.reasons.some((r) => LINKED_REASONS.has(r)))) {
+      return 'Only file-name matched test candidates found (none import the changed files) - verify they exercise the change or add test coverage';
+    }
+
+    return 'Test coverage of the change is unknown - candidate tests come from static discovery, not execution evidence';
+  }
 
   private async analyzeDirectImpact(changedFiles: string[]): Promise<ImpactedFile[]> {
     const directImpact: ImpactedFile[] = [];
@@ -490,19 +502,6 @@ export class ImpactAnalyzerService implements IImpactAnalyzerService {
   // Private Helper Methods
   // ============================================================================
 
-  private isTestFile(path: string): boolean {
-    const testPatterns = [
-      /\.test\.[tj]sx?$/,
-      /\.spec\.[tj]sx?$/,
-      /_test\.[tj]sx?$/,
-      /test_.*\.py$/,
-      /.*_test\.py$/,
-      /.*_test\.go$/,
-    ];
-
-    return testPatterns.some((pattern) => pattern.test(path));
-  }
-
   private isCriticalPath(path: string): boolean {
     const criticalPatterns = this.config.criticalPaths.map((p) =>
       p.replace(/\*\*/g, '.*').replace(/\*/g, '[^/]*')
@@ -523,11 +522,6 @@ export class ImpactAnalyzerService implements IImpactAnalyzerService {
     ];
 
     return entryPatterns.some((pattern) => pattern.test(path));
-  }
-
-  private getBaseName(path: string): string {
-    const fileName = this.getFileName(path);
-    return fileName.replace(/\.[^.]+$/, '');
   }
 
   private getFileName(path: string): string {

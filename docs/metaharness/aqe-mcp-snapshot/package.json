@@ -229,7 +229,7 @@
     "esbuild": "^0.28.0",
     "eslint": "^8.55.0",
     "eslint-plugin-unused-imports": "^4.1.4",
-    "glob": "^13.0.0",
+    "glob": "^15.0.3",
     "msw": "^2.12.7",
     "tsx": "^4.21.0",
     "typescript": "^5.9.3",

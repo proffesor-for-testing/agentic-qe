@@ -1,0 +1,54 @@
+{
+  "tool": "aqe_health",
+  "definition": {
+    "description": "Check AQE server health: returns status, loaded domains, memory stats, HNSW index status, and pattern count. Example: aqe_health({})",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    }
+  },
+  "cases": {
+    "empty-project": {
+      "request": {
+        "name": "aqe_health",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "success",
+        "payload": {
+          "success": true,
+          "data": {
+            "status": "healthy",
+            "version": "3.16.1",
+            "loadedDomains": 14,
+            "memory": {
+              "connected": true,
+              "totalEntries": 0,
+              "namespaces": 0
+            },
+            "hnsw": {
+              "enabled": false,
+              "vectorCount": 0
+            },
+            "ghostPatterns": {
+              "total": 2,
+              "withoutEmbeddings": 0,
+              "sampleGhostIds": []
+            },
+            "loadedPatterns": 0,
+            "uptimeMs": "<duration>",
+            "timestamp": "<time>"
+          },
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "toolName": "aqe_health"
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

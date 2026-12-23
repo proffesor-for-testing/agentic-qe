@@ -34,6 +34,7 @@ import { PluginCache } from '../plugins/cache';
 import { CapturedExperienceBridge } from '../bridge/captured-experience-bridge.js';
 import { DreamScheduler } from '../learning/dream/dream-scheduler.js';
 import { createDreamEngine } from '../learning/dream/dream-engine.js';
+import { isAutomaticDreamingEnabled } from '../learning/dream/dream-policy.js';
 import {
   createLLMRouterService,
   type BuiltLLMRouter,
@@ -204,7 +205,10 @@ export class QEKernelImpl implements QEKernel {
     // Ensure data directory exists. Skipped in database-free mode so the
     // project's .agentic-qe/ is never created (the memory branch below uses a
     // throwaway temp DB outside the project).
-    if (this._config.memoryBackend !== 'memory' && !fs.existsSync(dataDir)) {
+    // #1498: AQE_MEMORY_BACKEND=memory keeps the unified store in memory too
+    // (UnifiedMemory uses :memory:), so the CLI's 'sqlite' kernel needs no dir.
+    const databaseFree = this._config.memoryBackend === 'memory' || process.env.AQE_MEMORY_BACKEND === 'memory';
+    if (!databaseFree && !fs.existsSync(dataDir)) {
       fs.mkdirSync(dataDir, { recursive: true });
     }
 
@@ -396,7 +400,9 @@ export class QEKernelImpl implements QEKernel {
     // failure, domain milestones) and runs time-based dreams on its own
     // cadence (default 1h). DreamEngine.ensureConceptsLoaded() auto-loads
     // patterns from qe_patterns, so no separate ReasoningBank is needed here.
-    if (this._config.enableDreamScheduler !== false) {
+    // #1581: AQE_DREAM_SCHEDULER_ENABLED=false or AQE_DREAM_EXECUTION=disabled
+    // keeps the scheduler from starting, whatever the config says.
+    if (this._config.enableDreamScheduler !== false && isAutomaticDreamingEnabled()) {
       try {
         const dreamEngine = createDreamEngine({
           maxDurationMs: 10_000,

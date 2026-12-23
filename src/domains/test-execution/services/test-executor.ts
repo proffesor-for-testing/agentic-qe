@@ -24,6 +24,7 @@ import type { HybridRouter } from '../../../shared/llm';
 import { TEST_EXECUTION_CONSTANTS, LLM_ANALYSIS_CONSTANTS } from '../../constants.js';
 import { CallerInputError, isCallerInputError, toErrorMessage, toError } from '../../../shared/error-utils.js';
 import { safeJsonParse } from '../../../shared/safe-json.js';
+import { npmCliUnavailableError, shellFreeCommand } from '../../../shared/npm-cli-invocation.js';
 import { secureRandom, secureRandomInt } from '../../../shared/utils/crypto-random.js';
 import { writeTestRunEvidence } from '../../quality-assessment/quality-evidence.js';
 import { istanbulLineHits } from '../../../coordination/handlers/handler-utils.js';
@@ -489,7 +490,10 @@ Provide:
     perFile: FileCoverageFigures[];
   } | undefined {
     if (results.some(result => !result.rawCoverageMap)) return undefined;
-    const merged: Record<string, Record<string, unknown>> = {};
+    // Prototype-less: a file key is only ever an own entry, never an inherited
+    // value such as Object.prototype for `__proto__` (CodeQL
+    // js/prototype-polluting-assignment).
+    const merged: Record<string, Record<string, unknown>> = Object.create(null);
     for (const result of results) {
       for (const [rawPath, entry] of Object.entries(result.rawCoverageMap!)) {
         if (!isRecord(entry) || !isRecord(entry.statementMap) || !isRecord(entry.fnMap)
@@ -650,9 +654,15 @@ Provide:
       // Spawn the test runner process
       // Note: shell: false (default) to prevent command injection (CWE-78)
       // Arguments are passed as array to avoid shell interpretation
+      // #1530: `npx` is node + npx-cli.js on Windows (npx.cmd needs a shell).
+      const runnable = shellFreeCommand(command, args);
+      if (!runnable) {
+        finish(err(new Error(`Failed to spawn test runner: ${npmCliUnavailableError(command === 'npm' ? 'npm' : 'npx').message}`)));
+        return;
+      }
       let proc: ChildProcess;
       try {
-        proc = spawn(command, args, {
+        proc = spawn(runnable[0], runnable[1], {
           cwd,
           detached: process.platform !== 'win32',
           env: {

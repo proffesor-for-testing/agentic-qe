@@ -1,0 +1,72 @@
+{
+  "tool": "qe/coherence/collapse",
+  "definition": {
+    "description": "Predict swarm collapse risk using spectral analysis. Identifies vulnerable vertices and provides mitigation recommendations.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "swarmState": {
+          "type": "object",
+          "description": "Current state of the swarm including agents and task info"
+        },
+        "riskThreshold": {
+          "type": "number",
+          "description": "Risk threshold for warning (0-1, default: 0.5)",
+          "default": 0.5
+        }
+      },
+      "required": [
+        "swarmState"
+      ]
+    }
+  },
+  "cases": {
+    "no-agents": {
+      "request": {
+        "name": "qe/coherence/collapse",
+        "arguments": {
+          "swarmState": {}
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "At least one agent is required in swarmState",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "learning-optimization",
+            "toolName": "qe/coherence/collapse",
+            "dataSource": "real"
+          }
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "qe/coherence/collapse",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Validation failed: Missing required field: swarmState",
+          "metadata": {
+            "executionTime": "<duration>",
+            "timestamp": "<time>",
+            "requestId": "<id>",
+            "domain": "learning-optimization",
+            "toolName": "qe/coherence/collapse",
+            "dataSource": "real"
+          }
+        }
+      }
+    }
+  },
+  "cli": {}
+}

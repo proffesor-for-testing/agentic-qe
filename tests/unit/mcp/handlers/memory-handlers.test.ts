@@ -582,16 +582,68 @@ describe('Memory Handlers', { timeout: 30000 }, () => {
       expect(result.data!.domain).toBe('test-domain');
     });
 
-    it('should handle empty target agents', async () => {
+    it('should store the content where memory_retrieve reads it, between ids outside the fleet (#1681)', async () => {
+      const result = await handleMemoryShare({
+        sourceAgentId: 'agent-a',
+        targetAgentIds: ['agent-b'],
+        knowledgeDomain: 'golden',
+        knowledgeContent: { pattern: 'retry flaky network calls' },
+      });
+
+      expect(result.success).toBe(true);
+      expect(result.data).toMatchObject({ shared: true, stored: true, namespace: 'agent-knowledge' });
+      expect(result.data!.note).toMatch(/No agent is notified/);
+
+      const read = await handleMemoryRetrieve({ key: result.data!.key, namespace: result.data!.namespace });
+      expect(read.success).toBe(true);
+      expect(read.data!.found).toBe(true);
+      expect(read.data!.value).toMatchObject({
+        source: 'agent-a', targets: ['agent-b'], domain: 'golden',
+        content: { pattern: 'retry flaky network calls' },
+      });
+    });
+
+    // #1681: a share with no target or no content shares nothing, so it is a
+    // caller error, never shared: true.
+    it('should refuse empty target agents (#1681)', async () => {
       const result = await handleMemoryShare({
         sourceAgentId: 'agent-1',
         targetAgentIds: [],
         knowledgeDomain: 'test',
-        knowledgeContent: {},
+        knowledgeContent: { data: 'x' },
       });
 
-      expect(result.success).toBe(true);
-      expect(result.data!.targetAgents).toEqual([]);
+      expect(result.success).toBe(false);
+      expect(result.error).toMatch(/targetAgentIds/);
+      expect(result.data).toBeUndefined();
+    });
+
+    it('should refuse a share without knowledge content (#1681)', async () => {
+      for (const knowledgeContent of [undefined, {}, [], 'text']) {
+        const result = await handleMemoryShare({
+          sourceAgentId: 'agent-a',
+          targetAgentIds: ['agent-b'],
+          knowledgeDomain: 'golden',
+          knowledgeContent: knowledgeContent as unknown as Record<string, unknown>,
+        });
+
+        expect(result.success).toBe(false);
+        expect(result.error).toMatch(/knowledgeContent.*nothing was shared/);
+      }
+    });
+
+    it('should refuse an empty call naming the first missing parameter (#1681)', async () => {
+      const cases: Array<[Record<string, unknown>, RegExp]> = [
+        [{}, /sourceAgentId/],
+        [{ sourceAgentId: 'a', knowledgeDomain: 'd', knowledgeContent: { x: 1 } }, /targetAgentIds/],
+        [{ sourceAgentId: 'a', targetAgentIds: ['b', ''], knowledgeDomain: 'd', knowledgeContent: { x: 1 } }, /targetAgentIds/],
+        [{ sourceAgentId: 'a', targetAgentIds: ['b'], knowledgeContent: { x: 1 } }, /knowledgeDomain/],
+      ];
+      for (const [params, error] of cases) {
+        const result = await handleMemoryShare(params as unknown as Parameters<typeof handleMemoryShare>[0]);
+        expect(result.success).toBe(false);
+        expect(result.error).toMatch(error);
+      }
     });
 
     it('should handle complex knowledge content', async () => {

@@ -1,0 +1,51 @@
+{
+  "tool": "agent_metrics",
+  "definition": {
+    "description": "Get CPU, memory, and task performance metrics for agents. Example: agent_metrics({ agentId: \"agent-1\" })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agentId": {
+          "type": "string",
+          "description": "Specific agent ID"
+        }
+      },
+      "required": [
+        "agentId"
+      ]
+    }
+  },
+  "cases": {
+    "unknown-agent": {
+      "request": {
+        "name": "agent_metrics",
+        "arguments": {
+          "agentId": "agent-does-not-exist"
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Agent not found: agent-does-not-exist"
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "agent_metrics",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Missing required parameter 'agentId' (string). Use agent_list to find agent IDs."
+        }
+      }
+    }
+  },
+  "cli": {}
+}

@@ -17,10 +17,15 @@ import {
 import { ToolRegistry, createToolRegistry } from './tool-registry';
 import { ToolDefinition } from './types';
 import { resolveToolAnnotations } from './tool-annotations';
+import { gateToolCall } from './lazy-fleet-init.js';
 import { MiddlewareChain, type ToolCallContext, type ToolMiddleware } from './middleware/middleware-chain';
 import { createMicrocompactMiddleware } from './middleware/microcompact';
 import { SessionStore } from './services/session-store';
-import { createSessionDurabilityMiddleware } from './services/session-durability-middleware';
+import { randomUUID } from 'crypto';
+import {
+  SessionInvocationRecorder,
+  createSessionDurabilityMiddleware,
+} from './services/session-durability-middleware';
 import { withRetry } from '../shared/retry-engine';
 import { CompactionPipeline } from '../context/compaction';
 import { createLLMCompactCaller } from '../context/compaction/llm-caller-adapter';
@@ -130,7 +135,11 @@ import { ToolCallSignatureTracker } from '../kernel/anti-drift-middleware.js';
 import { formatErrorForLog } from '../logging/redaction.js';
 import { BEHAVIOR_EXAMPLE_ITEM_SCHEMA } from '../domains/test-generation/services/behavior-example-validation.js';
 import { SAVE_RESULTS_HINT, saveResultsParameter } from './handlers/save-results-option';
+import { handleCodeImpact, type CodeImpactParams } from './handlers/code-impact-handler.js';
 import { requestOwnedShutdown } from '../kernel/process-lifecycle.js';
+import { advisorError, advisorResultFromStdout, parseCliJsonError, prepareOwnCliRun, resolveOwnCliInvocation, validateAdvisorInput, withAdvisorSuccessFlag } from './own-cli-invocation.js';
+import { NpxDirUnavailableError } from '../shared/npx-neutral-dir.js';
+import { findProjectRoot } from '../kernel/project-root.js';
 
 /**
  * Read-only status tools a client polls while work runs. Repeating one is
@@ -142,6 +151,10 @@ const LOOP_EXEMPT_STATUS_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 import { createRequire } from 'module';
+
+/** Time limit of the advisor_consult CLI run. */
+const ADVISOR_CLI_TIMEOUT_MS = 60_000;
+
 const _require = createRequire(import.meta.url);
 const _pkg = _require('../../package.json') as { version: string };
 
@@ -257,6 +270,7 @@ export class MCPProtocolServer {
 
   // IMP-04: Session durability store
   private readonly sessionStore: SessionStore;
+  private readonly invocationRecorder: SessionInvocationRecorder;
 
   // IMP-08: 4-tier context compaction pipeline
   private readonly compactionPipeline: CompactionPipeline;
@@ -291,7 +305,8 @@ export class MCPProtocolServer {
     // IMP-04: Initialize session store and register durability middleware
     this.sessionStore = new SessionStore();
     this.sessionStore.startSession();
-    this.middlewareChain.register(createSessionDurabilityMiddleware(this.sessionStore));
+    this.invocationRecorder = new SessionInvocationRecorder(this.sessionStore);
+    this.middlewareChain.register(createSessionDurabilityMiddleware(this.invocationRecorder));
 
     // IMP-01: Register microcompact middleware for stale result eviction
     // Extract the engine so it can be shared with IMP-08's Tier 1
@@ -623,14 +638,23 @@ export class MCPProtocolServer {
       );
     }
 
+    // #1498: in a project that was never initialized, a read-only tool says so
+    // and a tool that writes first sets the fleet (and store) up.
+    const gate = await gateToolCall(name);
+    if (!gate.proceed) {
+      return { content: [{ type: 'text', text: JSON.stringify(gate.result, null, 2) }], isError: true };
+    }
+
     // ADR-039: Track tool invocation with performance monitoring
     const startTime = performance.now();
     let success = false;
     let cacheable: boolean | undefined;
     let invalidatesCache = false;
 
-    // Emit AG-UI progress event for tool start
-    const stepId = `${name}-${Date.now()}`;
+    // Emit AG-UI progress event for tool start. #1510: name plus wall-clock
+    // milliseconds collided for overlapping same-name calls; the suffix is
+    // random and deliberately not the journal's invocation ID.
+    const stepId = `${name}-${randomUUID()}`;
     this.eventAdapter.adapt({
       type: 'progress',
       percent: 0,
@@ -672,8 +696,16 @@ export class MCPProtocolServer {
       }
     }
 
+    // #1510: the call is admitted. Calls refused above (unknown tool, loop
+    // block) get no invocation ID and are not journaled. The ID correlates the
+    // journal's start and terminal records only; it is not in the response.
+    const invocationId = randomUUID();
+    ctx.invocationId = invocationId;
+    // Set before JSON.stringify so a throw there is journaled as a serialization failure.
+    let serializing = false;
+
     try {
-      // IMP-00: Execute pre-tool-call middleware
+      // IMP-00: Execute pre-tool-call middleware (journals the start record)
       const processedCtx = await this.middlewareChain.executePreHooks(ctx);
 
       // Issue #473: Session-cache lookup for read-only tools.
@@ -702,10 +734,18 @@ export class MCPProtocolServer {
             : null;
           const hit = cacheFingerprint ? cache.get(cacheFingerprint) : null;
           if (hit) {
-            // Cache hit — return the stored result without running the handler.
+            // Cache hit — return the stored result without running the handler
+            // or the handler-only post-hooks.
             const cachedText = JSON.stringify(hit.result, null, 2);
             if (typeof cachedText !== 'string') throw new Error('Missing cached tool result');
             const cachedSuccess = !this.isFailedToolResult(hit.result);
+            const cachedResponse: ToolCallResponse = {
+              content: [{
+                type: 'text',
+                text: loopSteeringPrefix ? loopSteeringPrefix + cachedText : cachedText,
+              }],
+              ...(cachedSuccess ? {} : { isError: true }),
+            };
             this.eventAdapter.adapt({
               success: cachedSuccess,
               data: hit.result,
@@ -717,13 +757,8 @@ export class MCPProtocolServer {
               },
             } as AQEToolResult);
             success = cachedSuccess;
-            return {
-              content: [{
-                type: 'text',
-                text: loopSteeringPrefix ? loopSteeringPrefix + cachedText : cachedText,
-              }],
-              ...(cachedSuccess ? {} : { isError: true }),
-            };
+            this.invocationRecorder.settle(invocationId, { disposition: 'cache-served', result: hit.result });
+            return cachedResponse;
           }
         } catch {
           // Cache failure must never break tool execution.
@@ -736,8 +771,10 @@ export class MCPProtocolServer {
       // IMP-00: Execute post-tool-result middleware
       const processedResult = await this.middlewareChain.executePostHooks(processedCtx, result);
       if (processedResult === null) throw new Error('Missing tool result');
+      serializing = true;
       const resultText = JSON.stringify(processedResult, null, 2);
       if (typeof resultText !== 'string') throw new Error('Missing tool result');
+      serializing = false;
       const resultSucceeded = !this.isFailedToolResult(processedResult);
 
       // Issue #473: Store successful results for future cache hits.
@@ -768,7 +805,7 @@ export class MCPProtocolServer {
       } as AQEToolResult);
 
       success = resultSucceeded;
-      return {
+      const response: ToolCallResponse = {
         content: [
           {
             type: 'text',
@@ -777,6 +814,11 @@ export class MCPProtocolServer {
         ],
         ...(resultSucceeded ? {} : { isError: true }),
       };
+      this.invocationRecorder.settle(invocationId, {
+        disposition: resultSucceeded ? 'completed' : 'failed',
+        result: processedResult,
+      });
+      return response;
     } catch (err) {
       // Preserve the diagnostic for operators without exposing it in the MCP
       // response or AG-UI event. Stderr keeps stdio protocol output valid.
@@ -799,6 +841,11 @@ export class MCPProtocolServer {
 
       // IMP-00: Execute error middleware
       await this.middlewareChain.executeErrorHooks(ctx, error);
+      this.invocationRecorder.settle(invocationId, {
+        disposition: 'error',
+        error,
+        errorKind: serializing ? 'serialization' : 'thrown',
+      });
 
       // Emit AG-UI result event for tool failure
       this.eventAdapter.adapt({
@@ -1289,6 +1336,25 @@ export class MCPProtocolServer {
       handler: (params) => handleCodeIndex(params as unknown as Parameters<typeof handleCodeIndex>[0]),
     });
 
+    // #1654: change impact analysis over MCP, the same domain call as `aqe code impact`.
+    this.registerTool({
+      definition: {
+        name: 'code_impact',
+        description: 'Analyze change impact: impacted files, risk level and candidate tests, with discovery status. Run code_index first. Example: code_impact({ target: "src/auth.ts" })',
+        category: 'domain',
+        isConcurrencySafe: true,
+        // Like code_index (#998): the result reflects the mutable source tree.
+        isCacheable: false,
+        parameters: [
+          { name: 'target', type: 'string', description: 'File or directory to analyze, expanded as `aqe code impact <target>` does (up to 10 source files, 2 levels deep). Pass this or changedFiles.' },
+          { name: 'changedFiles', type: 'array', description: 'Changed file paths inside the project (a changeset; deleted files are accepted). Pass this or target.', items: { type: 'string' } },
+          { name: 'depth', type: 'number', description: 'Transitive impact depth, 1-10', default: 3 },
+          { name: 'includeTests', type: 'boolean', description: 'Run static test discovery (CLI --include-tests). Hypergraph candidates are added either way; testDiscovery.summary says which ran.', default: false },
+        ],
+      },
+      handler: (params) => handleCodeImpact(params as unknown as CodeImpactParams),
+    });
+
     // Memory tools
     this.registerTool({
       definition: {
@@ -1363,12 +1429,13 @@ export class MCPProtocolServer {
     this.registerTool({
       definition: {
         name: 'memory_share',
-        description: 'Share knowledge from one agent to others within a domain. Example: memory_share({ sourceAgentId: "a1", targetAgentIds: ["a2","a3"], knowledgeDomain: "patterns" })',
+        description: 'Share knowledge from one agent to others within a domain. Example: memory_share({ sourceAgentId: "a1", targetAgentIds: ["a2","a3"], knowledgeDomain: "patterns", knowledgeContent: { pattern: "retry flaky network calls" } })',
         category: 'memory',
         parameters: [
           { name: 'sourceAgentId', type: 'string', description: 'Source agent ID', required: true },
           { name: 'targetAgentIds', type: 'array', description: 'Target agent IDs', required: true, items: { type: 'string' } },
           { name: 'knowledgeDomain', type: 'string', description: 'Knowledge domain', required: true },
+          { name: 'knowledgeContent', type: 'object', description: 'Knowledge to share (non-empty object); without it nothing is shared', required: true },
         ],
       },
       handler: (params) => handleMemoryShare(params as unknown as Parameters<typeof handleMemoryShare>[0]),
@@ -1800,13 +1867,15 @@ export class MCPProtocolServer {
 
         // ADR-092 contract enforcement: reject empty/missing required fields early
         // instead of shelling out to `aqe llm advise` with placeholder values.
-        const agent = typeof p.agent === 'string' ? p.agent.trim() : '';
+        // #1528: agent/provider/model become CLI arguments that can pass through
+        // cmd.exe on Windows, so they are validated here on every platform.
+        // #1684: every answer carries a boolean `success` (MCP envelope).
+        const input = validateAdvisorInput(p);
+        if ('error' in input) return advisorError(input.error);
+        const { agent } = input;
         const task = typeof p.task === 'string' ? p.task.trim() : '';
-        if (!agent) {
-          return { error: "advisor_consult: 'agent' is required (non-empty string)" };
-        }
         if (!task) {
-          return { error: "advisor_consult: 'task' is required (non-empty string)" };
+          return advisorError("advisor_consult: 'task' is required (non-empty string)");
         }
 
         const transcriptDir = join(tmpdir(), 'aqe-advisor');
@@ -1822,6 +1891,7 @@ export class MCPProtocolServer {
         };
         writeFileSync(transcriptPath, JSON.stringify(transcript));
 
+        let run: ReturnType<typeof prepareOwnCliRun> | undefined;
         try {
           const cliArgs = [
             'llm', 'advise',
@@ -1829,45 +1899,43 @@ export class MCPProtocolServer {
             '--agent', agent,
             '--json',
           ];
-          if (p.provider) cliArgs.push('--provider', p.provider);
-          if (p.model) cliArgs.push('--model', p.model);
+          if (input.provider) cliArgs.push('--provider', input.provider);
+          if (input.model) cliArgs.push('--model', input.model);
 
-          // Resolve aqe binary with fallback to npx (MCP server may not have aqe on PATH)
-          let aqeBin = 'aqe';
-          try {
-            await execFileAsync('which', ['aqe'], { encoding: 'utf-8' });
-          } catch {
-            aqeBin = 'npx';
-            cliArgs.unshift('aqe');
-          }
+          // #1518: run this server's own CLI (its bundled dist/cli/bundle.js, or
+          // npx agentic-qe@<own version>). Never `npx aqe`: an unrelated package.
+          // #1528: on Windows that is node.exe + npm's npx-cli.js, or a quoted
+          // command line for npx.cmd (absolute path) that needs the shell.
+          const cli = resolveOwnCliInvocation(cliArgs, { version: _pkg.version });
+          // #1534: the npx routes run from a neutral temp dir, not the user's
+          // project (whose .npmrc / node_modules npm would use), and get the
+          // project as AQE_PROJECT_ROOT. The bundle route keeps this cwd.
+          run = prepareOwnCliRun(cli, { projectRoot: findProjectRoot(), timeoutMs: ADVISOR_CLI_TIMEOUT_MS });
 
-          const { stdout: result } = await execFileAsync(aqeBin, cliArgs, {
+          const { stdout: result } = await execFileAsync(cli.command, cli.args, {
             encoding: 'utf-8',
-            timeout: 60000,
+            timeout: ADVISOR_CLI_TIMEOUT_MS,
             maxBuffer: 1024 * 1024,
-            env: process.env,
+            cwd: run.cwd,
+            env: run.env,
+            shell: cli.shell ?? false,
+            windowsHide: true,
           });
 
           try { unlinkSync(transcriptPath); } catch { /* best-effort cleanup */ }
 
-          const lines = result.split('\n');
-          let jsonStr = '';
-          let depth = 0;
-          let inJson = false;
-          for (const line of lines) {
-            const t = line.trim();
-            if (!inJson && t.startsWith('{')) inJson = true;
-            if (inJson) {
-              jsonStr += line + '\n';
-              depth += (t.match(/{/g) || []).length;
-              depth -= (t.match(/}/g) || []).length;
-              if (depth <= 0) break;
-            }
-          }
-          return JSON.parse(jsonStr || '{}');
+          return advisorResultFromStdout(result);
         } catch (err) {
           try { unlinkSync(transcriptPath); } catch { /* best-effort cleanup */ }
-          return { error: (err as Error).message?.slice(0, 300) ?? 'Unknown error' };
+          // MCP-CLI parity (#1518): a failing CLI prints its own JSON error
+          // (e.g. no provider configured); return that, not the wrapper message.
+          const cliError = parseCliJsonError(err);
+          if (cliError) return withAdvisorSuccessFlag(cliError);
+          // Our own bounded message, remedy and rejected paths included (#1541): keep it whole.
+          if (err instanceof NpxDirUnavailableError) return advisorError(err.message);
+          return advisorError((err as Error).message?.slice(0, 300) ?? 'Unknown error');
+        } finally {
+          run?.cleanup();
         }
       },
     });

@@ -21,8 +21,10 @@ export interface ConsolidationResult {
 
 export interface DailyQualityReport {
   readonly date: string;
-  readonly coverageHealth: number;
-  readonly ciHealth: number;
+  /** null when coverage health was unknown (not measured yet, no metric collected). */
+  readonly coverageHealth: number | null;
+  /** null when CI health was unknown (gh unavailable, no runs, never checked). */
+  readonly ciHealth: number | null;
   readonly commitsAnalyzed: number;
   readonly suggestionsGenerated: number;
   readonly notificationsSent: number;
@@ -187,8 +189,10 @@ export class NightlyConsolidation {
   private generateReport(date: string, stats: DaemonStats): DailyQualityReport {
     return {
       date,
-      coverageHealth: stats.coverageHealth ?? 0,
-      ciHealth: stats.ciHealth ?? 0,
+      // #1624: unknown coverage stays unknown; never coerce to 0 or 100.
+      coverageHealth: stats.coverageHealth ?? null,
+      // #1610: unknown stays unknown; never coerce to 0 or 100.
+      ciHealth: stats.ciHealth ?? null,
       commitsAnalyzed: stats.commitsAnalyzed ?? 0,
       suggestionsGenerated: stats.suggestionsGenerated ?? 0,
       notificationsSent: stats.notificationsSent ?? 0,
@@ -202,8 +206,8 @@ export class NightlyConsolidation {
  * Runtime stats passed from the daemon orchestrator.
  */
 export interface DaemonStats {
-  coverageHealth?: number;
-  ciHealth?: number;
+  coverageHealth?: number | null;
+  ciHealth?: number | null;
   commitsAnalyzed?: number;
   suggestionsGenerated?: number;
   notificationsSent?: number;

@@ -161,6 +161,12 @@ export class BrainHandler implements ICommandHandler {
       } else if ('vectorCount' in manifest.stats) {
         console.log(`  Vectors:  ${chalk.cyan((manifest.stats as { vectorCount: number }).vectorCount)}`);
       }
+      const indexStats = manifest.stats as { embeddingSpaceId?: string; embeddingsLeftOutOfIndex?: number };
+      if (indexStats.embeddingsLeftOutOfIndex) {
+        // #1585: the index holds one embedding space; the rest stay in the export.
+        console.log(`  Not indexed: ${chalk.gray(`${indexStats.embeddingsLeftOutOfIndex} vectors from another or no embedding space ` +
+          `(kept in the export; index holds space ${indexStats.embeddingSpaceId ?? 'none'})`)}`);
+      }
 
       if ('rvfStatus' in manifest) {
         const rvf = (manifest as { rvfStatus: { fileSizeBytes: number; totalSegments: number } }).rvfStatus;
@@ -210,6 +216,20 @@ export class BrainHandler implements ICommandHandler {
       console.log(`  Conflicts: ${chalk.red(result.conflicts)}`);
       if ('embeddingsRestored' in result) {
         console.log(`  Embeddings: ${chalk.cyan((result as { embeddingsRestored: number }).embeddingsRestored)}`);
+      }
+      // #1620: pattern text is cleaned and bounded on import.
+      if (result.cleanedPatterns) {
+        console.log(chalk.yellow(`  Cleaned text: ${result.cleanedPatterns} pattern(s) had control, bidirectional or `
+          + 'zero-width characters removed, line breaks collapsed, or name/description shortened (80/300 characters)'));
+      }
+      // #1643: keys that are not columns here are not written (e.g. an export from a newer version).
+      const ignoredTables = Object.entries(result.ignoredColumns ?? {});
+      if (ignoredTables.length > 0) {
+        console.log(chalk.yellow(`  Ignored columns: ${result.rowsWithIgnoredColumns ?? 0} row(s) had fields that are `
+          + 'not columns of this version\'s tables; those fields were not imported:'));
+        for (const [table, columns] of ignoredTables) {
+          console.log(chalk.yellow(`    ${table}: ${columns.join(', ')}`));
+        }
       }
       console.log('');
 

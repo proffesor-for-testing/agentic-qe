@@ -275,17 +275,16 @@ describe('VisualAccessibilityCoordinator', () => {
     });
 
     describe('compareScreenshots()', () => {
-      it('should compare screenshots', async () => {
+      it('should not report a simulated pass for screenshots that were never captured (#1696)', async () => {
         const result = await coordinator.compareScreenshots({
           baseline: 'screenshots/baseline.png',
           current: 'screenshots/current.png',
           threshold: 0.1,
         });
 
-        expect(result.success).toBe(true);
-        if (result.success) {
-          expect(result.value.diffPercentage).toBeDefined();
-          expect(result.value.passed).toBeDefined();
+        expect(result.success).toBe(false);
+        if (!result.success) {
+          expect(result.error.message).toMatch(/not measured/i);
         }
       });
     });

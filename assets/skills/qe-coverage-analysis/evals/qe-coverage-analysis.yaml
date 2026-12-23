@@ -6,8 +6,8 @@
 # Tests O(log n) sublinear gap detection, risk-weighted analysis, differential
 # coverage, test prioritization, and coverage trend analysis.
 #
-# Schema: .claude/skills/.validation/schemas/skill-eval.schema.json
-# Validator: .claude/skills/qe-coverage-analysis/scripts/validate-config.json
+# Schema: node_modules/agentic-qe/assets/skills/.validation/schemas/skill-eval.schema.json
+# Validator: scripts/validate-config.json (in this skill directory)
 #
 # Coverage:
 # - Sublinear gap detection (O(log n) complexity)
@@ -21,6 +21,7 @@
 
 skill: qe-coverage-analysis
 version: 1.0.0
+canary: "aqe-eval-canary:8477141e-c07b-45c5-8a23-3b7dcfc2dbb5"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Comprehensive evaluation suite for the qe-coverage-analysis skill.
   Tests O(log n) sublinear coverage gap detection, risk-weighted analysis,

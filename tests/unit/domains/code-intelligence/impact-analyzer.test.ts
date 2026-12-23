@@ -334,7 +334,7 @@ describe('ImpactAnalyzerService', () => {
       expect(['critical', 'high']).toContain(riskLevel);
     });
 
-    it('should return info for minimal impact analysis', () => {
+    it('should return low for minimal impact analysis because coverage is unknown (#1630)', () => {
       const lowImpact: ImpactAnalysis = {
         directImpact: [],
         transitiveImpact: [],
@@ -343,8 +343,10 @@ describe('ImpactAnalyzerService', () => {
         recommendations: [],
       };
 
-      const riskLevel = service.calculateRiskLevel(lowImpact);
-      expect(riskLevel).toBe('info');
+      // A candidate test is not coverage evidence, so the coverage term keeps
+      // its conservative contribution and the level matches the no-test case.
+      expect(service.calculateRiskLevel(lowImpact)).toBe('low');
+      expect(service.calculateRiskLevel({ ...lowImpact, impactedTests: [] })).toBe('low');
     });
 
     it('should increase risk when test coverage is low', () => {

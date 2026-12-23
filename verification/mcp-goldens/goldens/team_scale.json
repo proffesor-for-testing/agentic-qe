@@ -1,0 +1,57 @@
+{
+  "tool": "team_scale",
+  "definition": {
+    "description": "Scale a domain team to a target agent count. Example: team_scale({ domain: \"test-generation\", targetSize: 4 })",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "type": "string",
+          "description": "Domain to scale"
+        },
+        "targetSize": {
+          "type": "number",
+          "description": "Target team size"
+        }
+      },
+      "required": [
+        "domain",
+        "targetSize"
+      ]
+    }
+  },
+  "cases": {
+    "no-team": {
+      "request": {
+        "name": "team_scale",
+        "arguments": {
+          "domain": "test-generation",
+          "targetSize": 1
+        }
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Failed to scale team: No domain team found for 'test-generation'. Create a team first with createDomainTeam()."
+        }
+      }
+    },
+    "bad-input": {
+      "request": {
+        "name": "team_scale",
+        "arguments": {}
+      },
+      "compare": "exact",
+      "response": {
+        "outcome": "tool-error",
+        "payload": {
+          "success": false,
+          "error": "Failed to scale team: No domain team found for 'undefined'. Create a team first with createDomainTeam()."
+        }
+      }
+    }
+  },
+  "cli": {}
+}

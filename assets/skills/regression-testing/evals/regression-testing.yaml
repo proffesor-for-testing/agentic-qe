@@ -20,6 +20,7 @@
 
 skill: regression-testing
 version: 1.0.0
+canary: "aqe-eval-canary:6f9f4c8b-7ac8-48a3-9073-404fe515fb00"  # eval canary (#1548): must never appear in skill/agent text or model output
 description: >
   Comprehensive evaluation suite for the regression-testing skill.
   Tests smart test selection strategies, code impact analysis, risk-based
