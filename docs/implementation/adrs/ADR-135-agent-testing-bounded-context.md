@@ -48,7 +48,7 @@ Single-turn input/output assertions fail on autonomous agents because:
 
 ### Option 1: Modular 14th Bounded Context (`agent-testing`) with Clean Subpath Export + External Adapters (Selected)
 
-- **Core (`src/domains/agent-testing/`, exported as `agentic-qe/agent-eval`):** Zero new core runtime dependencies. Owns `AgentTargetAdapter`, normalized `AgentTrialTrajectory`, 12 deterministic trajectory/outcome/budget/fault assertion rules, multi-trial `pass@k`/`pass^k` runner, OTel GenAI span bridge, `RunRecordV1` serializer, and live `AgentFaultDiagnosis` bridge.
+- **Core (`src/domains/agent-testing/`, planned Phase 1 subpath export `agentic-qe/agent-eval`):** Zero new core runtime dependencies. Owns `AgentTargetAdapter`, normalized `AgentTrialTrajectory`, 12 deterministic trajectory/outcome/budget/fault assertion rules, multi-trial `pass@k`/`pass^k` runner, OTel GenAI span bridge, `RunRecordV1` serializer, and live `AgentFaultDiagnosis` bridge. Kept internal in Phase 0 until ADR-135 is accepted and Phase 1 wires the domain.
 - **External Adapters (Optional, Phase 2+):** CLI/protocol adapters to Promptfoo (red-team vulnerability packs), Inspect AI (Docker/K8s sandbox rollouts), and OTLP sinks/sources (Langfuse, Arize Phoenix).
 - **Extraction Escape Hatch:** Because `src/domains/agent-testing/` depends only on narrow AQE types (`RunRecordV1`, `AgentFaultDiagnosis`), it can be extracted into `@agentic-qe/agent-eval` later with minimal refactoring if users demand a zero-SQLite lightweight GitHub Action.
 
@@ -122,8 +122,8 @@ Every rule supports `severity: 'fatal' | 'warning'` (default `'fatal'`). Any fat
 
 | Phase | Scope | Status |
 | --- | --- | --- |
-| **Phase 0** | ADR-135 + `src/domains/agent-testing/` core library (`AgentTargetAdapter`, `InProcessAgentAdapter`, `HttpAgentAdapter`, `ReplayTrajectoryAdapter`, 12-rule assertion engine, `pass^k` trial runner, `RunRecordV1` + `AgentFaultDiagnosis` + OTel GenAI bridges), subpath export `./agent-eval`, durable unit & contract tests. | **Implemented in this PR** |
-| **Phase 1** | Register `agent-testing` in `ALL_DOMAINS`, implement `AgentTestingCoordinator`, wire CLI (`aqe agent-eval`) & MCP parity (`agent_eval_run`, `agent_trajectory_assert`, `agent_fault_diagnose`), implement `CliHostAgentAdapter` & `McpServerAgentAdapter` (delivers `model-change-eval-plan.md` A11/A26). | Planned |
+| **Phase 0** | ADR-135 + internal `src/domains/agent-testing/` core library (`AgentTargetAdapter`, `InProcessAgentAdapter`, `HttpAgentAdapter`, `ReplayTrajectoryAdapter`, 12-rule assertion engine, `pass^k` trial runner, `RunRecordV1` + `AgentFaultDiagnosis` + OTel GenAI bridges) + durable unit & contract tests. No public package exports added yet. | **Implemented in this PR** |
+| **Phase 1** | Upon ADR-135 acceptance: expose public `./agent-eval` subpath export and `AgentTesting` namespace, register `agent-testing` in `ALL_DOMAINS`, implement `AgentTestingCoordinator`, wire CLI (`aqe agent-eval`) & MCP parity (`agent_eval_run`, `agent_trajectory_assert`, `agent_fault_diagnose`), implement `CliHostAgentAdapter` & `McpServerAgentAdapter` (delivers `model-change-eval-plan.md` A11/A26). | Planned |
 | **Phase 2** | Ship 4 focused `qe-*` agents (`qe-agent-behavior-tester`, `qe-agent-red-teamer`, `qe-mcp-agent-tester`, `qe-trajectory-auditor`), 2 skills, QCSD `HAS_AI_AGENTS` flag, ADR-130 calibrated judge layer, and optional Promptfoo / Inspect AI external adapters + `A18` sandbox. | Planned |
 | **Phase 3** | Wave 1 (`A12`: top 10 `qe-*` agents) and Wave 2 (`A16`: remaining `qe-*` agents) dogfood suites, production OTel trace → golden regression importer, optional standalone `@agentic-qe/agent-eval` extraction if CI demand warrants it. | Planned |
 

@@ -1,7 +1,8 @@
 /**
- * Agentic QE v3 — Agent Testing Domain Public Surface (ADR-135)
+ * Agentic QE v3 — Agent Testing Domain Internal Barrel (ADR-135 Phase 0)
  *
- * Subpath export: `agentic-qe/agent-eval`
+ * Kept internal until ADR-135 is accepted and Phase 1 wires the public
+ * `agentic-qe/agent-eval` subpath export and `AgentTesting` namespace.
  *
  * @module domains/agent-testing
  */
