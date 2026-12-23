@@ -174,6 +174,8 @@ describe('index-code handler makes the files searchable (#1224)', () => {
     return handler!;
   }
 
+  const rebuildHypergraph = vi.fn().mockResolvedValue({ status: 'rebuilt', files: 1, warnings: [] });
+
   const run = async (handler: InstanceTaskHandler) => {
     const result = await handler({ payload: { target: tmpDir, incremental: false } } as unknown as QueenTask);
     expect(result.success).toBe(true);
@@ -182,7 +184,7 @@ describe('index-code handler makes the files searchable (#1224)', () => {
 
   it('indexes the same files into the search index the search task reads', async () => {
     const indexForSearch = vi.fn().mockResolvedValue({ searchable: 1, warnings: [] });
-    const handler = setup({ collectProjectMetrics: vi.fn().mockResolvedValue(ok(undefined)), indexForSearch });
+    const handler = setup({ collectProjectMetrics: vi.fn().mockResolvedValue(ok(undefined)), indexForSearch, rebuildHypergraph });
 
     const value = await run(handler);
 
@@ -195,6 +197,7 @@ describe('index-code handler makes the files searchable (#1224)', () => {
     const handler = setup({
       collectProjectMetrics: vi.fn().mockResolvedValue(ok(undefined)),
       indexForSearch: vi.fn().mockResolvedValue({ searchable: 0, warnings: [warning] }),
+      rebuildHypergraph,
     });
 
     expect((await run(handler)).warnings).toEqual([warning]);
@@ -206,5 +209,71 @@ describe('index-code handler makes the files searchable (#1224)', () => {
     expect(value.warnings).toEqual([
       'Search index not updated: the code-intelligence domain is unavailable, so a code search will not find these files.',
     ]);
+  });
+});
+
+describe('index-code handler rebuilds the code hypergraph (#1666 MCP-CLI parity)', () => {
+  let tmpDir: string;
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(__dirname, 'tmp-idx1666-'));
+    vi.stubEnv('AQE_PROJECT_ROOT', tmpDir);
+    await fs.writeFile(path.join(tmpDir, 'math.ts'), 'export const add = (a: number, b: number) => a + b;\n');
+    await fs.writeFile(path.join(tmpDir, 'broken.ts'), 'export const x = 1;\n');
+  });
+
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  function setup(rebuildHypergraph: unknown) {
+    let handler: InstanceTaskHandler | undefined;
+    const ctx = {
+      registerHandler: (type: string, h: InstanceTaskHandler) => {
+        if (type === 'index-code') handler = h;
+      },
+      getKnowledgeGraph: () => ({
+        index: vi.fn().mockResolvedValue(ok({
+          filesIndexed: 1, nodesCreated: 1, edgesCreated: 0, duration: 0,
+          errors: [{ file: path.join(tmpDir, 'broken.ts'), error: 'parse error' }],
+        })),
+      }),
+      getCodeIntelligenceCoordinator: vi.fn(async () => ({
+        collectProjectMetrics: vi.fn().mockResolvedValue(ok(undefined)),
+        indexForSearch: vi.fn().mockResolvedValue({ searchable: 1, warnings: [] }),
+        rebuildHypergraph,
+      })),
+    } as unknown as TaskHandlerContext;
+    registerCodeIntelligenceHandlers(ctx);
+    return handler!;
+  }
+
+  const run = async (handler: InstanceTaskHandler) => {
+    const result = await handler({ payload: { target: tmpDir, incremental: false } } as unknown as QueenTask);
+    expect(result.success).toBe(true);
+    return (result as { value: { warnings: string[] } }).value;
+  };
+
+  it('rebuilds the hypergraph from only the files the knowledge graph indexed, as `aqe code index` does', async () => {
+    const rebuildHypergraph = vi.fn().mockResolvedValue({ status: 'rebuilt', files: 1, warnings: [] });
+
+    const value = await run(setup(rebuildHypergraph));
+
+    expect(rebuildHypergraph).toHaveBeenCalledWith([path.join(tmpDir, 'math.ts')]);
+    expect(value.warnings).toEqual([]);
+  });
+
+  it('passes on the rebuild warnings', async () => {
+    const warning = 'Hypergraph rebuild skipped: database is locked';
+    const rebuildHypergraph = vi.fn().mockResolvedValue({ status: 'failed', files: 0, warnings: [warning] });
+
+    expect((await run(setup(rebuildHypergraph))).warnings).toEqual([warning]);
+  });
+
+  it('still succeeds, with a warning, when the rebuild throws', async () => {
+    const rebuildHypergraph = vi.fn().mockRejectedValue(new Error('engine gone'));
+
+    expect((await run(setup(rebuildHypergraph))).warnings).toEqual(['Hypergraph rebuild skipped: engine gone']);
   });
 });

@@ -8,6 +8,11 @@
  * `aqe code impact --format json` after the server has exited, and compares
  * the paths (CLI/MCP parity). Before the fix the MCP-indexed candidate was
  * 'src/math.test.js' next to the absolute changed file.
+ *
+ * #1666: `code_index` over MCP also rebuilds the code hypergraph, as
+ * `aqe code index` does, so both entry points give the same candidate reasons
+ * and recommendations. Before that fix the MCP candidate lacked
+ * 'hypergraph_candidate'.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process';
@@ -46,12 +51,16 @@ function envFor(root: string): NodeJS.ProcessEnv {
 }
 
 /** Every path a result reports, relative to its project root ('' marks a path that was not absolute). */
-function projectPaths(root: string, data: ImpactData): { changed: string[]; tests: string[]; candidates: string[] } {
+function projectPaths(root: string, data: ImpactData): {
+  changed: string[]; tests: string[]; candidates: string[]; reasons: string[][]; recommendations: string[];
+} {
   const rel = (p: string): string => (isAbsolute(p) ? relative(root, p) : `NOT-ABSOLUTE:${p}`);
   return {
     changed: (data.changedFiles ?? []).map(rel),
     tests: data.impactedTests.map(rel),
     candidates: data.testCandidates.map((c) => rel(c.path)),
+    reasons: data.testCandidates.map((c) => c.reasons),
+    recommendations: data.recommendations.map((r) => r.split(root + '/').join('')),
   };
 }
 
@@ -139,9 +148,10 @@ describe.skipIf(!existsSync(bundle) && !process.env.CI)('code_index paths over t
     expect(mcpImpact.changedFiles).toEqual([join(mcpRoot, 'src', 'math.js')]);
     expect(mcpImpact.impactedTests).toEqual([join(mcpRoot, 'src', 'math.test.js')]);
     expect(mcpImpact.testCandidates).toEqual([
-      { path: join(mcpRoot, 'src', 'math.test.js'), reasons: ['name_candidate'] },
+      { path: join(mcpRoot, 'src', 'math.test.js'), reasons: ['name_candidate', 'hypergraph_candidate'] },
     ]);
     expect(mcpImpact.recommendations).toContain(`Run these 1 tests: ${join(mcpRoot, 'src', 'math.test.js')}`);
+    expect(mcpImpact.recommendations).toContain('Hypergraph analysis found 1 additional test(s) to run');
   }, 120000);
 
   it('still refuses a target outside the project', async () => {
@@ -165,12 +175,14 @@ describe.skipIf(!existsSync(bundle) && !process.env.CI)('code_index paths over t
     const json = cli.stdout.slice(cli.stdout.indexOf('\n{') + 1);
     const cliImpact: ImpactData = JSON.parse(json.slice(0, json.lastIndexOf('}') + 1));
 
-    // The CLI also builds the code hypergraph while indexing, so its candidate
-    // carries one more reason; the paths are the same.
+    // #1666: both entry points build the code hypergraph while indexing, so
+    // the candidates, their reasons and the recommendations match too.
     const mcp = projectPaths(mcpRoot, mcpImpact);
     const cliPaths = projectPaths(cliRoot, cliImpact);
-    expect(cliPaths.tests).toEqual(mcp.tests);
-    expect(cliPaths.candidates).toEqual(mcp.candidates);
-    expect(mcp).toEqual({ changed: ['src/math.js'], tests: ['src/math.test.js'], candidates: ['src/math.test.js'] });
+    expect(cliPaths).toEqual({ ...mcp, changed: cliPaths.changed });
+    expect(mcp.changed).toEqual(['src/math.js']);
+    expect(mcp.tests).toEqual(['src/math.test.js']);
+    expect(mcp.candidates).toEqual(['src/math.test.js']);
+    expect(mcp.reasons).toEqual([['name_candidate', 'hypergraph_candidate']]);
   }, 400000);
 });
