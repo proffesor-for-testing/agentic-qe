@@ -27,6 +27,7 @@
 
 import { PhaseScheduler, createPhaseScheduler, type SchedulerConfig } from './phase-scheduler';
 import { VitestPhaseExecutor, type VitestConfig } from './executors/vitest-executor';
+import { filterFilesForPhase } from './executors/phase-files';
 import { GitAwareTestSelector, createTestSelector } from './git-aware/test-selector';
 import {
   FlakyTestTracker,
@@ -360,17 +361,16 @@ export class TestSchedulingPipeline {
     // For selected tests, we need to modify how the executor runs
     // This is a simplified approach - run all phases but only with selected files
     const results: PhaseResult[] = [];
-    const phases = this.config.phases ?? [];
+    // #1694: the same default phases as a full run; without them a git-aware
+    // run from the MCP wrapper (which passes no phases) scheduled nothing.
+    const phases = this.config.phases && this.config.phases.length > 0
+      ? this.config.phases
+      : DEFAULT_TEST_PHASES;
 
     for (const phase of phases) {
-      // Filter selected tests that match this phase's patterns
-      const phaseTests = testFiles.filter((file) =>
-        phase.testPatterns.some((pattern) => {
-          if (pattern.startsWith('!')) return false;
-          const regex = this.patternToRegex(pattern);
-          return regex.test(file);
-        })
-      );
+      // #1694: the same glob matcher as a full phase run, so a phase's
+      // `!` exclusions apply and patterns are matched as whole paths.
+      const phaseTests = await filterFilesForPhase(testFiles, phase.testPatterns, this.config.cwd);
 
       if (phaseTests.length > 0) {
         const result = await this.executor.execute(phase, phaseTests);
@@ -379,14 +379,6 @@ export class TestSchedulingPipeline {
     }
 
     return results;
-  }
-
-  private patternToRegex(pattern: string): RegExp {
-    const escaped = pattern
-      .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-      .replace(/\*\*/g, '.*')
-      .replace(/\*/g, '[^/]*');
-    return new RegExp(escaped);
   }
 }
 

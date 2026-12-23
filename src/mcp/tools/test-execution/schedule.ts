@@ -54,6 +54,23 @@ export interface TestScheduleResult {
   summary: string;
 }
 
+/**
+ * #1694: phases that ran nothing, split by reason. A phase whose patterns
+ * matched no test files is named as such, not as a runner that could not run.
+ */
+function notRunSummary(notRun: Array<{ phaseName: string; noMatchingFiles?: boolean }>): string {
+  const noFiles = notRun.filter(pr => pr.noMatchingFiles);
+  const failed = notRun.filter(pr => !pr.noMatchingFiles);
+  let summary = '';
+  if (failed.length > 0) {
+    summary += `; ${failed.length} phase(s) could not run: ${failed.map(pr => pr.phaseName).join(', ')}`;
+  }
+  if (noFiles.length > 0) {
+    summary += `; ${noFiles.length} phase(s) had no matching test files: ${noFiles.map(pr => pr.phaseName).join(', ')}`;
+  }
+  return summary;
+}
+
 // ============================================================================
 // Tool Implementation
 // ============================================================================
@@ -160,7 +177,7 @@ export class TestScheduleTool extends MCPToolBase<TestScheduleParams, TestSchedu
           totalDuration: result.totalDurationMs,
           ranAllTests: result.ranAllTests,
           summary: `Executed ${result.phaseResults.length - notRun.length} phases, ${totalTests} tests (${totalPassed} passed, ${totalFailed} failed) in ${result.totalDurationMs}ms` +
-            (notRun.length > 0 ? `; ${notRun.length} phase(s) could not run: ${notRun.map(pr => pr.phaseName).join(', ')}` : ''),
+            notRunSummary(notRun),
         },
       };
     } catch (error) {

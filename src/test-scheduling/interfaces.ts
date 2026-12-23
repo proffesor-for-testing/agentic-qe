@@ -110,6 +110,13 @@ export interface PhaseResult {
 
   /** Error message if phase failed */
   error?: string;
+
+  /**
+   * #1694: the phase's testPatterns matched no test files, so nothing ran.
+   * The phase did not pass, but no test failed either: a fail-fast schedule
+   * continues to the next phase.
+   */
+  noMatchingFiles?: boolean;
 }
 
 /**

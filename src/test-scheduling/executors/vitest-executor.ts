@@ -19,6 +19,11 @@ import { createVitestJsonReport } from '../../shared/vitest-json-report.js';
 import { runnerFilePath } from '../../shared/test-runner-args.js';
 import { npmCliInvocation } from '../../shared/npm-cli-invocation.js';
 import { findPackageBin } from '../../coordination/handlers/coverage-runner.js';
+import {
+  commandLineTooLongError,
+  noMatchingFilesMessage,
+  resolvePhaseFiles,
+} from './phase-files.js';
 
 // ============================================================================
 // Types
@@ -115,7 +120,20 @@ export class VitestPhaseExecutor implements PhaseExecutor {
     const startTime = Date.now();
 
     try {
-      const args = this.buildArgs(phase, testFiles);
+      const cwd = this.config.cwd || process.cwd();
+      // #1681: a missing runner is reported first; it stops every phase.
+      this.vitestInvocation(['vitest']);
+      // #1694: Vitest reads positional arguments as file-name filters, not
+      // globs. Expand the phase's globs here and hand Vitest the files.
+      const files = testFiles && testFiles.length > 0
+        ? testFiles
+        : await resolvePhaseFiles(phase.testPatterns, cwd);
+      if (files.length === 0) {
+        return this.createNoMatchingFilesResult(phase, cwd, Date.now() - startTime);
+      }
+      const args = this.buildArgs(phase, files);
+      const tooLong = commandLineTooLongError(args, files.length);
+      if (tooLong) throw new Error(tooLong);
       const result = await this.runVitest(args, phase.timeoutMs);
       const endTime = Date.now();
 
@@ -149,24 +167,12 @@ export class VitestPhaseExecutor implements PhaseExecutor {
   // Private Methods
   // --------------------------------------------------------------------------
 
-  private buildArgs(phase: TestPhase, testFiles?: string[]): string[] {
+  private buildArgs(phase: TestPhase, testFiles: string[]): string[] {
     const args = ['vitest', 'run', '--reporter=json'];
 
-    // Add test patterns or specific files
-    if (testFiles && testFiles.length > 0) {
-      // #909: absolute paths cannot be read as flags when a name starts with '-'.
-      const cwd = this.config.cwd || process.cwd();
-      args.push(...testFiles.map(file => runnerFilePath(file, cwd)));
-    } else {
-      // Use phase patterns
-      for (const pattern of phase.testPatterns) {
-        if (pattern.startsWith('!')) {
-          args.push('--exclude', pattern.slice(1));
-        } else {
-          args.push(pattern);
-        }
-      }
-    }
+    // #909: absolute paths cannot be read as flags when a name starts with '-'.
+    const cwd = this.config.cwd || process.cwd();
+    args.push(...testFiles.map(file => runnerFilePath(file, cwd)));
 
     // Parallelism
     if (phase.parallelism > 0) {
@@ -524,6 +530,18 @@ export class VitestPhaseExecutor implements PhaseExecutor {
     if (totalLines === 0) return 0;
     const percent = Math.floor((100_000 * coveredLines / totalLines) / 10) / 100;
     return percent / 100;
+  }
+
+  /** #1694: an honest result for a phase whose patterns selected no files. */
+  private createNoMatchingFilesResult(
+    phase: TestPhase,
+    cwd: string,
+    durationMs: number
+  ): PhaseResult {
+    return {
+      ...this.createErrorResult(phase, new Error(noMatchingFilesMessage(phase.testPatterns, cwd)), durationMs),
+      noMatchingFiles: true,
+    };
   }
 
   private createErrorResult(

@@ -121,7 +121,9 @@ export class PhaseScheduler {
 
         this.config.onPhaseComplete?.(result);
 
-        if (!result.success && this.config.failFast) {
+        // #1694: a phase with no matching test files ran nothing and failed
+        // no test, so it does not stop the phases after it.
+        if (!result.success && this.config.failFast && !result.noMatchingFiles) {
           this.state = 'failed';
           break;
         }
@@ -235,7 +237,7 @@ export class PhaseScheduler {
           throw new Error('Phase aborted');
         }
 
-        if (lastResult.success || !this.config.retryFailedPhases) {
+        if (lastResult.success || !this.config.retryFailedPhases || lastResult.noMatchingFiles) {
           return lastResult;
         }
       } catch (error) {

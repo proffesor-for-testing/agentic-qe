@@ -110,6 +110,8 @@ describe('VitestPhaseExecutor never downloads a runner (#1681)', () => {
     mkdirSync(pkg, { recursive: true });
     writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: 'vitest', bin: { vitest: './vitest.mjs' } }));
     writeFileSync(join(pkg, 'vitest.mjs'), '');
+    mkdirSync(join(root, 'src'));
+    writeFileSync(join(root, 'src', 'a.test.ts'), '');
     seam.spawn.mockImplementation(fakeChild);
 
     await new VitestPhaseExecutor({ cwd: root }).execute(PHASE);
