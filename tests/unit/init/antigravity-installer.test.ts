@@ -78,6 +78,8 @@ describe('AntigravityInstaller', () => {
     expect(readFileSync(join(pluginDir, 'agents', 'qe-test-architect.md'), 'utf-8')).toMatch(/^model: pro$/m);
     expect(readFileSync(join(pluginDir, 'agents', 'qe-coverage-specialist.md'), 'utf-8')).toMatch(/^model: flash$/m);
     expect(existsSync(join(pluginDir, 'skills', 'aqe-test-change', 'SKILL.md'))).toBe(true);
+    expect(existsSync(join(pluginDir, 'skills', 'aqe-test-change', 'agents', 'openai.yaml'))).toBe(false);
+    expect(existsSync(join(pluginDir, 'skills', 'aqe-test-change', 'agents'))).toBe(false);
     expect(existsSync(join(pluginDir, 'skills', 'qe-test-generation', 'SKILL.md'))).toBe(true);
     expect(existsSync(join(pluginDir, 'skills', 'qe-test-generation', '.DS_Store'))).toBe(false);
     expect(existsSync(join(pluginDir, 'skills', 'mutation-testing', 'run-history.json'))).toBe(false);

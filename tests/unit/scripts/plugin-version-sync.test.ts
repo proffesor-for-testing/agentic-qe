@@ -22,9 +22,8 @@ describe('Claude Code plugin version sync', () => {
     expect(manifest.version).toBe(version);
   });
 
-  it('Antigravity manifests and mcp_config.json track package.json', () => {
+  it('Antigravity manifest and mcp_config.json track package.json', () => {
     expect(readJson<{ version: string }>('plugins/agentic-qe-antigravity/plugin.json').version).toBe(version);
-    expect(readJson<{ version: string }>('.agents/plugins/agentic-qe/plugin.json').version).toBe(version);
     const mcp = readJson<McpConfig>('plugins/agentic-qe-antigravity/mcp_config.json');
     expect(mcp.mcpServers?.['agentic-qe']?.args).toContain(`agentic-qe@${version}`);
   });
@@ -82,7 +81,6 @@ describe('Claude Code plugin version sync', () => {
         'plugins/agentic-qe-fleet/hooks/version.ts',
         'plugins/agentic-qe-antigravity/plugin.json',
         'plugins/agentic-qe-antigravity/mcp_config.json',
-        '.agents/plugins/agentic-qe/plugin.json',
       ];
       for (const f of files) {
         mkdirSync(dirname(resolve(tmp, f)), { recursive: true });
@@ -120,7 +118,6 @@ describe('Claude Code plugin version sync', () => {
         'plugins/agentic-qe-fleet/hooks/version.ts',
         'plugins/agentic-qe-antigravity/plugin.json',
         'plugins/agentic-qe-antigravity/mcp_config.json',
-        '.agents/plugins/agentic-qe/plugin.json',
       ];
       for (const f of files) {
         mkdirSync(dirname(resolve(tmp, f)), { recursive: true });

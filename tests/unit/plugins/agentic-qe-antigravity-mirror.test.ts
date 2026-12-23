@@ -82,7 +82,7 @@ describe('plugins/agentic-qe-antigravity copy-drift guard', () => {
     };
     const server = mcp.mcpServers?.['agentic-qe'];
     expect(server?.cwd).toBe('${PLUGIN_DATA}');
-    expect(server?.env?.AQE_PROJECT_ROOT).toBe('${PLUGIN_DATA}');
     expect(server?.env?.AQE_MEMORY_PATH).toBe('${PLUGIN_DATA}/.agentic-qe/memory.db');
+    expect(server?.env?.AQE_PROJECT_ROOT).toBeUndefined();
   });
 });

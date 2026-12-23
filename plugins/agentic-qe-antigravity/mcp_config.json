@@ -10,7 +10,6 @@
       ],
       "cwd": "${PLUGIN_DATA}",
       "env": {
-        "AQE_PROJECT_ROOT": "${PLUGIN_DATA}",
         "AQE_MEMORY_PATH": "${PLUGIN_DATA}/.agentic-qe/memory.db",
         "AQE_V3_MODE": "true"
       }

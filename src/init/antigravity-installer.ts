@@ -78,7 +78,7 @@ export const ANTIGRAVITY_CORE_SKILLS: readonly string[] = [
   'tdd-london-chicago',
 ] as const;
 
-const IGNORED_SKILL_ENTRIES = new Set(['.DS_Store', 'run-history.json']);
+const IGNORED_SKILL_ENTRIES = new Set(['.DS_Store', 'run-history.json', 'openai.yaml']);
 
 /**
  * Antigravity-specific workspace markers used for `aqe init --auto` detection.
@@ -504,18 +504,21 @@ export class AntigravityInstaller {
     };
   }
 
-  private copyDirectory(source: string, target: string): void {
-    mkdirSync(target, { recursive: true });
+  private copyDirectory(source: string, target: string): boolean {
+    let copiedAny = false;
     for (const entry of readdirSync(source)) {
       if (IGNORED_SKILL_ENTRIES.has(entry)) continue;
       const from = join(source, entry);
       const to = join(target, entry);
       if (statSync(from).isDirectory()) {
-        this.copyDirectory(from, to);
+        if (this.copyDirectory(from, to)) copiedAny = true;
       } else {
+        mkdirSync(target, { recursive: true });
         copyFileSync(from, to);
+        copiedAny = true;
       }
     }
+    return copiedAny;
   }
 
   private resolvePackageRoot(): string | undefined {

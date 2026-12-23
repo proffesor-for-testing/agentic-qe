@@ -37,6 +37,36 @@ function ensureRealDir(dir) {
   }
 }
 
+function canonicalizeValue(value) {
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map(canonicalizeValue);
+  const out = {};
+  for (const key of Object.keys(value).sort()) {
+    out[key] = canonicalizeValue(value[key]);
+  }
+  return out;
+}
+
+function hashToolCall(subcommand, input) {
+  const toolCall = input && typeof input.toolCall === 'object' && input.toolCall !== null
+    ? input.toolCall
+    : {};
+  const toolName = typeof toolCall.name === 'string' ? toolCall.name : '';
+  const args = toolCall && typeof toolCall.args === 'object' && toolCall.args !== null
+    ? canonicalizeValue(toolCall.args)
+    : {};
+  const strictFlags = subcommand === 'pre-edit'
+    ? { strictFileGuard: process.env.AQE_STRICT_FILE_GUARD || '' }
+    : subcommand === 'pre-command'
+      ? { strictCommandGuard: process.env.AQE_STRICT_COMMAND_GUARD || '' }
+      : {};
+  return crypto
+    .createHash('sha256')
+    .update(JSON.stringify({ toolName, args, ...strictFlags }))
+    .digest('hex')
+    .slice(0, 16);
+}
+
 function buildDedupKey(subcommand, input) {
   const convId = typeof input.conversationId === 'string' && input.conversationId.trim()
     ? input.conversationId.trim()
@@ -44,7 +74,7 @@ function buildDedupKey(subcommand, input) {
   const artifactDir = typeof input.artifactDirectoryPath === 'string' && input.artifactDirectoryPath.trim()
     ? input.artifactDirectoryPath.trim()
     : '';
-  if (!convId || !artifactDir) return null;
+  if (!convId || !artifactDir || !path.isAbsolute(artifactDir)) return null;
 
   if (subcommand === 'session-start') {
     return `${subcommand}:${convId}`;
@@ -69,7 +99,8 @@ function buildDedupKey(subcommand, input) {
       ? input.toolCall.id.trim()
       : '';
     if (!toolId) return null;
-    return `${subcommand}:${convId}:${toolId}`;
+    const callHash = hashToolCall(subcommand, input);
+    return `${subcommand}:${convId}:${toolId}:${callHash}`;
   }
   if (subcommand === 'stop') {
     const execNum = typeof input.executionNum === 'number' ? input.executionNum : 0;
@@ -83,7 +114,9 @@ function dedupStatePath(input) {
   if (!input || typeof input.artifactDirectoryPath !== 'string' || !input.artifactDirectoryPath.trim()) {
     return null;
   }
-  return path.join(input.artifactDirectoryPath.trim(), 'scratch', '.aqe-hook-dedup.json');
+  const artifactDir = input.artifactDirectoryPath.trim();
+  if (!path.isAbsolute(artifactDir)) return null;
+  return path.join(artifactDir, 'scratch', '.aqe-hook-dedup.json');
 }
 
 function readDedupEntry(stateFile, key) {

@@ -31,7 +31,7 @@ This creates a self-contained, auto-discovered Antigravity workspace plugin unde
 
 ## What's Included
 
-- **MCP Server (`mcp_config.json`)**: Starts `npx -y --allow-scripts=better-sqlite3,hnswlib-node agentic-qe@<version> mcp` with `cwd` and `AQE_PROJECT_ROOT` rooted in Antigravity's persistent `${PLUGIN_DATA}` directory (never writing into the read-only `PLUGIN_ROOT`).
+- **MCP Server (`mcp_config.json`)**: Starts `npx -y --allow-scripts=better-sqlite3,hnswlib-node agentic-qe@<version> mcp` with `cwd` and `AQE_MEMORY_PATH` rooted in Antigravity's persistent `${PLUGIN_DATA}` directory (never writing into the read-only `PLUGIN_ROOT`, while leaving `AQE_PROJECT_ROOT` unset for caller overrides).
 - **11 Specialized QE Agents (`agents/`)**: `qe-test-architect`, `qe-fleet-commander`, `qe-security-scanner`, `qe-chaos-engineer`, `qe-regression-analyzer`, `qe-requirements-validator` (`pro`), and `qe-coverage-specialist`, `qe-flaky-hunter`, `qe-performance-tester`, `qe-quality-gate`, `qe-tdd-specialist` (`flash`).
 - **9 Core QE Skills (`skills/`)**: `qe-test-generation`, `qe-coverage-analysis`, `qe-test-execution`, `qe-chaos-resilience`, `qe-quality-assessment`, `chaos-engineering-resilience`, `mutation-testing`, `risk-based-testing`, `tdd-london-chicago`.
 - **Behavioral Rules (`rules/AGENTS.md`)**: Always-on QE workflow guidance.

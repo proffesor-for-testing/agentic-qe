@@ -291,6 +291,58 @@ process.stdout.write(JSON.stringify({ decision: 'block', reason: 'Protected DB' 
       expect(Number(require('node:fs').readFileSync(counterFile, 'utf8'))).toBe(2);
     });
 
+    it('never replays a cached pre-edit decision when the same toolCall.id targets a different file', () => {
+      const counterFile = join(tempDir, 'edit-count.txt');
+      writeFileSync(
+        stubRuntime,
+        `const fs = require('node:fs');
+const n = (fs.existsSync(${JSON.stringify(counterFile)}) ? Number(fs.readFileSync(${JSON.stringify(counterFile)}, 'utf8')) : 0) + 1;
+fs.writeFileSync(${JSON.stringify(counterFile)}, String(n));
+const ev = JSON.parse(fs.readFileSync(0, 'utf8') || '{}');
+const p = ev.tool_input && ev.tool_input.file_path || '';
+if (p.includes('memory.db')) {
+  process.stdout.write(JSON.stringify({ decision: 'block', reason: 'Protected DB' }) + '\\n');
+} else {
+  process.stdout.write(JSON.stringify({ decision: 'allow' }) + '\\n');
+}
+`,
+      );
+      const artifactDir = join(tempDir, 'artifacts');
+      const allowFirst = {
+        conversationId: 'conv-same-id',
+        artifactDirectoryPath: artifactDir,
+        cwd: tempDir,
+        toolCall: { id: 'toolu_reused', name: 'edit_file', args: { Path: '/repo/src/app.ts' } },
+      };
+      const denyProtected = {
+        conversationId: 'conv-same-id',
+        artifactDirectoryPath: artifactDir,
+        cwd: tempDir,
+        toolCall: { id: 'toolu_reused', name: 'edit_file', args: { Path: '/repo/.agentic-qe/memory.db' } },
+      };
+
+      // Allow on ordinary file must NOT be replayed when the same toolCall.id targets memory.db
+      expect(runAdapter('pre-edit', allowFirst, { AQE_ANTIGRAVITY_RUNTIME: stubRuntime })).toEqual({ decision: 'allow' });
+      expect(runAdapter('pre-edit', denyProtected, { AQE_ANTIGRAVITY_RUNTIME: stubRuntime })).toEqual({
+        decision: 'deny',
+        reason: 'Protected DB',
+      });
+      // And deny on memory.db must NOT be replayed for a different file either
+      const allowSecond = {
+        ...allowFirst,
+        toolCall: { id: 'toolu_reused', name: 'edit_file', args: { Path: '/repo/.env.local' } },
+      };
+      expect(runAdapter('pre-edit', allowSecond, { AQE_ANTIGRAVITY_RUNTIME: stubRuntime })).toEqual({ decision: 'allow' });
+      expect(Number(require('node:fs').readFileSync(counterFile, 'utf8'))).toBe(3);
+
+      // Identical call (same toolCall.id AND same file) still deduplicates
+      expect(runAdapter('pre-edit', denyProtected, { AQE_ANTIGRAVITY_RUNTIME: stubRuntime })).toEqual({
+        decision: 'deny',
+        reason: 'Protected DB',
+      });
+      expect(Number(require('node:fs').readFileSync(counterFile, 'utf8'))).toBe(3);
+    });
+
     it('deduplicates PostToolUse, SessionStart, and Stop per event key', () => {
       const counterFile = join(tempDir, 'post-count.txt');
       writeFileSync(

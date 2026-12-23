@@ -8,7 +8,6 @@
  *   - plugins/agentic-qe-fleet/.claude-plugin/plugin.json
  *   - plugins/agentic-qe-fleet/.codex-plugin/plugin.json (Codex manifest, #1475)
  *   - plugins/agentic-qe-antigravity/plugin.json       (Antigravity manifest)
- *   - .agents/plugins/agentic-qe/plugin.json           (Antigravity workspace plugin manifest)
  *   - plugins/agentic-qe-fleet/.mcp.json pin           (agentic-qe@<version>)
  *   - plugins/agentic-qe-antigravity/mcp_config.json   (agentic-qe@<version>)
  *   - plugins/agentic-qe-fleet/hooks/version.ts       (aqe-mod MOD_VERSION, the
@@ -36,7 +35,6 @@ const VERSION_FILES = [
   'plugins/agentic-qe-fleet/.claude-plugin/plugin.json',
   'plugins/agentic-qe-fleet/.codex-plugin/plugin.json',
   'plugins/agentic-qe-antigravity/plugin.json',
-  '.agents/plugins/agentic-qe/plugin.json',
 ];
 
 /** Files whose mcpServers["agentic-qe"].args must pin agentic-qe@<version>. */
