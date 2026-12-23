@@ -31,6 +31,7 @@ import {
   AccessibilityReport,
 } from '../interfaces.js';
 import { toError } from '../../../shared/error-utils.js';
+import { persistCapturedImage } from './visual-capture-evidence.js';
 import { runAxeCore, mapAxeResultToReport } from './accessibility-tester-browser.js';
 import {
   getBrowserClientForUseCase,
@@ -447,15 +448,16 @@ export class BrowserSwarmCoordinator {
           throw new Error(`Screenshot failed: ${ssResult.error?.message}`);
         }
 
+        // #1696: the path must hold the captured image, never an invented name
+        const imagePath = await persistCapturedImage(ssResult.value);
+
         // Create screenshot object
         const screenshot: Screenshot = {
           id: uuidv4(),
           url,
           viewport,
           timestamp: new Date(),
-          path: ssResult.value.path
-            ? FilePath.create(ssResult.value.path)
-            : FilePath.create(`screenshots/${uuidv4()}.png`),
+          path: FilePath.create(imagePath),
           metadata: {
             browser: 'chromium',
             os: process.platform,

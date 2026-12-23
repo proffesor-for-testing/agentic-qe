@@ -746,6 +746,18 @@ describe('VisualCompareTool', () => {
     expect(service.setBaseline).not.toHaveBeenCalled();
   });
 
+  it('should pass through the service reason when no capture backend exists (#1696)', async () => {
+    const { VisualTesterService } = await import('../../../../src/domains/visual-accessibility/services/visual-tester');
+    const realService = new VisualTesterService({ memory: { get: vi.fn(), set: vi.fn() } as never });
+    (tool as unknown as { visualTester: unknown }).visualTester = realService;
+
+    const result = await tool.invoke({ urls: ['http://127.0.0.1:9/'] });
+
+    expect(result.data?.comparisons[0]).toMatchObject({ status: 'not-measured', measured: false });
+    expect(result.data?.comparisons[0].notMeasuredReason).toMatch(/^Screenshot not captured for http:\/\/127\.0\.0\.1:9\/ at 1920x1080: no browser capture backend/);
+    expect(result.data?.newBaselines).toEqual([]);
+  });
+
   it('should record a new baseline when the screenshot image exists (#1681)', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'aqe-1681-shot-'));
     const shot = join(dir, 'shot.png');

@@ -12,7 +12,6 @@ import {
   err,
   DomainEvent,
 } from '../../shared/types/index.js';
-import { FilePath } from '../../shared/value-objects/index.js';
 import { cosineSimilarity } from '../../shared/utils/vector-math.js';
 import type { HybridRouter } from '../../shared/llm/router/hybrid-router.js';
 import {
@@ -26,6 +25,10 @@ import {
   Viewport,
   VisualTestReport,
   VisualTestResult,
+  VisualRegressionDifference,
+  VisualRegressionRunResult,
+  ResponsiveDesignRunResult,
+  ResponsiveDesignViewportResult,
   AccessibilityAuditReport,
   AccessibilityViolation,
   AccessibilityReport,
@@ -53,6 +56,10 @@ import {
   ResponsiveTestConfig,
 } from './services/responsive-tester.js';
 import { contrastValues, contrastValuesMeasured, defaultRequiredRatio } from './services/accessibility-contrast.js';
+import {
+  missingImageReason,
+  visualReportStatus,
+} from './services/visual-capture-evidence.js';
 import { A2CAlgorithm } from '../../integrations/rl-suite/algorithms/a2c.js';
 import { QEFlashAttention, createQEFlashAttention } from '../../integrations/ruvector/wrappers.js';
 import type { RLState, RLAction } from '../../integrations/rl-suite/interfaces.js';
@@ -306,6 +313,7 @@ export class VisualAccessibilityCoordinator
       let passed = 0;
       let failed = 0;
       let newBaselines = 0;
+      let notMeasured = 0;
 
       // ================================================================
       // A2C Integration: Create and prioritize test list
@@ -348,21 +356,15 @@ export class VisualAccessibilityCoordinator
       for (const { url, viewport } of testList) {
           const screenshotResult = await this.visualTester.captureScreenshot(url, { viewport });
 
-          if (!screenshotResult.success) {
-            failed++;
-            results.push({
-              url,
-              viewport,
-              status: 'failed',
-              screenshot: {
-                id: '',
-                url,
-                viewport,
-                timestamp: new Date(),
-                path: FilePath.create('error-placeholder.png'),
-                metadata: { browser: '', os: '', fullPage: false, loadTime: 0 },
-              },
-            });
+          // #1696: no image means nothing was tested; never a failure, a pass or a baseline
+          const notCaptured = screenshotResult.success
+            ? missingImageReason(screenshotResult.value.path?.value, 'Screenshot')
+            : screenshotResult.error.message;
+          if (!screenshotResult.success || notCaptured) {
+            notMeasured++;
+            results.push({ url, viewport, status: 'not-measured', notMeasuredReason: notCaptured ?? 'Screenshot not captured' });
+            completedTests++;
+            this.updateWorkflowProgress(workflowId, (completedTests / totalTests) * 100);
             continue;
           }
 
@@ -407,12 +409,14 @@ export class VisualAccessibilityCoordinator
                 await this.publishVisualRegressionEvent(url, viewport, diff);
               }
             } else {
-              failed++;
+              // #1696: a diff that could not be measured is not a regression
+              notMeasured++;
               results.push({
                 url,
                 viewport,
-                status: 'failed',
+                status: 'not-measured',
                 screenshot,
+                notMeasuredReason: diffResult.error.message,
               });
             }
           }
@@ -429,6 +433,14 @@ export class VisualAccessibilityCoordinator
         passed,
         failed,
         newBaselines,
+        notMeasured,
+        status: visualReportStatus(results.length, notMeasured),
+        ...(notMeasured > 0 ? {
+          message: `Visual tests NOT MEASURED for ${notMeasured} of ${results.length} URL/viewport pair(s); ` +
+            'they count as neither passed, failed nor new, and no baseline was recorded for them. ' +
+            results.filter((r) => r.status === 'not-measured').slice(0, 3)
+              .map((r) => `${r.url} ${r.viewport.width}x${r.viewport.height}: ${r.notMeasuredReason}`).join('; '),
+        } : {}),
         results,
         duration,
       };
@@ -696,7 +708,7 @@ export class VisualAccessibilityCoordinator
     compareUrl: string;
     pages: string[];
     viewports?: Viewport[];
-  }): Promise<Result<{ differences: Array<{ page: string; diffPercentage: number; passed: boolean }> }, Error>> {
+  }): Promise<Result<VisualRegressionRunResult, Error>> {
     const workflowId = uuidv4();
 
     try {
@@ -717,7 +729,7 @@ export class VisualAccessibilityCoordinator
 
       this.addAgentToWorkflow(workflowId, agentResult.value);
 
-      const differences: Array<{ page: string; diffPercentage: number; passed: boolean }> = [];
+      const differences: VisualRegressionDifference[] = [];
       const defaultViewport: Viewport = {
         width: 1280,
         height: 720,
@@ -741,31 +753,42 @@ export class VisualAccessibilityCoordinator
             { viewport }
           );
 
-          if (baselineResult.success && compareResult.success) {
-            const diffResult = await this.visualTester.compare(
-              compareResult.value,
-              baselineResult.value.id
-            );
-
-            if (diffResult.success) {
-              differences.push({
-                page,
-                diffPercentage: diffResult.value.diffPercentage,
-                passed: diffResult.value.status === 'identical' || diffResult.value.status === 'acceptable',
-              });
-            } else {
-              differences.push({ page, diffPercentage: 100, passed: false });
-            }
-          } else {
-            differences.push({ page, diffPercentage: 100, passed: false });
+          // #1696: a capture or diff that did not happen is not measured, never a 100% diff
+          if (!baselineResult.success) {
+            differences.push(notMeasuredDifference(page, viewport, baselineResult.error.message));
+            continue;
           }
+          if (!compareResult.success) {
+            differences.push(notMeasuredDifference(page, viewport, compareResult.error.message));
+            continue;
+          }
+          const diffResult = await this.visualTester.compare(
+            compareResult.value,
+            baselineResult.value.id
+          );
+          if (!diffResult.success) {
+            differences.push(notMeasuredDifference(page, viewport, diffResult.error.message));
+            continue;
+          }
+          differences.push({
+            page,
+            viewport,
+            diffPercentage: diffResult.value.diffPercentage,
+            passed: diffResult.value.status === 'identical' || diffResult.value.status === 'acceptable',
+            measured: true,
+          });
         }
       }
 
       this.completeWorkflow(workflowId);
       await this.agentCoordinator.stop(agentResult.value);
 
-      return ok({ differences });
+      const notMeasured = differences.filter((d) => !d.measured).length;
+      return ok({
+        differences,
+        notMeasured,
+        status: visualReportStatus(differences.length, notMeasured),
+      });
     } catch (error) {
       const err = toError(error);
       this.failWorkflow(workflowId, err.message);
@@ -808,7 +831,6 @@ export class VisualAccessibilityCoordinator
     threshold?: number;
   }): Promise<Result<{ diffPercentage: number; passed: boolean; diffImagePath?: string }, Error>> {
     try {
-      // Get baseline screenshot from memory or create a mock one
       const baselineScreenshot = await this.memory.get<any>(
         `visual-accessibility:screenshot:${options.baseline}`
       );
@@ -817,23 +839,24 @@ export class VisualAccessibilityCoordinator
         `visual-accessibility:screenshot:${options.current}`
       );
 
-      // If screenshots exist in memory, compare them
-      if (baselineScreenshot && currentScreenshot) {
-        const diffResult = await this.visualTester.compare(currentScreenshot, baselineScreenshot.id);
-        if (diffResult.success) {
-          const threshold = options.threshold ?? 0.1;
-          return ok({
-            diffPercentage: diffResult.value.diffPercentage,
-            passed: diffResult.value.diffPercentage <= threshold * 100,
-            diffImagePath: diffResult.value.diffImagePath?.value,
-          });
-        }
+      // #1696: no simulated pass. Unknown screenshots or an unmeasured diff are errors.
+      if (!baselineScreenshot || !currentScreenshot) {
+        const missing = [
+          ...(baselineScreenshot ? [] : [`baseline ${options.baseline}`]),
+          ...(currentScreenshot ? [] : [`current ${options.current}`]),
+        ].join(' and ');
+        return err(new Error(`Visual diff not measured: no captured screenshot found for ${missing}; nothing was compared.`));
       }
 
-      // Default response when screenshots not found (simulate comparison)
+      const diffResult = await this.visualTester.compare(currentScreenshot, baselineScreenshot.id);
+      if (!diffResult.success) {
+        return err(diffResult.error);
+      }
+      const threshold = options.threshold ?? 0.1;
       return ok({
-        diffPercentage: 0,
-        passed: true,
+        diffPercentage: diffResult.value.diffPercentage,
+        passed: diffResult.value.diffPercentage <= threshold * 100,
+        diffImagePath: diffResult.value.diffImagePath?.value,
       });
     } catch (error) {
       return err(toError(error));
@@ -894,9 +917,9 @@ export class VisualAccessibilityCoordinator
   async testResponsiveDesign(options: {
     url: string;
     viewports: Array<{ width: number; height: number; name?: string }>;
-  }): Promise<Result<{ viewportResults: Array<{ viewport: string; passed: boolean; issues: string[] }> }, Error>> {
+  }): Promise<Result<ResponsiveDesignRunResult, Error>> {
     try {
-      const viewportResults: Array<{ viewport: string; passed: boolean; issues: string[] }> = [];
+      const viewportResults: ResponsiveDesignViewportResult[] = [];
 
       for (const vp of options.viewports) {
         const viewport: Viewport = {
@@ -911,20 +934,28 @@ export class VisualAccessibilityCoordinator
         const screenshotResult = await this.visualTester.captureScreenshot(options.url, { viewport });
 
         const viewportName = vp.name ?? `${vp.width}x${vp.height}`;
-        const issues: string[] = [];
 
-        if (!screenshotResult.success) {
-          issues.push(`Failed to capture screenshot: ${screenshotResult.error.message}`);
-        }
-
+        // #1696: a capture alone checks nothing about layout; without an image
+        // the viewport is not measured, and with one there is no layout check yet
+        const notCaptured = screenshotResult.success
+          ? missingImageReason(screenshotResult.value.path?.value, 'Screenshot')
+          : screenshotResult.error.message;
         viewportResults.push({
           viewport: viewportName,
-          passed: issues.length === 0,
-          issues,
+          passed: false,
+          issues: [],
+          measured: false,
+          notMeasuredReason: notCaptured ??
+            'A screenshot was captured, but no layout check ran on it.',
         });
       }
 
-      return ok({ viewportResults });
+      const notMeasured = viewportResults.filter((v) => !v.measured).length;
+      return ok({
+        viewportResults,
+        notMeasured,
+        status: visualReportStatus(viewportResults.length, notMeasured),
+      });
     } catch (error) {
       return err(toError(error));
     }
@@ -1684,4 +1715,9 @@ export class VisualAccessibilityCoordinator
   onTopologyHealthChange(callback: (health: import('../../coordination/mincut/interfaces').MinCutHealth) => void): () => void {
     return this.minCutMixin.onTopologyHealthChange(callback);
   }
+}
+
+/** #1696: a page/viewport whose capture or diff did not happen. */
+function notMeasuredDifference(page: string, viewport: Viewport, reason: string): VisualRegressionDifference {
+  return { page, viewport, diffPercentage: -1, passed: false, measured: false, notMeasuredReason: reason };
 }

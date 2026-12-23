@@ -5,6 +5,9 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { ok, err } from '../../../../src/shared/types/index.js';
 import { FilePath } from '../../../../src/shared/value-objects/index.js';
 import type { MemoryBackend } from '../../../../src/kernel/interfaces.js';
@@ -79,204 +82,142 @@ describe('visual-regression', () => {
     });
   });
 
+  /** #1696: real image files, so only measured comparisons pass or fail. */
+  let imageDir: string;
+  beforeEach(() => { imageDir = mkdtempSync(join(tmpdir(), 'aqe-vr-1696-')); });
+  afterEach(() => { rmSync(imageDir, { recursive: true, force: true }); });
+
+  function shotOnDisk(id: string, bytes: string | null, url = 'https://example.com'): Screenshot {
+    const path = join(imageDir, `${id}.png`);
+    if (bytes !== null) writeFileSync(path, bytes);
+    return {
+      id, url,
+      viewport: { width: 1280, height: 720, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
+      timestamp: new Date(),
+      path: FilePath.create(path),
+      metadata: { browser: 'chromium', os: 'linux', fullPage: false, loadTime: 1000 },
+    };
+  }
+
+  const baselineMetadata = (): BaselineMetadata => ({
+    id: 'baseline-1',
+    url: 'https://example.com',
+    viewport: { width: 1280, height: 720, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    screenshotId: 'screenshot-baseline',
+    version: 1,
+  });
+
+  /** Stub the capture step with an image on disk (a real backend would do this). */
+  function stubCapture(service: VisualRegressionService, shot: Screenshot): void {
+    vi.spyOn(service as unknown as { captureScreenshot: () => unknown }, 'captureScreenshot')
+      .mockResolvedValue(ok(shot));
+  }
+
   describe('runTest', () => {
-    it('should create new baseline when none exists', async () => {
+    it('should refuse when no screenshot could be captured, instead of a metadata-only capture (#1696)', async () => {
       (mockMemory.get as ReturnType<typeof vi.fn>).mockResolvedValue(null);
 
       const service = createVisualRegressionService(mockMemory, mockVibiumClient, undefined, { useBrowserCapture: false });
       const result = await service.runTest('https://example.com');
 
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(result.value.passed).toBe(true);
-        expect(result.value.newBaseline).toBe(true);
-        expect(result.value.baseline).toBeNull();
-        expect(result.value.current).toBeDefined();
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error.name).toBe('ScreenshotNotCapturedError');
+        expect(result.error.message).toMatch(/useBrowserCapture: false/);
       }
+      expect(mockMemory.set).not.toHaveBeenCalled();
     });
 
-    it('should compare against existing baseline', async () => {
-      const baselineMetadata: BaselineMetadata = {
-        id: 'baseline-1',
-        url: 'https://example.com',
-        viewport: { width: 1280, height: 720, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
-        createdAt: new Date(),
-        updatedAt: new Date(),
-        screenshotId: 'screenshot-baseline',
-        version: 1,
-      };
-
-      const baselineScreenshot: Screenshot = {
-        id: 'screenshot-baseline',
-        url: 'https://example.com',
-        viewport: { width: 1280, height: 720, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
-        timestamp: new Date(),
-        path: FilePath.create('/test/baseline.png'),
-        metadata: { browser: 'chromium', os: 'linux', fullPage: false, loadTime: 1000 },
-      };
-
-      (mockMemory.get as ReturnType<typeof vi.fn>)
-        .mockResolvedValueOnce(baselineMetadata)
-        .mockResolvedValueOnce(baselineScreenshot);
-
+    it('should record a new baseline, which is not a pass', async () => {
+      (mockMemory.get as ReturnType<typeof vi.fn>).mockResolvedValue(null);
       const service = createVisualRegressionService(mockMemory, mockVibiumClient, undefined, { useBrowserCapture: false });
+      stubCapture(service, shotOnDisk('current', 'png'));
+
       const result = await service.runTest('https://example.com');
 
       expect(result.success).toBe(true);
       if (result.success) {
-        expect(result.value.baseline).toBeDefined();
-        expect(result.value.diff).toBeDefined();
+        expect(result.value.newBaseline).toBe(true);
+        expect(result.value.passed).toBe(false);
+        expect(result.value.baseline).toBeNull();
+      }
+    });
+
+    it('should not pass when no baseline exists and none was created', async () => {
+      (mockMemory.get as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+      const service = createVisualRegressionService(mockMemory, mockVibiumClient, undefined, { useBrowserCapture: false });
+      stubCapture(service, shotOnDisk('current', 'png'));
+
+      const result = await service.runTest('https://example.com', { createBaselineIfMissing: false });
+
+      expect(result.success && result.value.passed).toBe(false);
+      expect(result.success && result.value.error).toMatch(/nothing was compared/);
+    });
+
+    it('should pass a byte-identical capture against its baseline', async () => {
+      (mockMemory.get as ReturnType<typeof vi.fn>)
+        .mockResolvedValueOnce(baselineMetadata())
+        .mockResolvedValueOnce(shotOnDisk('screenshot-baseline', 'same'));
+      const service = createVisualRegressionService(mockMemory, null, undefined, { useBrowserCapture: false });
+      stubCapture(service, shotOnDisk('current', 'same'));
+
+      const result = await service.runTest('https://example.com');
+
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.value.passed).toBe(true);
+        expect(result.value.diff?.status).toBe('identical');
         expect(result.value.newBaseline).toBe(false);
       }
     });
 
-    it('should pass when differences are within threshold', async () => {
-      const baselineMetadata: BaselineMetadata = {
-        id: 'baseline-1',
-        url: 'https://example.com',
-        viewport: { width: 1280, height: 720, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
-        createdAt: new Date(),
-        updatedAt: new Date(),
-        screenshotId: 'screenshot-baseline',
-        version: 1,
-      };
-
-      const baselineScreenshot: Screenshot = {
-        id: 'screenshot-baseline',
-        url: 'https://example.com',
-        viewport: { width: 1280, height: 720, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
-        timestamp: new Date(),
-        path: FilePath.create('/test/baseline.png'),
-        metadata: { browser: 'chromium', os: 'linux', fullPage: false, loadTime: 1000 },
-      };
-
+    it('should not measure a capture whose bytes differ from the baseline (no pixel-diff backend)', async () => {
       (mockMemory.get as ReturnType<typeof vi.fn>)
-        .mockResolvedValueOnce(baselineMetadata)
-        .mockResolvedValueOnce(baselineScreenshot);
-
-      const service = createVisualRegressionService(mockMemory, null, undefined, {
-        diffThreshold: 1.0,
-        useBrowserCapture: false,
-      });
+        .mockResolvedValueOnce(baselineMetadata())
+        .mockResolvedValueOnce(shotOnDisk('screenshot-baseline', 'old'));
+      const service = createVisualRegressionService(mockMemory, null, undefined, { useBrowserCapture: false });
+      stubCapture(service, shotOnDisk('current', 'new'));
 
       const result = await service.runTest('https://example.com');
 
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(result.value.passed).toBe(true);
-        expect(result.value.diff?.status).toMatch(/identical|acceptable/);
-      }
-    });
-
-    it('should fail when differences exceed threshold', async () => {
-      const baselineMetadata: BaselineMetadata = {
-        id: 'baseline-1',
-        url: 'https://different.com',
-        viewport: { width: 1280, height: 720, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
-        createdAt: new Date(),
-        updatedAt: new Date(),
-        screenshotId: 'screenshot-baseline',
-        version: 1,
-      };
-
-      const baselineScreenshot: Screenshot = {
-        id: 'screenshot-baseline',
-        url: 'https://different.com',
-        viewport: { width: 1280, height: 720, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
-        timestamp: new Date(),
-        path: FilePath.create('/test/baseline.png'),
-        metadata: { browser: 'chromium', os: 'linux', fullPage: false, loadTime: 1000 },
-      };
-
-      (mockMemory.get as ReturnType<typeof vi.fn>)
-        .mockResolvedValueOnce(baselineMetadata)
-        .mockResolvedValueOnce(baselineScreenshot);
-
-      const service = createVisualRegressionService(mockMemory, null, undefined, {
-        diffThreshold: 0.01,
-        useBrowserCapture: false,
-      });
-
-      const result = await service.runTest('https://example.com');
-
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(result.value.diff?.diffPercentage).toBeGreaterThan(0);
-      }
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error.name).toBe('VisualDiffNotMeasuredError');
     });
 
     it('should support force update baseline option', async () => {
-      const baselineMetadata: BaselineMetadata = {
-        id: 'baseline-1',
-        url: 'https://example.com',
-        viewport: { width: 1280, height: 720, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
-        createdAt: new Date(),
-        updatedAt: new Date(),
-        screenshotId: 'screenshot-baseline',
-        version: 1,
-      };
-
-      const baselineScreenshot: Screenshot = {
-        id: 'screenshot-baseline',
-        url: 'https://example.com',
-        viewport: { width: 1280, height: 720, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
-        timestamp: new Date(),
-        path: FilePath.create('/test/baseline.png'),
-        metadata: { browser: 'chromium', os: 'linux', fullPage: false, loadTime: 1000 },
-      };
-
       (mockMemory.get as ReturnType<typeof vi.fn>)
-        .mockResolvedValueOnce(baselineMetadata)
-        .mockResolvedValueOnce(baselineScreenshot)
-        .mockResolvedValueOnce(baselineMetadata);
-
+        .mockResolvedValueOnce(baselineMetadata())
+        .mockResolvedValueOnce(shotOnDisk('screenshot-baseline', 'same'))
+        .mockResolvedValueOnce(baselineMetadata());
       const service = createVisualRegressionService(mockMemory, mockVibiumClient, undefined, { useBrowserCapture: false });
-      const result = await service.runTest('https://example.com', {
-        forceUpdateBaseline: true,
-      });
+      stubCapture(service, shotOnDisk('current', 'same'));
+
+      const result = await service.runTest('https://example.com', { forceUpdateBaseline: true });
 
       expect(result.success).toBe(true);
       expect(mockMemory.set).toHaveBeenCalled();
     });
-
-    it('should handle custom viewport', async () => {
-      (mockMemory.get as ReturnType<typeof vi.fn>).mockResolvedValue(null);
-
-      const customViewport: Viewport = {
-        width: 375,
-        height: 667,
-        deviceScaleFactor: 2,
-        isMobile: true,
-        hasTouch: true,
-      };
-
-      const service = createVisualRegressionService(mockMemory, mockVibiumClient, undefined, { useBrowserCapture: false });
-      const result = await service.runTest('https://example.com', {
-        viewport: customViewport,
-      });
-
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(result.value.viewport).toEqual(customViewport);
-      }
-    });
   });
 
   describe('runTests', () => {
-    it('should run tests for multiple URLs', async () => {
+    it('should report every test as not measured without a capture backend (#1696)', async () => {
       (mockMemory.get as ReturnType<typeof vi.fn>).mockResolvedValue(null);
 
       const service = createVisualRegressionService(mockMemory, mockVibiumClient, undefined, { useBrowserCapture: false });
-      const result = await service.runTests([
-        'https://example.com',
-        'https://example.com/about',
-      ]);
+      const result = await service.runTests(['https://example.com', 'https://example.com/about']);
 
       expect(result.success).toBe(true);
       if (result.success) {
         expect(result.value.totalTests).toBe(2);
-        expect(result.value.results).toHaveLength(2);
-        expect(result.value.newBaselines).toBe(2);
+        expect(result.value.notMeasured).toBe(2);
+        expect(result.value.status).toBe('not-measured');
+        expect(result.value.passed + result.value.failed + result.value.newBaselines).toBe(0);
+        for (const r of result.value.results) {
+          expect(r.status).toBe('not-measured');
+          expect(r.screenshot).toBeUndefined();
+        }
       }
     });
 
@@ -298,41 +239,14 @@ describe('visual-regression', () => {
       }
     });
 
-    it('should track passed and failed counts', async () => {
-      const baselineMetadata: BaselineMetadata = {
-        id: 'baseline-1',
-        url: 'https://example.com',
-        viewport: { width: 1280, height: 720, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
-        createdAt: new Date(),
-        updatedAt: new Date(),
-        screenshotId: 'screenshot-baseline',
-        version: 1,
-      };
-
-      const baselineScreenshot: Screenshot = {
-        id: 'screenshot-baseline',
-        url: 'https://example.com',
-        viewport: { width: 1280, height: 720, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
-        timestamp: new Date(),
-        path: FilePath.create('/test/baseline.png'),
-        metadata: { browser: 'chromium', os: 'linux', fullPage: false, loadTime: 1000 },
-      };
-
-      (mockMemory.get as ReturnType<typeof vi.fn>)
-        .mockResolvedValueOnce(null)
-        .mockResolvedValueOnce(baselineMetadata)
-        .mockResolvedValueOnce(baselineScreenshot);
-
+    it('should count new baselines as new, not passed', async () => {
+      (mockMemory.get as ReturnType<typeof vi.fn>).mockResolvedValue(null);
       const service = createVisualRegressionService(mockMemory, mockVibiumClient, undefined, { useBrowserCapture: false });
-      const result = await service.runTests([
-        'https://example.com',
-        'https://example.com',
-      ]);
+      stubCapture(service, shotOnDisk('current', 'png'));
 
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(result.value.passed + result.value.failed).toBe(result.value.totalTests);
-      }
+      const result = await service.runTests(['https://example.com']);
+
+      expect(result.success && result.value).toMatchObject({ newBaselines: 1, passed: 0, failed: 0, status: 'measured' });
     });
 
     it('should calculate duration', async () => {
@@ -530,144 +444,65 @@ describe('visual-regression', () => {
   });
 
   describe('compareScreenshots', () => {
-    it('should compare identical screenshots', async () => {
-      const screenshot: Screenshot = {
-        id: 'screenshot-1',
-        url: 'https://example.com',
-        viewport: { width: 1280, height: 720, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
-        timestamp: new Date(),
-        path: FilePath.create('/test/screenshot.png'),
-        metadata: { browser: 'chromium', os: 'linux', fullPage: false, loadTime: 1000 },
-      };
+    it('should report byte-identical images as identical', async () => {
+      const shot = shotOnDisk('screenshot-1', 'same');
 
       const service = createVisualRegressionService(mockMemory, mockVibiumClient, undefined, { useBrowserCapture: false });
-      const result = await service.compareScreenshots(screenshot, screenshot);
+      const result = await service.compareScreenshots(shot, shot);
 
       expect(result.success).toBe(true);
       if (result.success) {
-        expect(result.value.status).toMatch(/identical|acceptable/);
-        expect(result.value.diffPercentage).toBeLessThan(1);
+        expect(result.value.status).toBe('identical');
+        expect(result.value.diffPercentage).toBe(0);
+        expect(result.value.regions).toEqual([]);
       }
     });
 
-    it('should detect differences in different screenshots', async () => {
-      const screenshot1: Screenshot = {
-        id: 'screenshot-1',
-        url: 'https://example.com',
-        viewport: { width: 1280, height: 720, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
-        timestamp: new Date(),
-        path: FilePath.create('/test/screenshot1.png'),
-        metadata: { browser: 'chromium', os: 'linux', fullPage: false, loadTime: 1000 },
-      };
-
-      const screenshot2: Screenshot = {
-        id: 'screenshot-2',
-        url: 'https://different.com',
-        viewport: { width: 1920, height: 1080, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
-        timestamp: new Date(),
-        path: FilePath.create('/test/screenshot2.png'),
-        metadata: { browser: 'chromium', os: 'linux', fullPage: false, loadTime: 1000 },
-      };
-
+    it('should not invent a diff percentage or regions for images that differ (#1696)', async () => {
       const service = createVisualRegressionService(mockMemory, mockVibiumClient, undefined, { useBrowserCapture: false });
-      const result = await service.compareScreenshots(screenshot1, screenshot2);
+      const result = await service.compareScreenshots(
+        shotOnDisk('screenshot-1', 'old'),
+        shotOnDisk('screenshot-2', 'new', 'https://different.com')
+      );
 
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(result.value.diffPercentage).toBeGreaterThan(0);
-        expect(result.value.status).toMatch(/changed|failed/);
-      }
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error.message).toMatch(/no pixel-diff backend/);
+    });
+
+    it('should not measure images that do not exist', async () => {
+      const service = createVisualRegressionService(mockMemory, mockVibiumClient, undefined, { useBrowserCapture: false });
+      const result = await service.compareScreenshots(shotOnDisk('a', null), shotOnDisk('b', null));
+
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error.message).toMatch(/does not exist/);
     });
 
     it('should use browser-based comparison when available', async () => {
       (mockVibiumClient.isAvailable as ReturnType<typeof vi.fn>).mockResolvedValue(true);
 
-      const screenshot1: Screenshot = {
-        id: 'screenshot-1',
-        url: 'https://example.com',
-        viewport: { width: 1280, height: 720, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
-        timestamp: new Date(),
-        path: FilePath.create('/test/screenshot1.png'),
-        metadata: { browser: 'chromium', os: 'linux', fullPage: false, loadTime: 1000 },
-      };
-
-      const screenshot2: Screenshot = {
-        id: 'screenshot-2',
-        url: 'https://example.com',
-        viewport: { width: 1280, height: 720, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
-        timestamp: new Date(),
-        path: FilePath.create('/test/screenshot2.png'),
-        metadata: { browser: 'chromium', os: 'linux', fullPage: false, loadTime: 1000 },
-      };
-
       const service = createVisualRegressionService(mockMemory, mockVibiumClient, undefined, {
         useBrowserCapture: true,
       });
 
-      const result = await service.compareScreenshots(screenshot1, screenshot2);
+      const result = await service.compareScreenshots(shotOnDisk('s1', 'a'), shotOnDisk('s2', 'b'));
 
       expect(result.success).toBe(true);
       expect(mockVibiumClient.compareScreenshots).toHaveBeenCalled();
     });
 
-    it('should fall back to deterministic comparison when browser fails', async () => {
+    it('should not fall back to a deterministic diff when the browser comparison fails (#1696)', async () => {
       (mockVibiumClient.isAvailable as ReturnType<typeof vi.fn>).mockResolvedValue(true);
       (mockVibiumClient.compareScreenshots as ReturnType<typeof vi.fn>).mockResolvedValue(
         err(new Error('Comparison failed'))
       );
 
-      const screenshot: Screenshot = {
-        id: 'screenshot-1',
-        url: 'https://example.com',
-        viewport: { width: 1280, height: 720, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
-        timestamp: new Date(),
-        path: FilePath.create('/test/screenshot.png'),
-        metadata: { browser: 'chromium', os: 'linux', fullPage: false, loadTime: 1000 },
-      };
-
       const service = createVisualRegressionService(mockMemory, mockVibiumClient, undefined, {
         useBrowserCapture: true,
       });
 
-      const result = await service.compareScreenshots(screenshot, screenshot);
+      const result = await service.compareScreenshots(shotOnDisk('s1', 'a'), shotOnDisk('s2', 'b'));
 
-      expect(result.success).toBe(true);
-    });
-
-    it('should generate diff regions for significant differences', async () => {
-      const screenshot1: Screenshot = {
-        id: 'screenshot-1',
-        url: 'https://example.com',
-        viewport: { width: 1280, height: 720, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
-        timestamp: new Date(),
-        path: FilePath.create('/test/screenshot1.png'),
-        metadata: { browser: 'chromium', os: 'linux', fullPage: false, loadTime: 1000 },
-      };
-
-      const screenshot2: Screenshot = {
-        id: 'screenshot-2',
-        url: 'https://different.com',
-        viewport: { width: 1280, height: 720, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
-        timestamp: new Date(),
-        path: FilePath.create('/test/screenshot2.png'),
-        metadata: { browser: 'chromium', os: 'linux', fullPage: false, loadTime: 1000 },
-      };
-
-      const service = createVisualRegressionService(mockMemory, mockVibiumClient, undefined, { useBrowserCapture: false });
-      const result = await service.compareScreenshots(screenshot1, screenshot2);
-
-      expect(result.success).toBe(true);
-      if (result.success && result.value.diffPercentage > 0.5) {
-        expect(result.value.regions.length).toBeGreaterThan(0);
-        result.value.regions.forEach((region) => {
-          expect(region.x).toBeGreaterThanOrEqual(0);
-          expect(region.y).toBeGreaterThanOrEqual(0);
-          expect(region.width).toBeGreaterThan(0);
-          expect(region.height).toBeGreaterThan(0);
-          expect(['added', 'removed', 'modified']).toContain(region.changeType);
-          expect(['low', 'medium', 'high']).toContain(region.significance);
-        });
-      }
+      expect(result.success).toBe(false);
     });
   });
 

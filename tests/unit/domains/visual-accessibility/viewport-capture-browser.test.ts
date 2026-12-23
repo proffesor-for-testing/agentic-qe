@@ -611,7 +611,7 @@ describe('ViewportCaptureService with Browser Client Integration', () => {
   });
 
   describe('screenshot comparison', () => {
-    it('should compare two screenshots', async () => {
+    it('should not invent a similarity when the captured paths hold no image (#1696)', async () => {
       const service = new ViewportCaptureService(
         mockMemory,
         undefined,
@@ -631,10 +631,10 @@ describe('ViewportCaptureService with Browser Client Integration', () => {
           result2.value.screenshot.id
         );
 
-        expect(comparisonResult.success).toBe(true);
-        if (comparisonResult.success) {
-          expect(comparisonResult.value.similarity).toBeGreaterThanOrEqual(0);
-          expect(comparisonResult.value.similarity).toBeLessThanOrEqual(1);
+        // The mock client reports a path but writes no file: nothing to compare
+        expect(comparisonResult.success).toBe(false);
+        if (!comparisonResult.success) {
+          expect(comparisonResult.error.message).toMatch(/not measured/i);
         }
       }
     });

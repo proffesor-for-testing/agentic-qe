@@ -5,6 +5,9 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { ok, err } from '../../../../src/shared/types/index.js';
 import { FilePath } from '../../../../src/shared/value-objects/index.js';
 import type { MemoryBackend } from '../../../../src/kernel/interfaces.js';
@@ -74,7 +77,7 @@ describe('viewport-capture', () => {
   });
 
   describe('captureAtViewport', () => {
-    it('should capture screenshot at viewport (simulated)', async () => {
+    it('should report not captured, not a simulated capture, without a browser backend (#1696)', async () => {
       const service = createViewportCaptureService(mockMemory, mockVibiumClient, { preferAgentBrowser: false });
       const viewport: Viewport = {
         width: 1280,
@@ -89,9 +92,8 @@ describe('viewport-capture', () => {
       expect(result.success).toBe(true);
       if (result.success) {
         expect(result.value.viewport).toEqual(viewport);
-        expect(result.value.screenshot.url).toBe('https://example.com');
-        expect(result.value.success).toBe(true);
-        expect(result.value.captureTimeMs).toBeGreaterThan(0);
+        expect(result.value.success).toBe(false);
+        expect(result.value.error).toMatch(/not captured/i);
       }
     });
 
@@ -146,7 +148,7 @@ describe('viewport-capture', () => {
       }
     });
 
-    it('should store screenshot in memory', async () => {
+    it('should store nothing when no screenshot was captured (#1696)', async () => {
       const service = createViewportCaptureService(mockMemory, mockVibiumClient, { preferAgentBrowser: false });
       const viewport: Viewport = {
         width: 1280,
@@ -158,7 +160,7 @@ describe('viewport-capture', () => {
 
       await service.captureAtViewport('https://example.com', viewport);
 
-      expect(mockMemory.set).toHaveBeenCalled();
+      expect(mockMemory.set).not.toHaveBeenCalled();
     });
   });
 
@@ -177,8 +179,9 @@ describe('viewport-capture', () => {
       expect(result.success).toBe(true);
       if (result.success) {
         expect(result.value.captures).toHaveLength(2);
-        expect(result.value.successCount).toBe(2);
-        expect(result.value.failedCount).toBe(0);
+        // #1696: no browser backend, so nothing was captured
+        expect(result.value.successCount).toBe(0);
+        expect(result.value.failedCount).toBe(2);
         expect(result.value.url).toBe('https://example.com');
       }
     });
@@ -195,7 +198,7 @@ describe('viewport-capture', () => {
 
       expect(result.success).toBe(true);
       if (result.success) {
-        expect(result.value.totalTimeMs).toBeGreaterThan(0);
+        expect(result.value.totalTimeMs).toBeGreaterThanOrEqual(0);
         expect(result.value.startedAt).toBeInstanceOf(Date);
         expect(result.value.completedAt).toBeInstanceOf(Date);
       }
@@ -369,7 +372,7 @@ describe('viewport-capture', () => {
   });
 
   describe('compareScreenshots', () => {
-    it('should compare two screenshots', async () => {
+    it('should not measure screenshots whose images do not exist (#1696)', async () => {
       const screenshot1: Screenshot = {
         id: 'screenshot-1',
         url: 'https://example.com',
@@ -395,13 +398,9 @@ describe('viewport-capture', () => {
       const service = createViewportCaptureService(mockMemory, mockVibiumClient, { preferAgentBrowser: false });
       const result = await service.compareScreenshots('screenshot-1', 'screenshot-2');
 
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(result.value.screenshot1Id).toBe('screenshot-1');
-        expect(result.value.screenshot2Id).toBe('screenshot-2');
-        expect(result.value.similarity).toBeGreaterThanOrEqual(0);
-        expect(result.value.similarity).toBeLessThanOrEqual(1);
-        expect(result.value.differencePercent).toBeGreaterThanOrEqual(0);
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error.message).toMatch(/not measured/i);
       }
     });
 
@@ -417,13 +416,16 @@ describe('viewport-capture', () => {
       }
     });
 
-    it('should use custom threshold', async () => {
+    it('should use custom threshold when comparing byte-identical images', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'aqe-vc-1696-'));
+      const imagePath = join(dir, 'shot.png');
+      writeFileSync(imagePath, 'png-bytes');
       const screenshot1: Screenshot = {
         id: 'screenshot-1',
         url: 'https://example.com',
         viewport: { width: 1280, height: 720, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
         timestamp: new Date(),
-        path: FilePath.create('/test/screenshot1.png'),
+        path: FilePath.create(imagePath),
         metadata: { browser: 'chromium', os: 'linux', fullPage: false, loadTime: 1000 },
       };
 
@@ -433,10 +435,13 @@ describe('viewport-capture', () => {
 
       const service = createViewportCaptureService(mockMemory, mockVibiumClient, { preferAgentBrowser: false });
       const result = await service.compareScreenshots('screenshot-1', 'screenshot-1', 0.05);
+      rmSync(dir, { recursive: true, force: true });
 
       expect(result.success).toBe(true);
       if (result.success) {
         expect(result.value.threshold).toBe(0.05);
+        expect(result.value.matches).toBe(true);
+        expect(result.value.differencePercent).toBe(0);
       }
     });
   });
