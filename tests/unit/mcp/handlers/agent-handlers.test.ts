@@ -237,22 +237,46 @@ describe('Agent Handlers', () => {
       expect(result.error).toBe('Fleet not initialized. Call fleet_init first.');
     });
 
-    it('should return fleet-wide agent metrics', async () => {
-      await handleAgentSpawn({ domain: 'test-generation' });
-      await handleAgentSpawn({ domain: 'test-execution' });
+    // #1681: metrics are reported only for an agent that exists.
+    async function spawnedAgentId(): Promise<string> {
+      const spawnResult = await handleAgentSpawn({ domain: 'test-generation' });
+      return spawnResult.data!.agentId;
+    }
 
+    it('should return a caller error when agentId is missing (#1681)', async () => {
       const result = await handleAgentMetrics({});
+
+      expect(result.success).toBe(false);
+      expect(result.error).toMatch(/agentId/);
+      expect(result.data).toBeUndefined();
+    });
+
+    it('should return Agent not found for an unknown agentId, like agent_status (#1681)', async () => {
+      const result = await handleAgentMetrics({ agentId: 'agent-does-not-exist' });
+      const status = await handleAgentStatus({ agentId: 'agent-does-not-exist' });
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('Agent not found: agent-does-not-exist');
+      expect(result.data).toBeUndefined();
+      expect(status.error).toBe(result.error);
+    });
+
+    it('should return fleet metrics for an existing agent', async () => {
+      await handleAgentSpawn({ domain: 'test-execution' });
+      const agentId = await spawnedAgentId();
+
+      const result = await handleAgentMetrics({ agentId });
 
       expect(result.success).toBe(true);
       expect(result.data).toBeDefined();
-      expect(result.data!.totalAgents).toBeGreaterThanOrEqual(0);
+      expect(result.data!.totalAgents).toBeGreaterThanOrEqual(1);
       expect(result.data!.activeAgents).toBeGreaterThanOrEqual(0);
       expect(result.data!.idleAgents).toBeGreaterThanOrEqual(0);
       expect(result.data!.utilization).toBeDefined();
     });
 
     it('should include task stats when metric is all', async () => {
-      const result = await handleAgentMetrics({ metric: 'all' });
+      const result = await handleAgentMetrics({ agentId: await spawnedAgentId(), metric: 'all' });
 
       expect(result.success).toBe(true);
       expect(result.data!.taskStats).toBeDefined();
@@ -262,14 +286,14 @@ describe('Agent Handlers', () => {
     });
 
     it('should include task stats when metric is tasks', async () => {
-      const result = await handleAgentMetrics({ metric: 'tasks' });
+      const result = await handleAgentMetrics({ agentId: await spawnedAgentId(), metric: 'tasks' });
 
       expect(result.success).toBe(true);
       expect(result.data!.taskStats).toBeDefined();
     });
 
     it('should include resource stats when metric is all', async () => {
-      const result = await handleAgentMetrics({ metric: 'all' });
+      const result = await handleAgentMetrics({ agentId: await spawnedAgentId(), metric: 'all' });
 
       expect(result.success).toBe(true);
       expect(result.data!.resourceStats).toBeDefined();
@@ -278,31 +302,29 @@ describe('Agent Handlers', () => {
     });
 
     it('should include resource stats when metric is cpu', async () => {
-      const result = await handleAgentMetrics({ metric: 'cpu' });
+      const result = await handleAgentMetrics({ agentId: await spawnedAgentId(), metric: 'cpu' });
 
       expect(result.success).toBe(true);
       expect(result.data!.resourceStats).toBeDefined();
     });
 
     it('should include resource stats when metric is memory', async () => {
-      const result = await handleAgentMetrics({ metric: 'memory' });
+      const result = await handleAgentMetrics({ agentId: await spawnedAgentId(), metric: 'memory' });
 
       expect(result.success).toBe(true);
       expect(result.data!.resourceStats).toBeDefined();
     });
 
-    it('should accept optional agentId parameter', async () => {
-      const spawnResult = await handleAgentSpawn({ domain: 'test-generation' });
-      const result = await handleAgentMetrics({
-        agentId: spawnResult.data!.agentId,
-      });
+    it('should echo the agentId of an existing agent', async () => {
+      const agentId = await spawnedAgentId();
+      const result = await handleAgentMetrics({ agentId });
 
       expect(result.success).toBe(true);
-      expect(result.data!.agentId).toBe(spawnResult.data!.agentId);
+      expect(result.data!.agentId).toBe(agentId);
     });
 
     it('should return all metrics by default (no metric specified)', async () => {
-      const result = await handleAgentMetrics({});
+      const result = await handleAgentMetrics({ agentId: await spawnedAgentId() });
 
       expect(result.success).toBe(true);
       expect(result.data!.taskStats).toBeDefined();

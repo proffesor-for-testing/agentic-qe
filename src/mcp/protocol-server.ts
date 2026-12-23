@@ -1429,12 +1429,13 @@ export class MCPProtocolServer {
     this.registerTool({
       definition: {
         name: 'memory_share',
-        description: 'Share knowledge from one agent to others within a domain. Example: memory_share({ sourceAgentId: "a1", targetAgentIds: ["a2","a3"], knowledgeDomain: "patterns" })',
+        description: 'Share knowledge from one agent to others within a domain. Example: memory_share({ sourceAgentId: "a1", targetAgentIds: ["a2","a3"], knowledgeDomain: "patterns", knowledgeContent: { pattern: "retry flaky network calls" } })',
         category: 'memory',
         parameters: [
           { name: 'sourceAgentId', type: 'string', description: 'Source agent ID', required: true },
           { name: 'targetAgentIds', type: 'array', description: 'Target agent IDs', required: true, items: { type: 'string' } },
           { name: 'knowledgeDomain', type: 'string', description: 'Knowledge domain', required: true },
+          { name: 'knowledgeContent', type: 'object', description: 'Knowledge to share (non-empty object); without it nothing is shared', required: true },
         ],
       },
       handler: (params) => handleMemoryShare(params as unknown as Parameters<typeof handleMemoryShare>[0]),

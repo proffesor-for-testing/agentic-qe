@@ -27,20 +27,12 @@
       },
       "compare": "exact",
       "response": {
-        "outcome": "success",
+        "outcome": "tool-error",
         "payload": {
-          "success": true,
+          "success": false,
+          "error": "Invalid validate-requirements payload: requirementsPath cannot be read: docs/missing.md (not-found). Pass regular files or directories inside the project.",
           "data": {
-            "taskId": "<id>",
-            "status": "completed",
-            "requirementsAnalyzed": 0,
-            "testable": 0,
-            "coverage": 0,
-            "bddScenarios": [],
-            "duration": "<duration>",
-            "savedFiles": "<ignored>",
-            "resultsSaved": true,
-            "resultsNote": "Saved 1 result file(s) under .agentic-qe/results/; see savedFiles. Pass saveResults: false to skip."
+            "callerError": true
           }
         }
       }

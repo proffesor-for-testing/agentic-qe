@@ -41,9 +41,9 @@ describe.each(['memory', 'sqlite'] as const)('knowledge sharing collision resist
     expect(result.success).toBe(true);
   }
   async function findings() {
-    const keys = await memory.search('shared:*', 100, { namespace: 'agent-knowledge' });
-    const values = await Promise.all(keys.map((key) => memory.get<{ content: { finding: number } }>(
-      kind === 'memory' ? key.slice('agent-knowledge:'.length) : key, { namespace: 'agent-knowledge' })));
+    // #1681: shares are stored as `agent-knowledge:<key>`, like memory_store.
+    const keys = await memory.search('agent-knowledge:shared:*', 100);
+    const values = await Promise.all(keys.map((key) => memory.get<{ content: { finding: number } }>(key)));
     return values.map((value) => value!.content.finding).sort((a, b) => a - b);
   }
   it('retains two different findings admitted in the same millisecond', async () => {

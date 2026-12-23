@@ -38,6 +38,8 @@ export interface TestScheduleResult {
     failed: number;
     passRate: number;
     durationMs: number;
+    /** #1681: why this phase could not run; its counts were not measured. */
+    error?: string;
   }>;
   gitAware: {
     enabled: boolean;
@@ -117,6 +119,18 @@ export class TestScheduleTool extends MCPToolBase<TestScheduleParams, TestSchedu
         runAllTests: params.useGitAware === false,
       });
 
+      // #1681: a phase that could not run (runner missing, no report) is not
+      // a measured run of zero tests. When no phase ran, nothing was measured.
+      const notRun = result.phaseResults.filter(pr => pr.error !== undefined);
+      if (result.phaseResults.length === 0 || notRun.length === result.phaseResults.length) {
+        return {
+          success: false,
+          error: notRun.length > 0
+            ? `No test phase could run: ${notRun.map(pr => `${pr.phaseName}: ${pr.error}`).join('; ')}`
+            : 'No test phase was scheduled, so no tests ran.',
+        };
+      }
+
       const totalTests = result.phaseResults.reduce((sum, pr) => sum + pr.totalTests, 0);
       const totalPassed = result.phaseResults.reduce((sum, pr) => sum + pr.passed, 0);
       const totalFailed = result.phaseResults.reduce((sum, pr) => sum + pr.failed, 0);
@@ -133,6 +147,7 @@ export class TestScheduleTool extends MCPToolBase<TestScheduleParams, TestSchedu
             failed: pr.failed,
             passRate: pr.passRate,
             durationMs: pr.durationMs,
+            ...(pr.error !== undefined ? { error: pr.error } : {}),
           })),
           gitAware: {
             enabled: !result.ranAllTests,
@@ -144,7 +159,8 @@ export class TestScheduleTool extends MCPToolBase<TestScheduleParams, TestSchedu
           },
           totalDuration: result.totalDurationMs,
           ranAllTests: result.ranAllTests,
-          summary: `Executed ${result.phaseResults.length} phases, ${totalTests} tests (${totalPassed} passed, ${totalFailed} failed) in ${result.totalDurationMs}ms`,
+          summary: `Executed ${result.phaseResults.length - notRun.length} phases, ${totalTests} tests (${totalPassed} passed, ${totalFailed} failed) in ${result.totalDurationMs}ms` +
+            (notRun.length > 0 ? `; ${notRun.length} phase(s) could not run: ${notRun.map(pr => pr.phaseName).join(', ')}` : ''),
         },
       };
     } catch (error) {

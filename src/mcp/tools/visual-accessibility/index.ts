@@ -20,6 +20,7 @@ import type {
   AuditOutcome, AuditRuleProfile, AuditScanEvidence,
 } from '../../../domains/visual-accessibility/interfaces';
 import { isCallerInputError, toErrorMessage } from '../../../shared/error-utils.js';
+import { existsSync } from 'node:fs';
 
 // ============================================================================
 // Visual Compare Types
@@ -53,9 +54,14 @@ export interface VisualCompareResult {
 export interface VisualComparison {
   url: string;
   viewport: Viewport;
-  status: 'passed' | 'failed' | 'new';
+  /** 'not-measured' (#1681): no screenshot was captured, so nothing was compared and no baseline was recorded. */
+  status: 'passed' | 'failed' | 'new' | 'not-measured';
+  /** 0-100 when measured; -1 when not measured (#1681). */
   diffPercentage: number;
   diffPixels: number;
+  /** False when no screenshot image was captured (#1681). */
+  measured?: boolean;
+  notMeasuredReason?: string;
   screenshotPath?: string;
   diffImagePath?: string;
   baselinePath?: string;
@@ -76,6 +82,9 @@ export interface VisualSummary {
   passed: number;
   failed: number;
   new: number;
+  /** Comparisons with no captured screenshot (#1681); not counted as passed, failed or new. */
+  notMeasured: number;
+  /** Mean over measured comparisons; -1 when none was measured (#1681). */
   avgDiffPercentage: number;
 }
 
@@ -263,13 +272,21 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
             fullPage,
           });
 
-          if (!captureResult.success) {
+          // #1681: only a screenshot image that exists is evidence. A failed
+          // capture, or one that recorded metadata without an image, is not
+          // measured: nothing is compared and no baseline is recorded.
+          const notMeasuredReason = captureResult.success
+            ? screenshotNotCapturedReason(captureResult.value.path.value)
+            : `Screenshot capture failed: ${captureResult.error.message}`;
+          if (notMeasuredReason || !captureResult.success) {
             comparisons.push({
               url,
               viewport,
-              status: 'failed',
-              diffPercentage: 100,
+              status: 'not-measured',
+              diffPercentage: -1,
               diffPixels: 0,
+              measured: false,
+              notMeasuredReason: notMeasuredReason ?? 'Screenshot capture failed',
             });
             continue;
           }
@@ -332,15 +349,17 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
         }
       }
 
+      const measured = comparisons.filter((c) => c.status !== 'not-measured');
       const summary: VisualSummary = {
         total: comparisons.length,
         passed: comparisons.filter((c) => c.status === 'passed').length,
         failed: comparisons.filter((c) => c.status === 'failed').length,
         new: comparisons.filter((c) => c.status === 'new').length,
+        notMeasured: comparisons.length - measured.length,
         avgDiffPercentage:
-          comparisons.length > 0
-            ? comparisons.reduce((sum, c) => sum + c.diffPercentage, 0) / comparisons.length
-            : 0,
+          measured.length > 0
+            ? measured.reduce((sum, c) => sum + c.diffPercentage, 0) / measured.length
+            : -1,
       };
 
       this.emitStream(context, {
@@ -779,8 +798,26 @@ function withExtraChecks(scan: AuditScanEvidence, contrast: boolean, keyboard: b
   };
 }
 
+/**
+ * #1681: why a capture is not evidence, or null when its image exists.
+ * VisualTesterService.captureScreenshot records metadata and a path; it does
+ * not drive a browser, so the image file is the proof that a capture ran.
+ */
+function screenshotNotCapturedReason(screenshotPath: string): string | null {
+  if (existsSync(screenshotPath)) return null;
+  return 'No screenshot image was captured (no browser capture backend produced ' +
+    `${screenshotPath}); nothing was compared and no baseline was recorded.`;
+}
+
 function generateVisualRecommendations(comparisons: VisualComparison[], summary: VisualSummary): string[] {
   const recs: string[] = [];
+
+  if (summary.notMeasured > 0) {
+    recs.push(`${summary.notMeasured} comparison(s) not measured: no screenshot was captured. Capture screenshots with a browser before comparing.`);
+  }
+  if (summary.total > 0 && summary.notMeasured === summary.total) {
+    return recs;
+  }
 
   if (summary.failed > 0) {
     recs.push(`Review ${summary.failed} failed comparisons for intentional vs unintentional changes`);

@@ -310,7 +310,13 @@ export function createTestCommand(
               console.log(`\n  ${data.summary}`);
             }
           } else {
-            console.log(chalk.red(`Failed: ${result.error || 'Unknown error'}`));
+            // #1681: a schedule where no phase ran is a failure in every format.
+            if (format === 'json') {
+              writeOutput(toJSON({ success: false, error: result.error || 'Unknown error' }), options.output);
+            } else {
+              console.log(chalk.red(`Failed: ${result.error || 'Unknown error'}`));
+            }
+            await cleanupAndExit(1);
           }
 
         } else if (action === 'load') {

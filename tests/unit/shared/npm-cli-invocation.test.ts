@@ -38,6 +38,8 @@ describe('npmCliInvocation (#872)', () => {
   });
 });
 
+// #1681: npx is used only as an explicit vitestPath launcher; the default
+// resolves the project's installed vitest and never downloads one.
 describe('VitestPhaseExecutor npx spawn on Windows (#872)', () => {
   const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!;
   const realExecPath = process.execPath;
@@ -73,7 +75,7 @@ describe('VitestPhaseExecutor npx spawn on Windows (#872)', () => {
     const npxCli = simulateWindows(true);
     seam.spawn.mockImplementation(fakeChild);
 
-    const ready = await new VitestPhaseExecutor().isReady();
+    const ready = await new VitestPhaseExecutor({ vitestPath: 'npx' }).isReady();
 
     expect(ready).toBe(true);
     const [cmd, args, opts] = seam.spawn.mock.calls[0];
@@ -85,7 +87,7 @@ describe('VitestPhaseExecutor npx spawn on Windows (#872)', () => {
   it('should_failClearly_withoutSpawning_when_npxCliIsMissing', async () => {
     simulateWindows(false);
 
-    const ready = await new VitestPhaseExecutor().isReady();
+    const ready = await new VitestPhaseExecutor({ vitestPath: 'npx' }).isReady();
 
     expect(ready).toBe(false);
     expect(seam.spawn).not.toHaveBeenCalled();
