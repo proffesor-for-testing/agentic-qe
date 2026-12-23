@@ -66,7 +66,7 @@ describe('#1598 VitestPhaseExecutor.execute returns an error result when parsing
     vi.spyOn(internals, 'parseResult' as never).mockRejectedValue(new Error('bad json') as never);
     const phase = { id: 'unit', name: 'Unit', testTypes: [], testPatterns: [], thresholds: {} } as unknown as TestPhase;
 
-    const result = await exec.execute(phase, []);
+    const result = await exec.execute(phase, ['a.test.ts']);
 
     expect(result).toMatchObject({ phaseId: 'unit', success: false, error: 'bad json' });
   });
