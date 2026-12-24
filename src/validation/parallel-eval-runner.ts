@@ -46,9 +46,6 @@ const DEFAULT_MAX_WORKERS = 5;
 /** Default number of test cases per worker batch */
 const DEFAULT_BATCH_SIZE = 4;
 
-/** Default timeout per test case in milliseconds (30 seconds) */
-const DEFAULT_TEST_TIMEOUT_MS = 30000;
-
 /** Default directory containing skill eval suites */
 const DEFAULT_SKILLS_DIR = '.claude/skills';
 
@@ -120,8 +117,11 @@ export interface ParallelEvalConfig {
   /** Whether to retry failed tests once */
   retryFailedTests: boolean;
 
-  /** Timeout per test case in milliseconds */
-  timeout: number;
+  /**
+   * Timeout per test case in milliseconds. Leave unset to let the provider's
+   * own default (and its env override, e.g. AQE_CODEX_TIMEOUT_MS) apply.
+   */
+  timeout?: number;
 
   /** Directory containing skill eval suites */
   skillsDir: string;
@@ -140,7 +140,6 @@ export const DEFAULT_PARALLEL_EVAL_CONFIG: ParallelEvalConfig = {
   maxWorkers: DEFAULT_MAX_WORKERS,
   batchSize: DEFAULT_BATCH_SIZE,
   retryFailedTests: true,
-  timeout: DEFAULT_TEST_TIMEOUT_MS,
   skillsDir: DEFAULT_SKILLS_DIR,
   progressIntervalMs: DEFAULT_PROGRESS_INTERVAL_MS,
   maxSkillPromptChars: DEFAULT_SKILL_PROMPT_MAX_CHARS,
@@ -551,9 +550,13 @@ class EvalWorker {
     // Execute via LLM
     let response: Awaited<ReturnType<LLMExecutor['execute']>>;
     try {
-      response = await this.executor.execute(prompt, task.model, {
-        timeout: this.config.timeout,
-      });
+      // Only pass a per-case timeout when one was configured, so the
+      // provider's own default deadline applies otherwise.
+      response = await this.executor.execute(
+        prompt,
+        task.model,
+        this.config.timeout !== undefined ? { timeout: this.config.timeout } : undefined
+      );
     } catch (error) {
       this.emitTrial({
         task, trialIndex, prompt, startedAt: new Date(startTime),
@@ -820,9 +823,6 @@ export class ParallelEvalRunner {
     // Partition tasks into batches
     const batches = this.partitionTestCases(tasks, this.config.batchSize);
 
-    // Track sequential estimate
-    const sequentialEstimate = tasks.length * (this.config.timeout / 2);
-
     // Execute batches in parallel across workers
     const allResults: TestCaseResult[] = [];
     const batchPromises: Promise<TestCaseResult[]>[] = [];
@@ -870,9 +870,11 @@ export class ParallelEvalRunner {
           allResults.length
         : 0;
 
-    // Calculate parallel speedup
+    // Parallel speedup: measured per-case time (what a sequential run would
+    // have taken) over the wall-clock time of this run.
+    const sequentialMs = allResults.reduce((sum, r) => sum + (r.executionTimeMs ?? 0), 0);
     const parallelSpeedup =
-      totalDurationMs > 0 ? sequentialEstimate / totalDurationMs : 1;
+      totalDurationMs > 0 && sequentialMs > 0 ? sequentialMs / totalDurationMs : 1;
 
     // Determine if suite passed
     const passed =

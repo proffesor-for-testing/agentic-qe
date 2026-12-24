@@ -101,7 +101,8 @@ describe('VitestPhaseExecutor npx spawn on Windows (#872)', () => {
       const vitestPath = join('C:\\proj\\node_modules\\vitest', entry);
 
       const result = await new VitestPhaseExecutor({ vitestPath, cwd: tmp })
-        .execute({ id: 'p', name: 'p', testPatterns: [], timeoutMs: 5000 } as never);
+        // #1694: an explicit file list; empty phase patterns now run nothing.
+        .execute({ id: 'p', name: 'p', testPatterns: [], timeoutMs: 5000 } as never, ['a.test.ts']);
 
       const [cmd, args, opts] = seam.spawn.mock.calls[0];
       expect(cmd).toBe(process.execPath);

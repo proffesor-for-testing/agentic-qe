@@ -25,9 +25,11 @@ const child = spawn(process.execPath, ['-e',
 fs.appendFileSync('pids.jsonl', JSON.stringify({ parent: process.pid, child: child.pid }) + '\\n');
 setInterval(() => {}, 1000);
 `);
+  // #1694: phase patterns are globs resolved to files before the runner starts.
+  writeFileSync(path.join(root, 'fixture.test.ts'), '');
   const executor = new VitestPhaseExecutor({ cwd: root, vitestPath: process.execPath, terminationGraceMs: 100 });
   const phase: TestPhase = {
-    id: 'abort-fixture', name: 'Abort fixture', testTypes: ['unit'], testPatterns: ['fixture'],
+    id: 'abort-fixture', name: 'Abort fixture', testTypes: ['unit'], testPatterns: ['*.test.ts'],
     thresholds: { minPassRate: 1, maxFlakyRatio: 0, minCoverage: 0 },
     parallelism: 0, timeoutMs: 5000, failFast: false,
   };

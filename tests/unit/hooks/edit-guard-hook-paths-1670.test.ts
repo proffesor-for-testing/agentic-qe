@@ -86,6 +86,7 @@ function antigravityEvent(tool: Tool, file: string): Capture['payload'] {
     .map((line) => JSON.parse(line.split('<workspace>').join(project)) as Capture)
     .find((c) => c.hookArgvEvent === 'PreToolUse' && c.payload.toolCall.name === tool);
   if (!found) throw new Error(`no PreToolUse ${tool} capture`);
+  found.payload.artifactDirectoryPath = join(project, '.artifacts');
   found.payload.toolCall.args.Path = at(file);
   return found.payload;
 }
@@ -115,6 +116,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   rmSync(recordFile, { force: true });
+  rmSync(join(project, '.artifacts'), { recursive: true, force: true });
 });
 
 afterAll(() => {

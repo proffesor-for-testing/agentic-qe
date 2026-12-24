@@ -264,6 +264,21 @@ function generateJsonConfig(platform: PlatformDefinition, dbFree: boolean): stri
     return JSON.stringify(config, null, 2) + '\n';
   }
 
+  if (platform.id === 'antigravity') {
+    // Antigravity launches plugin-bundled stdio MCP servers with cwd set to
+    // PLUGIN_ROOT (.agents/plugins/agentic-qe). Resolve cwd back to the
+    // workspace root so relative paths and process.cwd() match the project.
+    const config = {
+      [platform.configKey]: {
+        'agentic-qe': {
+          ...serverEntry,
+          cwd: '${PLUGIN_ROOT}/../../..',
+        },
+      },
+    };
+    return JSON.stringify(config, null, 2) + '\n';
+  }
+
   const config = {
     [platform.configKey]: {
       'agentic-qe': serverEntry,

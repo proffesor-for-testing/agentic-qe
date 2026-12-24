@@ -189,7 +189,10 @@ export {
   AntigravityInstaller,
   createAntigravityInstaller,
   detectAntigravityWorkspace,
+  withAntigravityAgentModel,
   ANTIGRAVITY_DETECTION_MARKERS,
   ANTIGRAVITY_PLUGIN_DIR,
+  ANTIGRAVITY_CORE_AGENTS,
+  ANTIGRAVITY_CORE_SKILLS,
 } from './antigravity-installer.js';
 
