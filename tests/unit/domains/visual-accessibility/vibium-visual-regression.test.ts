@@ -6,6 +6,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tinyPng } from './image-fixtures';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ok, err } from '../../../../src/shared/types/index.js';
@@ -26,6 +27,10 @@ import {
   type VisualRegressionResult,
   type BaselineMetadata,
 } from '../../../../src/domains/visual-accessibility/services/visual-regression.js';
+
+/** A 1x1 PNG whose colour comes from `label`, so different labels differ in bytes. */
+const pngFor = (label: string): Buffer =>
+  tinyPng(label.charCodeAt(0) || 0, label.charCodeAt(1) || 0, label.charCodeAt(2) || 0);
 
 describe('visual-regression', () => {
   let mockMemory: MemoryBackend;
@@ -82,14 +87,15 @@ describe('visual-regression', () => {
     });
   });
 
-  /** #1696: real image files, so only measured comparisons pass or fail. */
+  /** #1696: real (valid PNG, #1713) image files, so only measured comparisons pass or fail. */
   let imageDir: string;
   beforeEach(() => { imageDir = mkdtempSync(join(tmpdir(), 'aqe-vr-1696-')); });
   afterEach(() => { rmSync(imageDir, { recursive: true, force: true }); });
 
   function shotOnDisk(id: string, bytes: string | null, url = 'https://example.com'): Screenshot {
     const path = join(imageDir, `${id}.png`);
-    if (bytes !== null) writeFileSync(path, bytes);
+    // #1713: each label is a distinct valid PNG; equal labels give equal bytes
+    if (bytes !== null) writeFileSync(path, pngFor(bytes));
     return {
       id, url,
       viewport: { width: 1280, height: 720, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
@@ -270,7 +276,7 @@ describe('visual-regression', () => {
           url: 'https://example.com',
           viewport: { width: 1280, height: 720, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
           timestamp: new Date(),
-          path: FilePath.create('/test/screenshot.png'),
+          path: shotOnDisk('screenshot-1', 'png').path,
           metadata: { browser: 'chromium', os: 'linux', fullPage: false, loadTime: 1000 },
         };
 
@@ -292,7 +298,7 @@ describe('visual-regression', () => {
           url: 'https://example.com',
           viewport: { width: 1280, height: 720, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
           timestamp: new Date(),
-          path: FilePath.create('/test/screenshot.png'),
+          path: shotOnDisk('screenshot-1', 'png').path,
           metadata: { browser: 'chromium', os: 'linux', fullPage: false, loadTime: 1000 },
         };
 
@@ -303,6 +309,24 @@ describe('visual-regression', () => {
         if (result.success) {
           expect(result.value.approvedBy).toBe('qa-team');
         }
+      });
+
+      it.each([
+        ['an empty file', ''],
+        ['text named .png', 'not an image'],
+      ])('should refuse %s and store nothing (#1713)', async (_name, bytes) => {
+        const shot = shotOnDisk('screenshot-bad', null);
+        writeFileSync(shot.path.value, bytes);
+
+        const service = createVisualRegressionService(mockMemory, mockVibiumClient, undefined, { useBrowserCapture: false });
+        const result = await service.setBaseline(shot, 'Initial baseline');
+
+        expect(result.success).toBe(false);
+        if (!result.success) {
+          expect(result.error.name).toBe('ScreenshotNotCapturedError');
+          expect(result.error.message).toMatch(/Baseline not recorded: .*not a valid image/);
+        }
+        expect(mockMemory.set).not.toHaveBeenCalled();
       });
     });
 
@@ -369,7 +393,7 @@ describe('visual-regression', () => {
           url: 'https://example.com',
           viewport: { width: 1280, height: 720, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
           timestamp: new Date(),
-          path: FilePath.create('/test/screenshot-new.png'),
+          path: shotOnDisk('screenshot-new', 'new').path,
           metadata: { browser: 'chromium', os: 'linux', fullPage: false, loadTime: 1000 },
         };
 
@@ -384,6 +408,28 @@ describe('visual-regression', () => {
           expect(result.value.version).toBe(2);
           expect(result.value.reason).toBe('Updated design');
         }
+      });
+
+      it('should keep the existing baseline when the new image is truncated (#1713)', async () => {
+        const existingBaseline: BaselineMetadata = {
+          id: 'baseline-1',
+          url: 'https://example.com',
+          viewport: { width: 1280, height: 720, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
+          createdAt: new Date('2024-01-01'),
+          updatedAt: new Date('2024-01-01'),
+          screenshotId: 'screenshot-old',
+          version: 1,
+        };
+        (mockMemory.get as ReturnType<typeof vi.fn>).mockResolvedValue(existingBaseline);
+        const truncated = shotOnDisk('screenshot-new', null);
+        writeFileSync(truncated.path.value, tinyPng().subarray(0, 30));
+
+        const service = createVisualRegressionService(mockMemory, mockVibiumClient, undefined, { useBrowserCapture: false });
+        const result = await service.updateBaseline('baseline-1', truncated, 'Updated design');
+
+        expect(result.success).toBe(false);
+        if (!result.success) expect(result.error.message).toMatch(/Baseline baseline-1 kept: .*PNG is truncated/);
+        expect(mockMemory.set).not.toHaveBeenCalled();
       });
 
       it('should return error for non-existent baseline', async () => {

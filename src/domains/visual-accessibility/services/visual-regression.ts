@@ -46,6 +46,7 @@ import { toError } from '../../../shared/error-utils.js';
 import {
   ScreenshotNotCapturedError,
   compareCapturedImages,
+  imageEvidenceReason,
   visualReportStatus,
 } from './visual-capture-evidence.js';
 import {
@@ -560,7 +561,10 @@ export class VisualRegressionService implements IVisualRegressionService {
   }
 
   /**
-   * Set a screenshot as a new baseline
+   * Set a screenshot as a new baseline.
+   *
+   * #1713: only a valid PNG/JPEG image becomes a baseline; an invalid capture
+   * is refused before anything is stored, so the existing baseline is kept.
    */
   async setBaseline(
     screenshot: Screenshot,
@@ -568,6 +572,11 @@ export class VisualRegressionService implements IVisualRegressionService {
     approvedBy?: string
   ): Promise<Result<BaselineMetadata, Error>> {
     try {
+      const invalidReason = await imageEvidenceReason(screenshot.path?.value, `Screenshot ${screenshot.id}`);
+      if (invalidReason) {
+        return err(new ScreenshotNotCapturedError(`Baseline not recorded: ${invalidReason}.`));
+      }
+
       const key = this.getBaselineKey(screenshot.url, screenshot.viewport);
       const now = new Date();
 
@@ -628,6 +637,12 @@ export class VisualRegressionService implements IVisualRegressionService {
 
       if (!existing) {
         return err(new Error(`Baseline not found: ${baselineId}`));
+      }
+
+      // #1713: an invalid image never replaces the existing baseline
+      const invalidReason = await imageEvidenceReason(screenshot.path?.value, `Screenshot ${screenshot.id}`);
+      if (invalidReason) {
+        return err(new ScreenshotNotCapturedError(`Baseline ${baselineId} kept: ${invalidReason}.`));
       }
 
       const now = new Date();
@@ -858,6 +873,8 @@ export class VisualRegressionService implements IVisualRegressionService {
     const screenshotId = uuidv4();
 
     try {
+      // #1713: keep why each backend failed, so an invalid image is reported
+      const backendFailures: string[] = [];
       if (this.config.useBrowserCapture) {
         // First, try agent-browser if available
         const browserClient = await this.getBrowserClient();
@@ -871,6 +888,7 @@ export class VisualRegressionService implements IVisualRegressionService {
           if (clientCapture.success) {
             return clientCapture;
           }
+          backendFailures.push(`agent-browser: ${clientCapture.error.message}`);
           logger.warn(`Browser client capture failed, trying Vibium`);
         }
 
@@ -880,16 +898,18 @@ export class VisualRegressionService implements IVisualRegressionService {
           if (browserCapture.success) {
             return browserCapture;
           }
-          // Fall through to metadata-only capture
+          backendFailures.push(`Vibium: ${browserCapture.error.message}`);
         }
       }
 
       // #1696: no metadata-only "capture"; without an image nothing was captured
       return err(new ScreenshotNotCapturedError(
         `Screenshot not captured for ${url} at ${viewport.width}x${viewport.height}: ` +
-        (this.config.useBrowserCapture
-          ? 'no browser capture backend (agent-browser or Vibium) produced an image.'
-          : 'browser capture is disabled (useBrowserCapture: false).')
+        (!this.config.useBrowserCapture
+          ? 'browser capture is disabled (useBrowserCapture: false).'
+          : backendFailures.length > 0
+            ? `no browser capture backend produced a valid image (${backendFailures.join('; ')}).`
+            : 'no browser capture backend (agent-browser or Vibium) produced an image.')
       ));
     } catch (error) {
       return err(toError(error));
@@ -956,6 +976,10 @@ export class VisualRegressionService implements IVisualRegressionService {
           if (!screenshotResult.success) {
             throw new Error(`Screenshot capture failed: ${screenshotResult.error?.message ?? 'Unknown error'}`);
           }
+
+          // #1713: the client reporting success is not an image; check the file
+          const invalidCapture = await imageEvidenceReason(path, 'Screenshot');
+          if (invalidCapture) throw new ScreenshotNotCapturedError(`Screenshot not captured: ${invalidCapture}`);
 
           const timestamp = new Date();
 
@@ -1060,6 +1084,10 @@ export class VisualRegressionService implements IVisualRegressionService {
         if (!screenshotResult.success) {
           throw screenshotResult.error;
         }
+
+        // #1713: the client reporting success is not an image; check the file
+        const invalidCapture = await imageEvidenceReason(path, 'Screenshot');
+        if (invalidCapture) throw new ScreenshotNotCapturedError(`Screenshot not captured: ${invalidCapture}`);
 
         const result = screenshotResult.value;
         const timestamp = new Date();

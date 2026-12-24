@@ -10,10 +10,15 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { tinyPng } from './image-fixtures';
 import { VisualTesterService, VisualTesterConfig } from '../../../../src/domains/visual-accessibility/services/visual-tester';
 import { FilePath } from '../../../../src/shared/value-objects';
 import { MemoryBackend, StoreOptions, VectorSearchResult } from '../../../../src/kernel/interfaces';
 import { Screenshot, Viewport } from '../../../../src/domains/visual-accessibility/interfaces';
+
+/** A 1x1 PNG whose colour comes from `label`, so different labels differ in bytes. */
+const pngFor = (label: string): Buffer =>
+  tinyPng(label.charCodeAt(0) || 0, label.charCodeAt(1) || 0, label.charCodeAt(2) || 0);
 
 /**
  * Mock MemoryBackend implementation for testing
@@ -85,7 +90,8 @@ describe('VisualTesterService', () => {
   /** A screenshot record whose image is (or is not) on disk. */
   function screenshot(id: string, bytes: string | null, viewport: Viewport = defaultViewport): Screenshot {
     const path = join(imageDir, `${id}.png`);
-    if (bytes !== null) writeFileSync(path, bytes);
+    // #1713: each label is a distinct valid PNG; equal labels give equal bytes
+    if (bytes !== null) writeFileSync(path, pngFor(bytes));
     return {
       id,
       url: 'https://example.com',
@@ -246,13 +252,46 @@ describe('VisualTesterService', () => {
       if (!result.success) expect(result.error.message).toMatch(/Screenshot current image .* does not exist/);
     });
 
-    it('should not measure when the baseline image does not exist', async () => {
-      await service.setBaseline(screenshot('base', null));
+    it('should not measure when the baseline image no longer exists', async () => {
+      const base = screenshot('base', 'bytes');
+      expect((await service.setBaseline(base)).success).toBe(true);
+      rmSync(base.path.value);
 
       const result = await service.compare(screenshot('current', 'bytes'), 'base');
 
       expect(result.success).toBe(false);
       if (!result.success) expect(result.error.message).toMatch(/Baseline base image .* does not exist/);
+    });
+  });
+
+  describe('setBaseline (#1713: only valid images become baselines)', () => {
+    it.each([
+      ['a missing file', null, /does not exist/],
+      ['an empty file', '', /image file is empty/],
+      ['text named .png', 'TEXT', /not a PNG or JPEG/],
+    ] as const)('refuses %s and stores nothing', async (_name, bytes, reason) => {
+      const shot = screenshot('bad', null);
+      if (bytes !== null) writeFileSync(shot.path.value, bytes);
+
+      const result = await service.setBaseline(shot);
+
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error.name).toBe('ScreenshotNotCapturedError');
+        expect(result.error.message).toMatch(reason);
+      }
+      expect(await service.getBaseline(shot.url, shot.viewport)).toBeNull();
+    });
+
+    it('keeps an existing baseline when a truncated image is offered in its place', async () => {
+      await service.setBaseline(screenshot('good', 'good'));
+      const truncated = screenshot('truncated', null);
+      writeFileSync(truncated.path.value, pngFor('new').subarray(0, 40));
+
+      const result = await service.setBaseline(truncated);
+
+      expect(result.success).toBe(false);
+      expect((await service.getBaseline(truncated.url, truncated.viewport))?.id).toBe('good');
     });
   });
 
