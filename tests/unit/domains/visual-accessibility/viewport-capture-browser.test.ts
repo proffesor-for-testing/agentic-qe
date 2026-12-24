@@ -20,6 +20,7 @@ import type {
   BrowserError,
 } from '../../../../src/integrations/browser';
 import { ok, err } from '../../../../src/shared/types';
+import { tinyPng } from './image-fixtures';
 
 /**
  * Mock MemoryBackend implementation for testing
@@ -100,7 +101,7 @@ function createMockAgentBrowserClient(): IAgentBrowserClient {
 
   // Create screenshot results with different viewport dimensions
   const createScreenshotResult = (width: number, height: number): BrowserScreenshotResult => ({
-    base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ',
+    base64: tinyPng().toString('base64'), // #1713: a complete PNG, not a truncated header
     format: 'png',
     dimensions: { width, height },
   });
@@ -611,19 +612,19 @@ describe('ViewportCaptureService with Browser Client Integration', () => {
   });
 
   describe('screenshot comparison', () => {
-    it('should not invent a similarity when the captured paths hold no image (#1696)', async () => {
+    it('should match two captures that hold the same valid image (#1713)', async () => {
       const service = new ViewportCaptureService(
         mockMemory,
         undefined,
         { browserClient: mockBrowserClient }
       );
 
-      // First, capture two screenshots
+      // The mock client returns the same valid PNG each time; it is written to disk
       const result1 = await service.captureAtViewport('https://example.com', { width: 1920, height: 1080 });
       const result2 = await service.captureAtViewport('https://example.com', { width: 1920, height: 1080 });
 
-      expect(result1.success).toBe(true);
-      expect(result2.success).toBe(true);
+      expect(result1.success && result1.value.success).toBe(true);
+      expect(result2.success && result2.value.success).toBe(true);
 
       if (result1.success && result2.success) {
         const comparisonResult = await service.compareScreenshots(
@@ -631,12 +632,31 @@ describe('ViewportCaptureService with Browser Client Integration', () => {
           result2.value.screenshot.id
         );
 
-        // The mock client reports a path but writes no file: nothing to compare
-        expect(comparisonResult.success).toBe(false);
-        if (!comparisonResult.success) {
-          expect(comparisonResult.error.message).toMatch(/not measured/i);
-        }
+        expect(comparisonResult.success && comparisonResult.value).toMatchObject({ matches: true, differencePercent: 0 });
       }
+    });
+
+    it('should not capture, store or compare a truncated PNG from the client (#1713)', async () => {
+      (mockBrowserClient.screenshot as Mock).mockResolvedValue(ok({
+        base64: tinyPng().subarray(0, 20).toString('base64'),
+        format: 'png',
+        dimensions: { width: 1920, height: 1080 },
+      }));
+      const service = new ViewportCaptureService(
+        mockMemory,
+        undefined,
+        { browserClient: mockBrowserClient }
+      );
+
+      const result = await service.captureAtViewport('https://example.com', { width: 1920, height: 1080 });
+
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.value.success).toBe(false);
+        expect(result.value.error).toMatch(/not a valid image: the PNG is truncated/);
+      }
+      const stored = Array.from(mockMemory.getAll().keys()).filter(k => k.includes('screenshot'));
+      expect(stored).toHaveLength(0);
     });
   });
 

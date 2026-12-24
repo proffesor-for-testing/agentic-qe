@@ -20,7 +20,7 @@ import type {
   AuditOutcome, AuditRuleProfile, AuditScanEvidence,
 } from '../../../domains/visual-accessibility/interfaces';
 import { isCallerInputError, toErrorMessage } from '../../../shared/error-utils.js';
-import { existsSync } from 'node:fs';
+import { imageEvidenceReason } from '../../../domains/visual-accessibility/services/visual-capture-evidence.js';
 
 // ============================================================================
 // Visual Compare Types
@@ -276,7 +276,7 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
           // capture, or one that recorded metadata without an image, is not
           // measured: nothing is compared and no baseline is recorded.
           const notMeasuredReason = captureResult.success
-            ? screenshotNotCapturedReason(captureResult.value.path.value)
+            ? await screenshotNotCapturedReason(captureResult.value.path.value)
             : captureResult.error.name === 'ScreenshotNotCapturedError'
               ? captureResult.error.message // #1696: already says what was not captured and why
               : `Screenshot capture failed: ${captureResult.error.message}`;
@@ -299,8 +299,21 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
           const existingBaseline = await service.getBaseline(url, domainViewport);
 
           if (!existingBaseline) {
-            // No baseline exists - set this as the new baseline
-            await service.setBaseline(screenshot);
+            // No baseline exists - set this as the new baseline.
+            // #1713: setBaseline refuses an invalid image; then nothing is new.
+            const baselineResult = await service.setBaseline(screenshot);
+            if (!baselineResult.success) {
+              comparisons.push({
+                url,
+                viewport,
+                status: 'not-measured',
+                diffPercentage: -1,
+                diffPixels: 0,
+                measured: false,
+                notMeasuredReason: baselineResult.error.message,
+              });
+              continue;
+            }
             newBaselines.push(screenshot.path.value);
 
             comparisons.push({
@@ -316,12 +329,17 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
             const diffResult = await service.compare(screenshot, existingBaseline.id);
 
             if (!diffResult.success) {
+              // #1713: an unmeasured diff (invalid image, or differing bytes with
+              // no pixel backend) is not a 100% failure; report it with its reason.
+              const notMeasuredDiff = diffResult.error.name === 'VisualDiffNotMeasuredError';
               comparisons.push({
                 url,
                 viewport,
-                status: 'failed',
-                diffPercentage: 100,
+                status: notMeasuredDiff ? 'not-measured' : 'failed',
+                diffPercentage: notMeasuredDiff ? -1 : 100,
                 diffPixels: 0,
+                ...(notMeasuredDiff ? { measured: false } : {}),
+                notMeasuredReason: notMeasuredDiff ? diffResult.error.message : undefined,
               });
               continue;
             }
@@ -801,14 +819,14 @@ function withExtraChecks(scan: AuditScanEvidence, contrast: boolean, keyboard: b
 }
 
 /**
- * #1681: why a capture is not evidence, or null when its image exists.
- * VisualTesterService.captureScreenshot records metadata and a path; it does
- * not drive a browser, so the image file is the proof that a capture ran.
+ * #1681/#1713: why a capture is not evidence, or null when its file holds a
+ * valid PNG/JPEG image. A path that exists but holds an empty, non-image or
+ * truncated file is not a screenshot either.
  */
-function screenshotNotCapturedReason(screenshotPath: string): string | null {
-  if (existsSync(screenshotPath)) return null;
-  return 'No screenshot image was captured (no browser capture backend produced ' +
-    `${screenshotPath}); nothing was compared and no baseline was recorded.`;
+async function screenshotNotCapturedReason(screenshotPath: string): Promise<string | null> {
+  const reason = await imageEvidenceReason(screenshotPath, 'Screenshot');
+  if (reason === null) return null;
+  return `No screenshot image was captured (${reason}); nothing was compared and no baseline was recorded.`;
 }
 
 function generateVisualRecommendations(comparisons: VisualComparison[], summary: VisualSummary): string[] {

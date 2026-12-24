@@ -8,6 +8,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { tinyPng } from './image-fixtures';
 import { ok, err } from '../../../../src/shared/types/index.js';
 import { FilePath } from '../../../../src/shared/value-objects/index.js';
 import type { MemoryBackend } from '../../../../src/kernel/interfaces.js';
@@ -44,7 +45,8 @@ describe('viewport-capture', () => {
       getSession: vi.fn().mockResolvedValue(null),
       launch: vi.fn().mockResolvedValue(ok({ sessionId: 'test-session' })),
       navigate: vi.fn().mockResolvedValue(ok({ success: true, durationMs: 1000 })),
-      screenshot: vi.fn().mockResolvedValue(ok({ path: '/test/screenshot.png' })),
+      // #1713: Vibium returns base64 without a path; a complete PNG, so it is a real capture
+      screenshot: vi.fn().mockResolvedValue(ok({ base64: tinyPng().toString('base64'), format: 'png' })),
       close: vi.fn(),
       isAvailable: vi.fn().mockResolvedValue(true),
     } as unknown as VibiumClient;
@@ -419,7 +421,7 @@ describe('viewport-capture', () => {
     it('should use custom threshold when comparing byte-identical images', async () => {
       const dir = mkdtempSync(join(tmpdir(), 'aqe-vc-1696-'));
       const imagePath = join(dir, 'shot.png');
-      writeFileSync(imagePath, 'png-bytes');
+      writeFileSync(imagePath, tinyPng()); // #1713: a valid PNG
       const screenshot1: Screenshot = {
         id: 'screenshot-1',
         url: 'https://example.com',

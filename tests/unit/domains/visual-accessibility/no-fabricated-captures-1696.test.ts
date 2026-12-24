@@ -4,8 +4,8 @@
  *
  * VisualTesterService has no browser capture backend, so every capture is
  * refused. The workflows report those steps as not measured. When a capture
- * does produce an image (stubbed here with real files), only a measured diff
- * counts as passed or failed.
+ * does produce an image (stubbed here with real PNG files, #1713), only a
+ * measured diff counts as passed or failed.
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -22,6 +22,7 @@ import {
   resetTestContext,
   type CoordinatorTestContext,
 } from '../coordinator-test-utils';
+import { tinyPng } from './image-fixtures';
 
 const desktop: Viewport = { width: 1280, height: 720, deviceScaleFactor: 1, isMobile: false, hasTouch: false };
 const mobile: Viewport = { width: 375, height: 667, deviceScaleFactor: 2, isMobile: true, hasTouch: true };
@@ -34,8 +35,8 @@ describe('#1696 visual coordinator workflows report no fabricated captures', () 
   const tester = (): VisualTesterService =>
     (coordinator as unknown as { visualTester: VisualTesterService }).visualTester;
 
-  /** Make the capture step produce a real image file holding `bytes`. */
-  function captureWritesImage(bytesFor: (url: string, call: number) => string): void {
+  /** Make the capture step produce a real image file holding `bytes` (#1713: a valid PNG). */
+  function captureWritesImage(bytesFor: (url: string, call: number) => Buffer): void {
     let call = 0;
     vi.spyOn(tester(), 'captureScreenshot').mockImplementation(async (url, options) => {
       call++;
@@ -126,7 +127,7 @@ describe('#1696 visual coordinator workflows report no fabricated captures', () 
 
   describe('runVisualTests with real images', () => {
     it('records a first capture as a new baseline', async () => {
-      captureWritesImage(() => 'same');
+      captureWritesImage(() => tinyPng(10, 20, 30));
 
       const result = await coordinator.runVisualTests(['https://example.com/'], [desktop]);
 
@@ -134,8 +135,38 @@ describe('#1696 visual coordinator workflows report no fabricated captures', () 
       expect(result.success && result.value.status).toBe('measured');
     });
 
+    it.each([
+      ['an empty file', Buffer.alloc(0), /image file is empty/],
+      ['text named .png', Buffer.from('same'), /not a PNG or JPEG/],
+      ['a truncated PNG', tinyPng().subarray(0, 20), /PNG is truncated/],
+    ])('#1713: does not record a capture holding %s as a baseline', async (_name, bytes, reason) => {
+      captureWritesImage(() => bytes);
+      const setBaseline = vi.spyOn(tester(), 'setBaseline');
+
+      const result = await coordinator.runVisualTests(['https://example.com/'], [desktop]);
+
+      expect(result.success).toBe(true);
+      if (!result.success) return;
+      expect(result.value.newBaselines).toBe(0);
+      expect(result.value.results[0].status).toBe('not-measured');
+      expect(result.value.results[0].notMeasuredReason).toMatch(reason);
+      expect(setBaseline).not.toHaveBeenCalled();
+      expect(await tester().getBaseline('https://example.com/', desktop)).toBeNull();
+    });
+
+    it('#1713: keeps the existing baseline when a recapture is truncated', async () => {
+      captureWritesImage((_url, call) => (call === 1 ? tinyPng(10, 20, 30) : tinyPng(10, 20, 30).subarray(0, 40)));
+      await coordinator.runVisualTests(['https://example.com/'], [desktop]);
+
+      const result = await coordinator.runVisualTests(['https://example.com/'], [desktop]);
+
+      expect(result.success && result.value.results[0].status).toBe('not-measured');
+      expect(result.success && result.value.passed).toBe(0);
+      expect((await tester().getBaseline('https://example.com/', desktop))?.id).toBe('shot-1');
+    });
+
     it('passes a byte-identical recapture', async () => {
-      captureWritesImage(() => 'same');
+      captureWritesImage(() => tinyPng(10, 20, 30));
       await coordinator.runVisualTests(['https://example.com/'], [desktop]);
 
       const result = await coordinator.runVisualTests(['https://example.com/'], [desktop]);
@@ -145,7 +176,7 @@ describe('#1696 visual coordinator workflows report no fabricated captures', () 
     });
 
     it('reports a recapture with different bytes as not measured, not a regression', async () => {
-      captureWritesImage((_url, call) => `bytes-${call}`);
+      captureWritesImage((_url, call) => tinyPng(call, 0, 0));
       await coordinator.runVisualTests(['https://example.com/'], [desktop]);
 
       const result = await coordinator.runVisualTests(['https://example.com/'], [desktop]);
@@ -161,7 +192,7 @@ describe('#1696 visual coordinator workflows report no fabricated captures', () 
     it('reports a partial run when only some captures produced images', async () => {
       let call = 0;
       const real = tester().captureScreenshot.bind(tester());
-      captureWritesImage(() => 'same');
+      captureWritesImage(() => tinyPng(10, 20, 30));
       const spy = vi.mocked(tester().captureScreenshot);
       const writes = spy.getMockImplementation()!;
       spy.mockImplementation(async (url, options) => (++call === 1 ? writes(url, options) : real(url, options)));
@@ -194,7 +225,7 @@ describe('#1696 visual coordinator workflows report no fabricated captures', () 
     });
 
     it('measures identical baseline and compare images', async () => {
-      captureWritesImage(() => 'same');
+      captureWritesImage(() => tinyPng(10, 20, 30));
 
       const result = await coordinator.runVisualRegression({
         baselineUrl: 'http://a', compareUrl: 'http://b', pages: ['/'],
@@ -216,7 +247,7 @@ describe('#1696 visual coordinator workflows report no fabricated captures', () 
     });
 
     it('returns the compare error instead of a pass when the diff cannot be measured', async () => {
-      captureWritesImage((_url, call) => `bytes-${call}`);
+      captureWritesImage((_url, call) => tinyPng(call, 0, 0));
       await tester().captureScreenshot('https://example.com/', { viewport: desktop });
       await tester().captureScreenshot('https://example.com/', { viewport: desktop });
 
@@ -226,7 +257,7 @@ describe('#1696 visual coordinator workflows report no fabricated captures', () 
     });
 
     it('passes byte-identical stored screenshots', async () => {
-      captureWritesImage(() => 'same');
+      captureWritesImage(() => tinyPng(10, 20, 30));
       await tester().captureScreenshot('https://example.com/', { viewport: desktop });
       await tester().captureScreenshot('https://example.com/', { viewport: desktop });
 
@@ -255,7 +286,7 @@ describe('#1696 visual coordinator workflows report no fabricated captures', () 
     });
 
     it('does not count a captured image as a passed layout check', async () => {
-      captureWritesImage(() => 'png');
+      captureWritesImage(() => tinyPng());
 
       const result = await coordinator.testResponsiveDesign({ url: 'http://x', viewports: [{ width: 800, height: 600 }] });
 

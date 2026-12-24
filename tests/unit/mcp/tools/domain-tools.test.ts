@@ -23,6 +23,7 @@ import {
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { tinyPng } from '../../domains/visual-accessibility/image-fixtures';
 import { AccessibilityTesterService } from '../../../../src/domains/visual-accessibility/services/accessibility-tester';
 import { isLearnableResult } from '../../../../src/learning/learnable-result';
 
@@ -758,10 +759,72 @@ describe('VisualCompareTool', () => {
     expect(result.data?.newBaselines).toEqual([]);
   });
 
+  it.each([
+    ['an empty file', Buffer.alloc(0), /image file is empty/],
+    ['text named .png', Buffer.from('png'), /not a PNG or JPEG/],
+    ['a truncated PNG', tinyPng().subarray(0, 20), /PNG is truncated/],
+  ])('should report not-measured and record no baseline when the screenshot is %s (#1713)', async (_name, bytes, reason) => {
+    const dir = mkdtempSync(join(tmpdir(), 'aqe-1713-shot-'));
+    const shot = join(dir, 'shot.png');
+    writeFileSync(shot, bytes);
+    try {
+      const service = fakeService(shot);
+
+      const result = await tool.invoke({ urls: ['https://example.com'] });
+
+      expect(result.data?.comparisons[0]).toMatchObject({ status: 'not-measured', measured: false, diffPercentage: -1 });
+      expect(result.data?.comparisons[0].notMeasuredReason).toMatch(reason);
+      expect(result.data?.newBaselines).toEqual([]);
+      expect(service.setBaseline).not.toHaveBeenCalled();
+      expect(service.compare).not.toHaveBeenCalled();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('should report a refused baseline as not-measured, not new (#1713)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'aqe-1713-shot-'));
+    const shot = join(dir, 'shot.png');
+    writeFileSync(shot, tinyPng());
+    try {
+      const service = fakeService(shot);
+      service.setBaseline.mockResolvedValue({ success: false, error: new Error('Baseline not recorded: image replaced') });
+
+      const result = await tool.invoke({ urls: ['https://example.com'] });
+
+      expect(result.data?.comparisons[0]).toMatchObject({ status: 'not-measured', notMeasuredReason: 'Baseline not recorded: image replaced' });
+      expect(result.data?.newBaselines).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('should report an unmeasured diff as not-measured with its reason, not a 100% failure (#1713)', async () => {
+    const { VisualDiffNotMeasuredError } = await import('../../../../src/domains/visual-accessibility/services/visual-capture-evidence');
+    const dir = mkdtempSync(join(tmpdir(), 'aqe-1713-shot-'));
+    const shot = join(dir, 'shot.png');
+    writeFileSync(shot, tinyPng());
+    try {
+      const service = fakeService(shot);
+      service.getBaseline.mockResolvedValue({ id: 'b1', path: { value: shot } });
+      service.compare.mockResolvedValue({ success: false, error: new VisualDiffNotMeasuredError('Visual diff not measured: baseline is not a valid image') });
+
+      const result = await tool.invoke({ urls: ['https://example.com'] });
+
+      expect(result.data?.comparisons[0]).toMatchObject({
+        status: 'not-measured', measured: false, diffPercentage: -1,
+        notMeasuredReason: 'Visual diff not measured: baseline is not a valid image',
+      });
+      expect(result.data?.summary).toMatchObject({ failed: 0, notMeasured: 1 });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('should record a new baseline when the screenshot image exists (#1681)', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'aqe-1681-shot-'));
     const shot = join(dir, 'shot.png');
-    writeFileSync(shot, 'png');
+    writeFileSync(shot, tinyPng()); // #1713: a valid PNG, not text named .png
     try {
       const service = fakeService(shot);
 
