@@ -9,6 +9,7 @@ import {
   MemoryBackend,
   AgentCoordinator,
 } from '../../kernel/interfaces.js';
+import { VISUAL_ACCESSIBILITY_NAMESPACE } from './memory-namespaces.js';
 import { BaseDomainPlugin, TaskHandler } from '../domain-interface.js';
 import type { HybridRouter } from '../../shared/llm/router/hybrid-router.js';
 import type { WorkflowOrchestrator, WorkflowContext } from '../../coordination/workflow-orchestrator.js';
@@ -547,7 +548,7 @@ export class VisualAccessibilityPlugin extends BaseDomainPlugin {
     await this.memory.set(
       `visual-accessibility:deployment:${Date.now()}`,
       payload,
-      { namespace: 'visual-accessibility', ttl: 3600 }
+      { namespace: VISUAL_ACCESSIBILITY_NAMESPACE, ttl: 3600 }
     );
   }
 
@@ -563,7 +564,7 @@ export class VisualAccessibilityPlugin extends BaseDomainPlugin {
       await this.memory.set(
         `visual-accessibility:style-change:${Date.now()}`,
         payload,
-        { namespace: 'visual-accessibility', ttl: 3600 }
+        { namespace: VISUAL_ACCESSIBILITY_NAMESPACE, ttl: 3600 }
       );
     }
   }
@@ -579,7 +580,7 @@ export class VisualAccessibilityPlugin extends BaseDomainPlugin {
       await this.memory.set(
         `visual-accessibility:quality-gate:${payload.gateId}`,
         { pending: true, timestamp: Date.now() },
-        { namespace: 'visual-accessibility', ttl: 3600 }
+        { namespace: VISUAL_ACCESSIBILITY_NAMESPACE, ttl: 3600 }
       );
     }
   }

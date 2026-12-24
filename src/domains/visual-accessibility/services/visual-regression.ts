@@ -26,6 +26,8 @@ import type { Result } from '../../../shared/types/index.js';
 import { ok, err } from '../../../shared/types/index.js';
 import { FilePath } from '../../../shared/value-objects/index.js';
 import type { MemoryBackend } from '../../../kernel/interfaces.js';
+import { VISUAL_REGRESSION_NAMESPACE, VISUAL_REGRESSION_READ } from '../memory-namespaces.js';
+import { reviveScreenshot, reviveVisualDiff } from '../stored-evidence.js';
 import type {
   Screenshot,
   Viewport,
@@ -555,7 +557,8 @@ export class VisualRegressionService implements IVisualRegressionService {
   async getBaseline(url: string, viewport: Viewport): Promise<BaselineMetadata | null> {
     const key = this.getBaselineKey(url, viewport);
     const baseline = await this.memory.get<BaselineMetadata>(
-      `visual-regression:baseline:${key}`
+      `visual-regression:baseline:${key}`,
+      VISUAL_REGRESSION_READ
     );
     return baseline ?? null;
   }
@@ -596,7 +599,7 @@ export class VisualRegressionService implements IVisualRegressionService {
       await this.memory.set(
         `visual-regression:baseline:${key}`,
         metadata,
-        { namespace: 'visual-regression', persist: true }
+        { namespace: VISUAL_REGRESSION_NAMESPACE, persist: true }
       );
 
       // Store screenshot for retrieval
@@ -606,7 +609,7 @@ export class VisualRegressionService implements IVisualRegressionService {
       await this.memory.set(
         `visual-regression:baseline-by-id:${metadata.id}`,
         metadata,
-        { namespace: 'visual-regression', persist: true }
+        { namespace: VISUAL_REGRESSION_NAMESPACE, persist: true }
       );
 
       // Use repository if available
@@ -632,7 +635,8 @@ export class VisualRegressionService implements IVisualRegressionService {
     try {
       // Get existing baseline
       const existing = await this.memory.get<BaselineMetadata>(
-        `visual-regression:baseline-by-id:${baselineId}`
+        `visual-regression:baseline-by-id:${baselineId}`,
+        VISUAL_REGRESSION_READ
       );
 
       if (!existing) {
@@ -660,14 +664,14 @@ export class VisualRegressionService implements IVisualRegressionService {
       await this.memory.set(
         `visual-regression:baseline:${key}`,
         updated,
-        { namespace: 'visual-regression', persist: true }
+        { namespace: VISUAL_REGRESSION_NAMESPACE, persist: true }
       );
 
       // Update ID index
       await this.memory.set(
         `visual-regression:baseline-by-id:${baselineId}`,
         updated,
-        { namespace: 'visual-regression', persist: true }
+        { namespace: VISUAL_REGRESSION_NAMESPACE, persist: true }
       );
 
       // Store new screenshot
@@ -690,7 +694,8 @@ export class VisualRegressionService implements IVisualRegressionService {
   async deleteBaseline(baselineId: string): Promise<Result<void, Error>> {
     try {
       const existing = await this.memory.get<BaselineMetadata>(
-        `visual-regression:baseline-by-id:${baselineId}`
+        `visual-regression:baseline-by-id:${baselineId}`,
+        VISUAL_REGRESSION_READ
       );
 
       if (!existing) {
@@ -700,8 +705,8 @@ export class VisualRegressionService implements IVisualRegressionService {
       const key = this.getBaselineKey(existing.url, existing.viewport);
 
       // Delete from both indexes
-      await this.memory.delete(`visual-regression:baseline:${key}`);
-      await this.memory.delete(`visual-regression:baseline-by-id:${baselineId}`);
+      await this.memory.delete(`visual-regression:baseline:${key}`, VISUAL_REGRESSION_READ);
+      await this.memory.delete(`visual-regression:baseline-by-id:${baselineId}`, VISUAL_REGRESSION_READ);
 
       return ok(undefined);
     } catch (error) {
@@ -760,9 +765,10 @@ export class VisualRegressionService implements IVisualRegressionService {
    * Get a visual diff by ID
    */
   async getDiff(diffId: string): Promise<VisualDiff | null> {
-    const diff = await this.memory.get<VisualDiff>(
-      `visual-regression:diff:${diffId}`
-    );
+    const diff = reviveVisualDiff(await this.memory.get<VisualDiff>(
+      `visual-regression:diff:${diffId}`,
+      VISUAL_REGRESSION_READ
+    ));
 
     if (diff) {
       return diff;
@@ -1183,7 +1189,7 @@ export class VisualRegressionService implements IVisualRegressionService {
     await this.memory.set(
       `visual-regression:screenshot:${screenshot.id}`,
       screenshot,
-      { namespace: 'visual-regression', ttl: 86400 * 30 } // 30 days
+      { namespace: VISUAL_REGRESSION_NAMESPACE, ttl: 86400 * 30 } // 30 days
     );
   }
 
@@ -1191,9 +1197,10 @@ export class VisualRegressionService implements IVisualRegressionService {
    * Get screenshot by ID
    */
   private async getScreenshotById(id: string): Promise<Screenshot | null> {
-    const screenshot = await this.memory.get<Screenshot>(
-      `visual-regression:screenshot:${id}`
-    );
+    const screenshot = reviveScreenshot(await this.memory.get<Screenshot>(
+      `visual-regression:screenshot:${id}`,
+      VISUAL_REGRESSION_READ
+    ));
 
     if (screenshot) {
       return screenshot;
@@ -1215,7 +1222,7 @@ export class VisualRegressionService implements IVisualRegressionService {
     await this.memory.set(
       `visual-regression:diff:${diffId}`,
       diff,
-      { namespace: 'visual-regression', ttl: 86400 * 30 } // 30 days
+      { namespace: VISUAL_REGRESSION_NAMESPACE, ttl: 86400 * 30 } // 30 days
     );
 
     if (this.diffRepository) {

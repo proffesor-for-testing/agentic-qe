@@ -7,6 +7,8 @@ import { LoggerFactory } from '../../../logging/index.js';
 import { Result, ok, err } from '../../../shared/types/index.js';
 import { FilePath } from '../../../shared/value-objects/index.js';
 import { MemoryBackend } from '../../../kernel/interfaces.js';
+import { VISUAL_ACCESSIBILITY_NAMESPACE, VISUAL_ACCESSIBILITY_READ } from '../memory-namespaces.js';
+import { reviveScreenshot } from '../stored-evidence.js';
 import type { HybridRouter } from '../../../shared/llm/index.js';
 import {
   IVisualTestingService,
@@ -383,14 +385,14 @@ export class VisualTesterService implements IVisualTestingService {
       await this.memory.set(
         `visual-accessibility:baseline:${baselineKey}`,
         screenshot,
-        { namespace: 'visual-accessibility', persist: true }
+        { namespace: VISUAL_ACCESSIBILITY_NAMESPACE, persist: true }
       );
 
       // Also index by ID for direct lookup
       await this.memory.set(
         `visual-accessibility:screenshot:${screenshot.id}`,
         screenshot,
-        { namespace: 'visual-accessibility', persist: true }
+        { namespace: VISUAL_ACCESSIBILITY_NAMESPACE, persist: true }
       );
 
       return ok(baselineKey);
@@ -404,10 +406,10 @@ export class VisualTesterService implements IVisualTestingService {
    */
   async getBaseline(url: string, viewport: Viewport): Promise<Screenshot | null> {
     const baselineKey = this.getBaselineKey(url, viewport);
-    const baseline = await this.memory.get<Screenshot>(
-      `visual-accessibility:baseline:${baselineKey}`
-    );
-    return baseline ?? null;
+    return reviveScreenshot(await this.memory.get<Screenshot>(
+      `visual-accessibility:baseline:${baselineKey}`,
+      VISUAL_ACCESSIBILITY_READ
+    ));
   }
 
   // ============================================================================
@@ -452,10 +454,10 @@ Provide:
   }
 
   private async getScreenshotById(id: string): Promise<Screenshot | null> {
-    const screenshot = await this.memory.get<Screenshot>(
-      `visual-accessibility:screenshot:${id}`
-    );
-    return screenshot ?? null;
+    return reviveScreenshot(await this.memory.get<Screenshot>(
+      `visual-accessibility:screenshot:${id}`,
+      VISUAL_ACCESSIBILITY_READ
+    ));
   }
 
   private async storeDiffResult(diff: VisualDiff): Promise<void> {
@@ -463,7 +465,7 @@ Provide:
     await this.memory.set(
       `visual-accessibility:diff:${diffId}`,
       diff,
-      { namespace: 'visual-accessibility', ttl: 86400 * 30 } // 30 days
+      { namespace: VISUAL_ACCESSIBILITY_NAMESPACE, ttl: 86400 * 30 } // 30 days
     );
   }
 

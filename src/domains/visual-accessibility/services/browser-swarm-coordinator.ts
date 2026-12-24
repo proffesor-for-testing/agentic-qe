@@ -25,6 +25,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { Result, ok, err } from '../../../shared/types/index.js';
 import { FilePath } from '../../../shared/value-objects/index.js';
 import { MemoryBackend } from '../../../kernel/interfaces.js';
+import { VISUAL_ACCESSIBILITY_NAMESPACE } from '../memory-namespaces.js';
 import {
   Viewport,
   Screenshot,
@@ -325,7 +326,7 @@ export class BrowserSwarmCoordinator {
         await this.memory.set(
           `browser-swarm:pending-viewports:${this.getSwarmId()}`,
           remainingViewports,
-          { namespace: 'visual-accessibility', ttl: 3600 }
+          { namespace: VISUAL_ACCESSIBILITY_NAMESPACE, ttl: 3600 }
         );
       }
 
@@ -771,7 +772,7 @@ export class BrowserSwarmCoordinator {
             sessionCount: this.sessions.size,
             timestamp: new Date(),
           },
-          { namespace: 'visual-accessibility', ttl: 3600 }
+          { namespace: VISUAL_ACCESSIBILITY_NAMESPACE, ttl: 3600 }
         )
         .catch((err) => {
           logger.error('Failed to store memory metrics:', err instanceof Error ? err : undefined);

@@ -6,6 +6,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { Result, ok, err } from '../../../shared/types/index.js';
 import { MemoryBackend } from '../../../kernel/interfaces.js';
+import { VISUAL_ACCESSIBILITY_NAMESPACE } from '../memory-namespaces.js';
 import {
   Viewport,
   Screenshot,
@@ -929,7 +930,7 @@ export class ResponsiveTesterService implements IResponsiveTestingService {
     await this.memory.set(
       `visual-accessibility:responsive:${resultId}`,
       result,
-      { namespace: 'visual-accessibility', persist: true }
+      { namespace: VISUAL_ACCESSIBILITY_NAMESPACE, persist: true }
     );
   }
 }

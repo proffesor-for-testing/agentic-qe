@@ -114,16 +114,16 @@ describe('visual evidence persistence (#1713)', () => {
     });
 
     describe('updateBaseline', () => {
-      // updateBaseline reads the baseline without a namespace, so seed it there
+      // #1716: updateBaseline reads the baseline from the visual-regression namespace
       const existing = {
         id: 'baseline-1', url: 'https://example.com',
         viewport: { width: 1, height: 1, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
         createdAt: new Date(), updatedAt: new Date(), screenshotId: 'good', version: 1,
       };
-      const readBack = () => memory.get<{ screenshotId: string; version: number }>('visual-regression:baseline-by-id:baseline-1');
+      const readBack = () => memory.get<{ screenshotId: string; version: number }>('visual-regression:baseline-by-id:baseline-1', NS);
 
       it('replaces the baseline with a valid image', async () => {
-        await memory.set('visual-regression:baseline-by-id:baseline-1', existing);
+        await memory.set('visual-regression:baseline-by-id:baseline-1', existing, NS);
 
         const update = await service.updateBaseline('baseline-1', shot('next', tinyPng(5, 5, 5)), 'update');
 
@@ -134,7 +134,7 @@ describe('visual evidence persistence (#1713)', () => {
         ['text named .png', 'not an image'],
         ['a truncated PNG', tinyPng().subarray(0, 40)],
       ])('keeps the existing baseline when offered %s', async (_name, bytes) => {
-        await memory.set('visual-regression:baseline-by-id:baseline-1', existing);
+        await memory.set('visual-regression:baseline-by-id:baseline-1', existing, NS);
 
         const update = await service.updateBaseline('baseline-1', shot('bad', bytes), 'update');
 
