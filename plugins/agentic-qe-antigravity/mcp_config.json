@@ -5,7 +5,7 @@
       "args": [
         "-y",
         "--allow-scripts=better-sqlite3,hnswlib-node",
-        "agentic-qe@3.16.1",
+        "agentic-qe@3.17.0",
         "mcp"
       ],
       "cwd": "${PLUGIN_DATA}",
