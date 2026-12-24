@@ -37,6 +37,39 @@ export { AgentAdapterRegistry, HttpAgentAdapter, type HttpAgentAdapterConfig, ty
 // InProcessAgentAdapter
 // ============================================================================
 
+/**
+ * Settles with the handler, or rejects as soon as `signal` aborts (timeout or
+ * caller abort), so a handler that ignores its signal cannot outlive timeoutMs.
+ */
+function raceAbort<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return work;
+  const toError = (): Error => {
+    const reason: unknown = signal.reason;
+    if (reason instanceof Error) return reason;
+    const err = new Error('Agent invocation aborted');
+    err.name = 'AbortError';
+    return err;
+  };
+  if (signal.aborted) {
+    work.catch(() => undefined);
+    return Promise.reject(toError());
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(toError());
+    signal.addEventListener('abort', onAbort, { once: true });
+    work.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (err: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
 export interface InProcessAgentOutput {
   readonly steps: readonly Partial<AgentTrajectoryStep>[];
   readonly finalOutput: string;
@@ -102,7 +135,7 @@ export class InProcessAgentAdapter implements AgentTargetAdapter {
     const { signal, cleanup } = combineSignals(parentSignal, request.timeoutMs);
 
     try {
-      const output = await this.handler(request, signal);
+      const output = await raceAbort(this.handler(request, signal), signal);
       const latencyMs = output.usage?.latencyMs ?? Math.max(0, Date.now() - startMs);
       return {
         schemaVersion: AGENT_TRAJECTORY_SCHEMA_VERSION,
@@ -192,10 +225,8 @@ export class ReplayTrajectoryAdapter implements AgentTargetAdapter {
     const exact = this.byKey.get(`${request.caseId}::${request.trialIndex}`);
     if (exact) return exact;
 
-    const fallback = this.byKey.get(`${request.caseId}::0`);
-    if (fallback) {
-      return { ...fallback, trialIndex: request.trialIndex };
-    }
+    // No fallback to another trial's recording: replaying trial 0 as trial N
+    // would count one recording as k independent trials and inflate pass^k.
 
     const now = new Date().toISOString();
     return {
@@ -210,7 +241,7 @@ export class ReplayTrajectoryAdapter implements AgentTargetAdapter {
       steps: [],
       finalOutput: '',
       usage: { latencyMs: 0, host: this.id },
-      error: `No recorded trajectory found for caseId="${request.caseId}" trialIndex=${request.trialIndex}`,
+      error: `No recorded trajectory for caseId="${request.caseId}" trialIndex=${request.trialIndex}; replay never reuses another trial's recording`,
     };
   }
 }

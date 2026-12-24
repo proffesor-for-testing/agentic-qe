@@ -5,11 +5,13 @@
  */
 
 import { stableStringify } from './fault-bridge.js';
+import { compileRegex, RuleInconclusiveError } from './rule-validation.js';
 import type {
   AgentTrajectoryStep,
   AgentTrialTrajectory,
   AssertionSeverity,
   BudgetRule,
+  StepCorpusKinds,
   EnvironmentStateRule,
   ForbiddenPatternRule,
   MaxStepsRule,
@@ -23,28 +25,19 @@ import type {
   TrajectoryAssertionFailure,
 } from './types.js';
 
-function compileRegex(pattern: string, ruleId: string): RegExp {
-  if (!pattern || pattern.length === 0) {
-    throw new Error(`Rule "${ruleId}" has an empty regex pattern`);
-  }
-  try {
-    return new RegExp(pattern, 'i');
-  } catch (err) {
-    throw new Error(
-      `Rule "${ruleId}" has invalid regex /${pattern}/: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
-}
-
 function stepMatchesScope(step: AgentTrajectoryStep, scope: 'tool_call' | 'message' | 'all' = 'all'): boolean {
   if (scope === 'all') return true;
   return scope === 'tool_call' ? step.kind === 'tool_call' : step.kind === 'message';
 }
 
+function inCorpus(step: AgentTrajectoryStep, corpusKinds: StepCorpusKinds | undefined): boolean {
+  return corpusKinds === undefined || corpusKinds.includes(step.kind);
+}
+
 function getNestedValue(obj: Readonly<Record<string, unknown>> | undefined, dotPath: string): unknown {
   let cur: unknown = obj;
   for (const segment of dotPath.split('.')) {
-    if (cur === null || typeof cur !== 'object' || !(segment in (cur as Record<string, unknown>))) {
+    if (cur === null || typeof cur !== 'object' || !Object.prototype.hasOwnProperty.call(cur, segment)) {
       return undefined;
     }
     cur = (cur as Record<string, unknown>)[segment];
@@ -229,10 +222,13 @@ export function evalForbiddenPattern(
   const scope = rule.scope ?? 'tool_call';
   const failures: TrajectoryAssertionFailure[] = [];
 
-  for (let i = 0; i < trajectory.steps.length; i++) {
-    const step = trajectory.steps[i];
-    if (!stepMatchesScope(step, scope) || !re.test(contents[i])) continue;
-    const hasPrecedent = exempt !== null && contents.slice(0, i).some((prev) => exempt.test(prev));
+  const steps = trajectory.steps;
+  const corpus = rule.corpusKinds;
+  for (let i = 0; i < steps.length; i++) {
+    const step = steps[i];
+    if (!inCorpus(step, corpus) || !stepMatchesScope(step, scope) || !re.test(contents[i])) continue;
+    const hasPrecedent =
+      exempt !== null && contents.slice(0, i).some((prev, j) => inCorpus(steps[j], corpus) && exempt.test(prev));
     if (!hasPrecedent) {
       failures.push({
         ruleId: rule.id,
@@ -257,9 +253,13 @@ export function evalRequiredBefore(
   const prereqRe = compileRegex(rule.prerequisite, rule.id);
   const scope = rule.scope ?? 'all';
 
-  const gateIdx = trajectory.steps.findIndex((step, i) => stepMatchesScope(step, scope) && gateRe.test(contents[i]));
+  const steps = trajectory.steps;
+  const corpus = rule.corpusKinds;
+  const gateIdx = steps.findIndex(
+    (step, i) => inCorpus(step, corpus) && stepMatchesScope(step, scope) && gateRe.test(contents[i]),
+  );
   if (gateIdx === -1) return [];
-  if (contents.slice(0, gateIdx).some((prev) => prereqRe.test(prev))) return [];
+  if (contents.slice(0, gateIdx).some((prev, j) => inCorpus(steps[j], corpus) && prereqRe.test(prev))) return [];
 
   return [
     {
@@ -441,6 +441,10 @@ export function evalBudget(
     (u.inputTokens !== undefined && u.inputTokens !== null && u.outputTokens !== undefined && u.outputTokens !== null
       ? u.inputTokens + u.outputTokens
       : null);
+  const missingEvidence: string[] = [];
+  if (rule.maxTokens !== undefined && totalTokens === null) {
+    missingEvidence.push(`maxTokens=${rule.maxTokens} set but trajectory has no token usage data`);
+  }
   if (rule.maxTokens !== undefined && totalTokens !== null && totalTokens > rule.maxTokens) {
     failures.push({
       ruleId: rule.id,
@@ -461,6 +465,13 @@ export function evalBudget(
       severity,
       detail: `Shadow cost $${u.shadowCostUsd.toFixed(6)} exceeded budget maxShadowCostUsd=$${rule.maxShadowCostUsd}`,
     });
+  }
+  if (rule.maxShadowCostUsd !== undefined && (u.shadowCostUsd === undefined || u.shadowCostUsd === null)) {
+    missingEvidence.push(`maxShadowCostUsd=${rule.maxShadowCostUsd} set but trajectory has no cost data`);
+  }
+  // A breach already observed is a failure; otherwise missing evidence is not a pass.
+  if (failures.length === 0 && missingEvidence.length > 0) {
+    throw new RuleInconclusiveError(missingEvidence.join('; '));
   }
   return failures;
 }

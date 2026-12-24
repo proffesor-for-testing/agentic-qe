@@ -45,8 +45,12 @@ export {
   type TrajectoryAssertionResult,
   type TrajectoryAssertionRule,
   type TrajectoryCheckSummary,
+  type ServedModelSource,
+  type StepCorpusKinds,
   type UsageSource,
 } from './types.js';
+
+export { RuleInconclusiveError, validateAssertionRules } from './rule-validation.js';
 
 export {
   AgentAdapterRegistry,
@@ -70,8 +74,10 @@ export {
 export {
   computePassAtK,
   computePassPowerK,
+  decideReliabilityVerdict,
   runAgentEvalCase,
   toRunRecordV1,
+  type ReliabilityVerdictInput,
   type RunAgentEvalCaseOptions,
   type ToRunRecordV1Context,
 } from './trial-runner.js';

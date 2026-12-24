@@ -15,6 +15,7 @@ import {
   RUN_RECORD_SCHEMA_VERSION,
   type RunRecordV1,
 } from '../../validation/eval-run-record.js';
+import { validateAssertionRules } from './rule-validation.js';
 import { evaluateTrajectoryAssertions } from './trajectory-assertion-engine.js';
 import type {
   AgentEvalCase,
@@ -63,6 +64,54 @@ export function computePassPowerK(n: number, c: number, k: number): number | nul
 }
 
 // ============================================================================
+// Reliability verdict
+// ============================================================================
+
+export interface ReliabilityVerdictInput {
+  readonly passMode: ReliabilityPassMode;
+  readonly minPassRate: number;
+  /** Trials requested. Trials not run or inconclusive are unknown outcomes. */
+  readonly k: number;
+  readonly completedTrials: number;
+  readonly passedTrials: number;
+  readonly budgetExceeded: boolean;
+}
+
+/**
+ * Every pass mode treats unknown trials (inconclusive or never run) the same
+ * way: a verdict is reached only when it holds whatever the unknown trials
+ * would have produced. A budget stop can still fail a case but never pass it.
+ */
+export function decideReliabilityVerdict(input: ReliabilityVerdictInput): {
+  status: AssertionVerdictStatus;
+  reliabilityGatePassed: boolean;
+} {
+  const { passMode, minPassRate, k, completedTrials, passedTrials, budgetExceeded } = input;
+  const failedTrials = completedTrials - passedTrials;
+  const unknownTrials = Math.max(0, k - completedTrials);
+
+  let decided: 'pass' | 'fail' | null;
+  switch (passMode) {
+    case 'pass^k':
+      decided = failedTrials > 0 ? 'fail' : unknownTrials === 0 ? 'pass' : null;
+      break;
+    case 'pass@k':
+      decided = passedTrials >= 1 ? 'pass' : unknownTrials === 0 ? 'fail' : null;
+      break;
+    case 'min-rate':
+      decided =
+        passedTrials / k >= minPassRate ? 'pass' : (passedTrials + unknownTrials) / k < minPassRate ? 'fail' : null;
+      break;
+  }
+
+  if (decided === 'fail') return { status: 'fail', reliabilityGatePassed: false };
+  if (decided === 'pass' && !budgetExceeded && completedTrials > 0) {
+    return { status: 'pass', reliabilityGatePassed: true };
+  }
+  return { status: 'inconclusive', reliabilityGatePassed: false };
+}
+
+// ============================================================================
 // Multi-Trial Runner
 // ============================================================================
 
@@ -86,6 +135,8 @@ export async function runAgentEvalCase(
   }
   const passMode: ReliabilityPassMode = evalCase.passMode ?? 'pass^k';
   const minPassRate = evalCase.minPassRate ?? 1.0;
+  // Fail fast on bad rules (invalid regex, missing evaluate) before any paid trial runs.
+  validateAssertionRules(evalCase.rules);
 
   // A26 pre-flight health check: missing tools/MCP => inconclusive, never a model failure.
   if (!options.skipHealthCheck && adapter.healthCheck) {
@@ -172,28 +223,14 @@ export async function runAgentEvalCase(
   const passAtK = computePassAtK(completedTrials, passedTrials, k);
   const passPowerK = computePassPowerK(completedTrials, passedTrials, k);
 
-  let status: AssertionVerdictStatus;
-  let reliabilityGatePassed = false;
-
-  if (completedTrials === 0 || budgetExceeded) {
-    status = 'inconclusive';
-    reliabilityGatePassed = false;
-  } else {
-    switch (passMode) {
-      case 'pass^k':
-        reliabilityGatePassed = completedTrials === k && passedTrials === k;
-        status = completedTrials < k ? 'inconclusive' : reliabilityGatePassed ? 'pass' : 'fail';
-        break;
-      case 'pass@k':
-        reliabilityGatePassed = passedTrials >= 1;
-        status = reliabilityGatePassed ? 'pass' : 'fail';
-        break;
-      case 'min-rate':
-        reliabilityGatePassed = passAt1 !== null && passAt1 >= minPassRate;
-        status = reliabilityGatePassed ? 'pass' : 'fail';
-        break;
-    }
-  }
+  const { status, reliabilityGatePassed } = decideReliabilityVerdict({
+    passMode,
+    minPassRate,
+    k,
+    completedTrials,
+    passedTrials,
+    budgetExceeded,
+  });
 
   const meanLatencyMs =
     trajectories.length > 0
@@ -263,7 +300,8 @@ export function toRunRecordV1(
   setMissing('suite.version', suiteVersion, 'suite version not specified');
 
   const servedModel = sanitizeModelId(trajectory.usage.servedModel);
-  const servedModelSource = servedModel ? 'provider-response' : 'unavailable';
+  // Self-reported by the agent under test unless the adapter declared a stronger source.
+  const servedModelSource = servedModel ? (trajectory.usage.servedModelSource ?? 'host-output') : 'unavailable';
   setMissing('served_model', servedModel, 'adapter did not report served model id');
 
   const billingMode = context.billingMode ?? null;
@@ -348,12 +386,15 @@ export function toRunRecordV1(
       cache_read: cacheRead,
       cache_write: cacheWrite,
       total: totalTokens,
-      source: trajectory.usage.tokenSource ?? (totalTokens !== null ? 'provider-reported' : 'unavailable'),
+      source: [inputTokens, outputTokens, cacheRead, cacheWrite, totalTokens].some((v) => v !== null)
+        ? (trajectory.usage.tokenSource ?? 'host-reported')
+        : 'unavailable',
     },
     cost: {
       shadow_usd: shadowUsd,
       billed_usd: billedUsd,
-      source: trajectory.usage.costSource ?? (shadowUsd !== null ? 'provider-reported' : 'unavailable'),
+      source:
+        shadowUsd !== null || billedUsd !== null ? (trajectory.usage.costSource ?? 'host-reported') : 'unavailable',
     },
     latency_ms: trajectory.usage.latencyMs,
     status,

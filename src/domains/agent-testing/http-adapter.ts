@@ -52,12 +52,36 @@ export interface HttpAgentAdapterConfig {
 
 const TRANSIENT_INFRA_STATUS_CODES = new Set([429, 502, 503, 504]);
 
+/** Strips credentials, query string and fragment so tokens in URLs never reach error strings. */
+export function redactUrl(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    return `${u.protocol}//${u.host}${u.pathname}${u.search || u.hash ? '?[redacted]' : ''}`;
+  } catch {
+    return '[unparseable url]';
+  }
+}
+
+/**
+ * Usage in an HTTP response body is self-reported by the agent under test, so
+ * it is labelled host-reported / host-output, never provider-reported.
+ */
+function labelSelfReportedUsage(usage: Partial<AgentExecutionUsage> | undefined): Partial<AgentExecutionUsage> {
+  if (!usage) return {};
+  return {
+    ...usage,
+    tokenSource: 'host-reported',
+    costSource: 'host-reported',
+    ...(usage.servedModel ? { servedModelSource: 'host-output' as const } : {}),
+  };
+}
+
 function assertValidHttpUrl(rawUrl: string, label: string): URL {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
   } catch {
-    throw new Error(`${label} is not a valid URL: ${rawUrl}`);
+    throw new Error(`${label} is not a valid URL: ${redactUrl(rawUrl)}`);
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error(`${label} must use http or https protocol: ${parsed.protocol}`);
@@ -111,7 +135,7 @@ export class HttpAgentAdapter implements AgentTargetAdapter {
           steps: body.steps ?? [],
           finalOutput: body.finalOutput ?? body.output ?? '',
           ...(body.environment ? { environment: body.environment } : {}),
-          ...(body.usage ? { usage: body.usage } : {}),
+          ...(body.usage ? { usage: labelSelfReportedUsage(body.usage) } : {}),
           ...(body.error ? { error: body.error, status: 'error' as const } : {}),
         };
       });
@@ -122,6 +146,15 @@ export class HttpAgentAdapter implements AgentTargetAdapter {
       sandboxed: config.capabilities?.sandboxed ?? false,
       streamingTraces: config.capabilities?.streamingTraces ?? false,
     };
+  }
+
+  /** Removes raw endpoint/health URLs (which may carry query tokens) from error text. */
+  private scrub(message: string): string {
+    let out = message;
+    for (const url of [this.endpointUrl, this.healthUrl]) {
+      if (url) out = out.split(url).join(redactUrl(url));
+    }
+    return out;
   }
 
   async healthCheck(): Promise<AgentTargetHealth> {
@@ -143,7 +176,7 @@ export class HttpAgentAdapter implements AgentTargetAdapter {
       return {
         healthy: false,
         checkedAt,
-        reason: err instanceof Error ? err.message : String(err),
+        reason: this.scrub(err instanceof Error ? err.message : String(err)),
       };
     }
   }
@@ -178,7 +211,7 @@ export class HttpAgentAdapter implements AgentTargetAdapter {
           steps: [],
           finalOutput: '',
           usage: { latencyMs, host: this.id },
-          error: `Transient upstream HTTP ${response.status} from ${this.endpointUrl}`,
+          error: `Transient upstream HTTP ${response.status} from ${redactUrl(this.endpointUrl)}`,
         };
       }
 
@@ -195,12 +228,15 @@ export class HttpAgentAdapter implements AgentTargetAdapter {
           steps: [],
           finalOutput: '',
           usage: { latencyMs, host: this.id },
-          error: `HTTP ${response.status} from ${this.endpointUrl}`,
+          error: `HTTP ${response.status} from ${redactUrl(this.endpointUrl)}`,
         };
       }
 
       const body = await response.json();
       const mapped = this.mapResponse(body);
+      // Budgets use measured wall time (request sent -> body parsed), never the agent's own claim.
+      const measuredLatencyMs = Math.max(0, Date.now() - startMs);
+      const reportedLatency = mapped.usage?.latencyMs;
       return {
         schemaVersion: AGENT_TRAJECTORY_SCHEMA_VERSION,
         trialId,
@@ -215,10 +251,11 @@ export class HttpAgentAdapter implements AgentTargetAdapter {
         ...(mapped.environment ? { environment: mapped.environment } : {}),
         usage: {
           ...mapped.usage,
-          latencyMs: mapped.usage?.latencyMs ?? latencyMs,
+          latencyMs: measuredLatencyMs,
           host: mapped.usage?.host ?? this.id,
         },
         ...(mapped.error ? { error: mapped.error } : {}),
+        ...(typeof reportedLatency === 'number' ? { metadata: { agentReportedLatencyMs: reportedLatency } } : {}),
       };
     } catch (err) {
       const latencyMs = Math.max(0, Date.now() - startMs);
@@ -235,7 +272,7 @@ export class HttpAgentAdapter implements AgentTargetAdapter {
         steps: [],
         finalOutput: '',
         usage: { latencyMs, host: this.id },
-        error: err instanceof Error ? err.message : String(err),
+        error: this.scrub(err instanceof Error ? err.message : String(err)),
       };
     } finally {
       cleanup();

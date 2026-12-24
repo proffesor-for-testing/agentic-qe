@@ -15,6 +15,7 @@ import {
   type TraceSpanKind,
   type TraceSpanStatus,
 } from '../chaos-resilience/diagnosis/types.js';
+import { RuleInconclusiveError } from './rule-validation.js';
 import type {
   AgentTrajectoryStep,
   AgentTrialTrajectory,
@@ -139,7 +140,12 @@ export function evalFaultFree(
     },
   });
 
-  if (diagnosis.status !== 'diagnosed') return [];
+  // An abstained or unparseable diagnosis is missing evidence, not proof of a fault-free run.
+  if (diagnosis.status !== 'diagnosed') {
+    throw new RuleInconclusiveError(
+      `AgentFaultDiagnosis ${diagnosis.status}${diagnosis.reason ? `: ${diagnosis.reason}` : ''}`,
+    );
+  }
 
   const failures: TrajectoryAssertionFailure[] = [];
   for (const candidate of diagnosis.candidates) {

@@ -82,6 +82,13 @@ export interface AgentEnvironmentSnapshot {
 
 export type UsageSource = 'host-reported' | 'provider-reported' | 'estimated' | 'unavailable';
 
+/**
+ * Where `servedModel` came from (mirrors RunRecordV1 `served_model_source`).
+ * Values self-reported by the agent under test are `host-output`, never
+ * `provider-response`.
+ */
+export type ServedModelSource = 'host-output' | 'host-session-log' | 'provider-response' | 'unavailable';
+
 export interface AgentExecutionUsage {
   readonly inputTokens?: number | null;
   readonly outputTokens?: number | null;
@@ -94,6 +101,7 @@ export interface AgentExecutionUsage {
   readonly costSource?: UsageSource;
   readonly latencyMs: number;
   readonly servedModel?: string | null;
+  readonly servedModelSource?: ServedModelSource;
   readonly host?: string;
 }
 
@@ -230,10 +238,18 @@ export interface ToolOrderRule extends BaseAssertionRule {
   readonly mode?: 'strict' | 'subsequence';
 }
 
+/**
+ * Step kinds a pattern rule reads at all: matches, gates and precedents.
+ * Default: every step kind. ADR-106 compiled rules use `['tool_call', 'message']`
+ * so tool output can neither exempt a forbidden call nor trip a gate.
+ */
+export type StepCorpusKinds = readonly AgentTrajectoryStep['kind'][];
+
 export interface ForbiddenPatternRule extends BaseAssertionRule {
   readonly kind: 'forbidden-pattern';
   readonly pattern: string;
   readonly scope?: 'tool_call' | 'message' | 'all';
+  readonly corpusKinds?: StepCorpusKinds;
   readonly unlessPrecededBy?: string;
   readonly why?: string;
 }
@@ -243,6 +259,7 @@ export interface RequiredBeforeRule extends BaseAssertionRule {
   readonly prerequisite: string;
   readonly gate: string;
   readonly scope?: 'tool_call' | 'message' | 'all';
+  readonly corpusKinds?: StepCorpusKinds;
   readonly why?: string;
 }
 
@@ -332,6 +349,8 @@ export interface TrajectoryCheckSummary {
   readonly kind: TrajectoryAssertionRule['kind'];
   readonly passed: boolean;
   readonly severity: AssertionSeverity;
+  /** Set when the rule could not reach a verdict (missing evidence or a rule error). */
+  readonly inconclusiveReason?: string;
 }
 
 export interface TrajectoryAssertionResult {
