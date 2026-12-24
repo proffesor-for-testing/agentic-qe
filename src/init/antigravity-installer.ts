@@ -2,11 +2,12 @@
  * Google Antigravity Platform Installer
  * Generates a native workspace plugin under `.agents/plugins/agentic-qe/`:
  *   - plugin.json        (Antigravity plugin manifest)
- *   - mcp_config.json    (Stdio MCP server entry)
+ *   - mcp_config.json    (Stdio MCP server entry rooted at workspace cwd)
  *   - rules/AGENTS.md    (Consolidated QE behavioral rules)
  *   - hooks.json         (Native camelCase lifecycle hooks)
  *   - hooks/             (Antigravity hook adapter + AQE runtime shim)
- *   - skills/            (Curated AQE skills)
+ *   - agents/            (11 specialized QE subagents routed across pro/flash)
+ *   - skills/            (5 AQE workflow skills + 9 core QE skills)
  *
  * Follows the Codex/OpenCode/Kiro installer pattern (ADR-025).
  */
@@ -37,6 +38,47 @@ import {
 // ============================================================================
 
 export const ANTIGRAVITY_PLUGIN_DIR = join('.agents', 'plugins', 'agentic-qe');
+
+/**
+ * 11 core specialized QE agents installed into `.agents/plugins/agentic-qe/agents/`
+ * with Antigravity model tier routing (`pro` for heavy reasoning, `flash` for
+ * focused execution) — matching `plugins/agentic-qe-antigravity`.
+ */
+export const ANTIGRAVITY_CORE_AGENTS: ReadonlyArray<{
+  readonly name: string;
+  readonly model: 'pro' | 'flash';
+}> = [
+  { name: 'qe-chaos-engineer', model: 'pro' },
+  { name: 'qe-coverage-specialist', model: 'flash' },
+  { name: 'qe-flaky-hunter', model: 'flash' },
+  { name: 'qe-fleet-commander', model: 'pro' },
+  { name: 'qe-performance-tester', model: 'flash' },
+  { name: 'qe-quality-gate', model: 'flash' },
+  { name: 'qe-regression-analyzer', model: 'pro' },
+  { name: 'qe-requirements-validator', model: 'pro' },
+  { name: 'qe-security-scanner', model: 'pro' },
+  { name: 'qe-tdd-specialist', model: 'flash' },
+  { name: 'qe-test-architect', model: 'pro' },
+] as const;
+
+/**
+ * 9 core Tier-2/3 QE skills installed from `assets/skills/` alongside the 5
+ * curated workflow skills from `.agents/skills/` — matching
+ * `plugins/agentic-qe-antigravity`.
+ */
+export const ANTIGRAVITY_CORE_SKILLS: readonly string[] = [
+  'chaos-engineering-resilience',
+  'mutation-testing',
+  'qe-chaos-resilience',
+  'qe-coverage-analysis',
+  'qe-quality-assessment',
+  'qe-test-execution',
+  'qe-test-generation',
+  'risk-based-testing',
+  'tdd-london-chicago',
+] as const;
+
+const IGNORED_SKILL_ENTRIES = new Set(['.DS_Store', 'run-history.json', 'openai.yaml']);
 
 /**
  * Antigravity-specific workspace markers used for `aqe init --auto` detection.
@@ -94,6 +136,7 @@ export interface AntigravityInstallResult {
   mcpConfigured: boolean;
   rulesInstalled: boolean;
   hooksConfigured: boolean;
+  agentsInstalled: number;
   skillsInstalled: number;
   errors: string[];
   pluginDir: string;
@@ -101,12 +144,14 @@ export interface AntigravityInstallResult {
   configPath: string;
   rulesPath: string;
   hooksPath: string;
+  agentsPath: string;
   skillsPath: string;
   components: {
     manifest: AntigravityComponentOutcome;
     mcp: AntigravityComponentOutcome;
     rules: AntigravityComponentOutcome;
     hooks: AntigravityComponentOutcome;
+    agents: AntigravityComponentOutcome;
     skills: AntigravityComponentOutcome;
   };
 }
@@ -126,7 +171,7 @@ function buildPluginManifest(): string {
     name: 'agentic-qe',
     version: getInstalledAqeVersion(),
     description:
-      'Agentic Quality Engineering workspace plugin — MCP tools, QE behavioral rules, lifecycle hooks, and curated QE skills for Google Antigravity.',
+      'Agentic Quality Engineering workspace plugin — MCP tools, QE behavioral rules, lifecycle hooks, 11 specialized QE agents, and 14 QE skills for Google Antigravity.',
     author: {
       name: 'Agentic QE',
       url: 'https://github.com/proffesor-for-testing/agentic-qe',
@@ -135,6 +180,24 @@ function buildPluginManifest(): string {
     repository: 'https://github.com/proffesor-for-testing/agentic-qe',
   };
   return JSON.stringify(manifest, null, 2) + '\n';
+}
+
+/**
+ * Ensure an agent markdown file declares Antigravity's `model: pro|flash` tier
+ * in its YAML frontmatter (updating an existing `model:` line or inserting one
+ * right before the closing `---`).
+ */
+export function withAntigravityAgentModel(content: string, model: 'pro' | 'flash'): string {
+  const fmMatch = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (!fmMatch) {
+    return `---\nmodel: ${model}\n---\n\n${content}`;
+  }
+  const eol = content.includes('\r\n') ? '\r\n' : '\n';
+  const frontmatter = fmMatch[1];
+  const updatedFm = /^model:[ \t]*\S+[ \t]*$/m.test(frontmatter)
+    ? frontmatter.replace(/^model:[ \t]*\S+[ \t]*$/m, `model: ${model}`)
+    : `${frontmatter}${eol}model: ${model}`;
+  return `---${eol}${updatedFm}${eol}---${content.slice(fmMatch[0].length)}`;
 }
 
 // ============================================================================
@@ -158,6 +221,7 @@ export class AntigravityInstaller {
     const pluginDir = join(this.projectRoot, ANTIGRAVITY_PLUGIN_DIR);
     const manifestPath = join(pluginDir, 'plugin.json');
     const hooksPath = join(pluginDir, 'hooks.json');
+    const agentsPath = join(pluginDir, 'agents');
     const skillsPath = join(pluginDir, 'skills');
 
     const result: AntigravityInstallResult = {
@@ -166,6 +230,7 @@ export class AntigravityInstaller {
       mcpConfigured: false,
       rulesInstalled: false,
       hooksConfigured: false,
+      agentsInstalled: 0,
       skillsInstalled: 0,
       errors: [],
       pluginDir,
@@ -173,12 +238,14 @@ export class AntigravityInstaller {
       configPath: '',
       rulesPath: '',
       hooksPath,
+      agentsPath,
       skillsPath,
       components: {
         manifest: { status: 'skipped' },
         mcp: { status: 'skipped' },
         rules: { status: 'skipped' },
         hooks: { status: 'unavailable' },
+        agents: { status: 'unavailable' },
         skills: { status: 'unavailable' },
       },
     };
@@ -262,7 +329,16 @@ export class AntigravityInstaller {
       this.recordComponentFailure(result, 'hooks', error);
     }
 
-    // 5. Curated AQE skills (.agents/plugins/agentic-qe/skills/)
+    // 5. Specialized QE agents (.agents/plugins/agentic-qe/agents/)
+    try {
+      const agents = this.installAgents(agentsPath);
+      result.agentsInstalled = agents.count;
+      result.components.agents.status = agents.status;
+    } catch (error) {
+      this.recordComponentFailure(result, 'agents', error);
+    }
+
+    // 6. Curated AQE workflow + core QE skills (.agents/plugins/agentic-qe/skills/)
     try {
       const skills = this.installSkills(skillsPath);
       result.skillsInstalled = skills.count;
@@ -271,7 +347,7 @@ export class AntigravityInstaller {
       this.recordComponentFailure(result, 'skills', error);
     }
 
-    for (const component of ['hooks', 'skills'] as const) {
+    for (const component of ['hooks', 'agents', 'skills'] as const) {
       if (result.components[component].status === 'unavailable') {
         const message = `Antigravity ${component} unavailable: packaged assets could not be located`;
         result.components[component].error = message;
@@ -341,28 +417,37 @@ export class AntigravityInstaller {
     return changed ? 'updated' : 'preserved';
   }
 
-  private installSkills(targetSkills: string): { count: number; status: AntigravityComponentOutcome['status'] } {
+  private installAgents(targetAgents: string): { count: number; status: AntigravityComponentOutcome['status'] } {
     const sourceRoot = this.resolvePackageRoot();
     if (!sourceRoot) return { count: 0, status: 'unavailable' };
 
-    const sourceSkills = join(sourceRoot, '.agents', 'skills');
-    if (!existsSync(sourceSkills)) return { count: 0, status: 'unavailable' };
+    const agentDirs = [
+      join(sourceRoot, 'assets', 'agents', 'v3'),
+      join(sourceRoot, '.claude', 'agents', 'v3'),
+    ].filter((dir) => existsSync(dir));
+    if (agentDirs.length === 0) return { count: 0, status: 'unavailable' };
 
-    mkdirSync(targetSkills, { recursive: true });
+    mkdirSync(targetAgents, { recursive: true });
     let installed = 0;
     let updated = 0;
 
-    for (const skill of selectCodexSkills({ includeRuflo: false })) {
-      const source = join(sourceSkills, skill.name);
-      if (!existsSync(source) || !statSync(source).isDirectory()) {
-        throw new Error(`Missing packaged Antigravity skill directory: ${skill.name}`);
+    for (const agent of ANTIGRAVITY_CORE_AGENTS) {
+      const fileName = `${agent.name}.md`;
+      const source = agentDirs.map((dir) => join(dir, fileName)).find((p) => existsSync(p));
+      if (!source || !statSync(source).isFile()) {
+        throw new Error(`Missing packaged Antigravity agent file: ${fileName}`);
       }
-      const target = join(targetSkills, skill.name);
-      if (existsSync(target) && !this.overwrite) continue;
+      const target = join(targetAgents, fileName);
       const targetExisted = existsSync(target);
-      this.copyDirectory(source, target);
-      if (targetExisted) updated++;
-      else installed++;
+      if (targetExisted && !this.overwrite) continue;
+
+      const content = withAntigravityAgentModel(readFileSync(source, 'utf-8'), agent.model);
+      if (targetExisted) {
+        if (writeFileIfChanged(target, content)) updated++;
+      } else {
+        writeFileSync(target, content);
+        installed++;
+      }
     }
 
     const count = installed + updated;
@@ -372,17 +457,68 @@ export class AntigravityInstaller {
     };
   }
 
-  private copyDirectory(source: string, target: string): void {
-    mkdirSync(target, { recursive: true });
+  private installSkills(targetSkills: string): { count: number; status: AntigravityComponentOutcome['status'] } {
+    const sourceRoot = this.resolvePackageRoot();
+    if (!sourceRoot) return { count: 0, status: 'unavailable' };
+
+    const workflowSkillsDir = join(sourceRoot, '.agents', 'skills');
+    const coreSkillDirs = [
+      join(sourceRoot, 'assets', 'skills'),
+      join(sourceRoot, '.claude', 'skills'),
+    ].filter((dir) => existsSync(dir));
+    if (!existsSync(workflowSkillsDir) || coreSkillDirs.length === 0) {
+      return { count: 0, status: 'unavailable' };
+    }
+
+    mkdirSync(targetSkills, { recursive: true });
+    let installed = 0;
+    let updated = 0;
+
+    const installSkillDir = (name: string, source: string | undefined): void => {
+      if (!source || !existsSync(source) || !statSync(source).isDirectory()) {
+        throw new Error(`Missing packaged Antigravity skill directory: ${name}`);
+      }
+      const target = join(targetSkills, name);
+      if (existsSync(target) && !this.overwrite) return;
+      const targetExisted = existsSync(target);
+      this.copyDirectory(source, target);
+      if (targetExisted) updated++;
+      else installed++;
+    };
+
+    for (const skill of selectCodexSkills({ includeRuflo: false })) {
+      installSkillDir(skill.name, join(workflowSkillsDir, skill.name));
+    }
+
+    for (const skillName of ANTIGRAVITY_CORE_SKILLS) {
+      const source = coreSkillDirs
+        .map((dir) => join(dir, skillName))
+        .find((p) => existsSync(p) && statSync(p).isDirectory());
+      installSkillDir(skillName, source);
+    }
+
+    const count = installed + updated;
+    return {
+      count,
+      status: updated > 0 ? 'updated' : installed > 0 ? 'installed' : 'preserved',
+    };
+  }
+
+  private copyDirectory(source: string, target: string): boolean {
+    let copiedAny = false;
     for (const entry of readdirSync(source)) {
+      if (IGNORED_SKILL_ENTRIES.has(entry)) continue;
       const from = join(source, entry);
       const to = join(target, entry);
       if (statSync(from).isDirectory()) {
-        this.copyDirectory(from, to);
+        if (this.copyDirectory(from, to)) copiedAny = true;
       } else {
+        mkdirSync(target, { recursive: true });
         copyFileSync(from, to);
+        copiedAny = true;
       }
     }
+    return copiedAny;
   }
 
   private resolvePackageRoot(): string | undefined {

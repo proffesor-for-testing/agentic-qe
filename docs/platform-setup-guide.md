@@ -415,19 +415,22 @@ npx agentic-qe platform setup antigravity
 This creates a self-contained, auto-discovered Antigravity workspace plugin under `.agents/plugins/agentic-qe/`:
 
 - `.agents/plugins/agentic-qe/plugin.json` — native Antigravity plugin manifest (togglable via `agy plugin enable/disable agentic-qe`)
-- `.agents/plugins/agentic-qe/mcp_config.json` — stdio MCP server configuration (supports `--no-database` and `--no-mcp`)
+- `.agents/plugins/agentic-qe/mcp_config.json` — stdio MCP server configuration with `cwd: "${PLUGIN_ROOT}/../../.."` so `process.cwd()` and `.agentic-qe/memory.db` resolve to the workspace root (supports `--no-database` and `--no-mcp`)
 - `.agents/plugins/agentic-qe/rules/AGENTS.md` — consolidated QE behavioral rules (no collision with Codex root `AGENTS.md`)
-- `.agents/plugins/agentic-qe/hooks.json` + `hooks/` — native Antigravity camelCase lifecycle hooks (`SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`, `Stop`)
-- `.agents/plugins/agentic-qe/skills/` — curated AQE skills (`aqe-plan-quality`, `aqe-plan-work`, `aqe-research`, `aqe-review-quality`, `aqe-test-change`)
+- `.agents/plugins/agentic-qe/hooks.json` + `hooks/` — native Antigravity camelCase lifecycle hooks (`SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`, `Stop`) with per-event deduplication
+- `.agents/plugins/agentic-qe/agents/` — 11 specialized QE agents (`qe-test-architect`, `qe-fleet-commander`, `qe-security-scanner`, `qe-chaos-engineer`, `qe-regression-analyzer`, `qe-requirements-validator` on `pro`; `qe-coverage-specialist`, `qe-flaky-hunter`, `qe-performance-tester`, `qe-quality-gate`, `qe-tdd-specialist` on `flash`)
+- `.agents/plugins/agentic-qe/skills/` — 14 QE skills: 5 workflow skills (`aqe-plan-quality`, `aqe-plan-work`, `aqe-research`, `aqe-review-quality`, `aqe-test-change`) + 9 core QE skills (`qe-test-generation`, `qe-coverage-analysis`, `qe-test-execution`, `qe-chaos-resilience`, `qe-quality-assessment`, `chaos-engineering-resilience`, `mutation-testing`, `risk-based-testing`, `tdd-london-chicago`)
 
 ### Standalone Fleet Plugin
 
-To install the full 11-agent, 9-skill AQE fleet bundle directly in Antigravity:
+To install the full 11-agent, 9-skill AQE fleet bundle globally in Antigravity (its bundled MCP server stores state in Antigravity's `${PLUGIN_DATA}` directory rather than the read-only `PLUGIN_ROOT`):
 
 ```bash
 agy plugin install ./plugins/agentic-qe-antigravity
 agy plugin validate ./plugins/agentic-qe-antigravity --strict
 ```
+
+> **Coexistence**: If you install the global `aqe` plugin **and** also provision a workspace plugin (`.agents/plugins/agentic-qe/`), disable the global plugin's duplicate MCP server (`agy mcp disable aqe_agentic-qe`) so the workspace-scoped `agentic-qe_agentic-qe` server owns the repo's `.agentic-qe/memory.db` while you keep all 11 QE agents and 9 skills. The hook adapter automatically deduplicates identical events across both plugins.
 
 ### Global MCP Registration (Optional)
 

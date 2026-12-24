@@ -75,4 +75,14 @@ describe('plugins/agentic-qe-antigravity copy-drift guard', () => {
     expect(existsSync(join(AGY, copy))).toBe(true);
     expect(readFileSync(join(AGY, copy)).equals(readFileSync(join(ROOT, source)))).toBe(true);
   });
+
+  it('mcp_config.json roots the global plugin MCP server in ${PLUGIN_DATA} instead of read-only PLUGIN_ROOT', () => {
+    const mcp = JSON.parse(read(join(AGY, 'mcp_config.json'))) as {
+      mcpServers?: { 'agentic-qe'?: { cwd?: string; env?: Record<string, string> } };
+    };
+    const server = mcp.mcpServers?.['agentic-qe'];
+    expect(server?.cwd).toBe('${PLUGIN_DATA}');
+    expect(server?.env?.AQE_MEMORY_PATH).toBe('${PLUGIN_DATA}/.agentic-qe/memory.db');
+    expect(server?.env?.AQE_PROJECT_ROOT).toBeUndefined();
+  });
 });

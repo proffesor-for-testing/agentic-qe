@@ -18,7 +18,11 @@ import {
   type PlatformDefinition,
 } from '../../init/platform-config-generator.js';
 import { selectCodexSkills } from '../../init/codex-skill-manifest.js';
-import { ANTIGRAVITY_PLUGIN_DIR } from '../../init/antigravity-installer.js';
+import {
+  ANTIGRAVITY_CORE_AGENTS,
+  ANTIGRAVITY_CORE_SKILLS,
+  ANTIGRAVITY_PLUGIN_DIR,
+} from '../../init/antigravity-installer.js';
 import { toErrorMessage } from '../../shared/error-utils.js';
 
 // ============================================================================
@@ -246,13 +250,23 @@ export function verifyPlatformConfiguration(
       ? 'aqe-runtime.cjs present'
       : 'missing hooks/aqe-runtime.cjs');
 
+    const agentsPath = path.join(pluginDir, 'agents');
+    const missingAgents = ANTIGRAVITY_CORE_AGENTS
+      .filter((agent) => !existsSync(path.join(agentsPath, `${agent.name}.md`)))
+      .map((agent) => agent.name);
+    add('QE agents', missingAgents.length === 0, missingAgents.length === 0
+      ? `${ANTIGRAVITY_CORE_AGENTS.length} required QE agent(s) present`
+      : `missing: ${missingAgents.join(', ')}`);
+
     const skillsPath = path.join(pluginDir, 'skills');
-    const requiredSkills = selectCodexSkills({ includeRuflo: false });
-    const missingSkills = requiredSkills
-      .filter((skill) => !existsSync(path.join(skillsPath, skill.name, 'SKILL.md')))
-      .map((skill) => skill.name);
+    const requiredSkillNames = [
+      ...selectCodexSkills({ includeRuflo: false }).map((skill) => skill.name),
+      ...ANTIGRAVITY_CORE_SKILLS,
+    ];
+    const missingSkills = requiredSkillNames
+      .filter((name) => !existsSync(path.join(skillsPath, name, 'SKILL.md')));
     add('QE skills', missingSkills.length === 0, missingSkills.length === 0
-      ? `${requiredSkills.length} required AQE skill(s) present`
+      ? `${requiredSkillNames.length} required AQE skill(s) present`
       : `missing: ${missingSkills.join(', ')}`);
   }
 
@@ -391,6 +405,7 @@ export function createPlatformCommand(): Command {
           rulesInstalled?: boolean;
           agentsMdInstalled?: boolean;
           hooksConfigured?: boolean;
+          agentsInstalled?: number;
           skillsInstalled?: number;
           errors?: string[];
         };
@@ -415,6 +430,7 @@ export function createPlatformCommand(): Command {
           }
           if (name === 'antigravity') {
             if (result.hooksConfigured) console.log(chalk.gray(`    Hooks: ${ANTIGRAVITY_PLUGIN_DIR}/hooks.json`));
+            console.log(chalk.gray(`    QE agents: ${result.agentsInstalled ?? 0} installed`));
             console.log(chalk.gray(`    QE skills: ${result.skillsInstalled ?? 0} installed`));
           }
         } else {

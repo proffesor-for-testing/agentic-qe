@@ -83,6 +83,7 @@ function captures(): Capture[] {
 function capture(event: 'PreToolUse' | 'PostToolUse', tool: 'edit_file' | 'write_file'): Capture['payload'] {
   const found = captures().find((c) => c.hookArgvEvent === event && c.payload.toolCall.name === tool);
   if (!found) throw new Error(`no ${event} ${tool} capture`);
+  found.payload.artifactDirectoryPath = join(project, '.artifacts');
   return found.payload;
 }
 
@@ -114,6 +115,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   rmSync(recordFile, { force: true });
+  rmSync(join(project, '.artifacts'), { recursive: true, force: true });
 });
 
 afterAll(() => {

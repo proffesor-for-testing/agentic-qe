@@ -226,4 +226,161 @@ process.stdout.write(${JSON.stringify(JSON.stringify(response) + '\n')});
     );
     expect(out).toEqual({ decision: 'allow' });
   });
+
+  describe('per-event deduplication when global and workspace plugins coexist', () => {
+    it('suppresses duplicate PreInvocation injections for the same turn but still runs on a new turn', () => {
+      const counterFile = join(tempDir, 'count.txt');
+      writeFileSync(
+        stubRuntime,
+        `const fs = require('node:fs');
+const n = (fs.existsSync(${JSON.stringify(counterFile)}) ? Number(fs.readFileSync(${JSON.stringify(counterFile)}, 'utf8')) : 0) + 1;
+fs.writeFileSync(${JSON.stringify(counterFile)}, String(n));
+process.stdout.write(JSON.stringify({ recommendedAgent: 'qe-test-architect', confidence: 0.8 }) + '\\n');
+`,
+      );
+      const artifactDir = join(tempDir, 'artifacts');
+      const turn1 = {
+        conversationId: 'conv-dedup',
+        artifactDirectoryPath: artifactDir,
+        cwd: tempDir,
+        invocationNum: 0,
+        initialNumSteps: 1,
+        lastUserInput: 'write tests',
+      };
+
+      const first = runAdapter('route', turn1, { AQE_ANTIGRAVITY_RUNTIME: stubRuntime });
+      const second = runAdapter('route', turn1, { AQE_ANTIGRAVITY_RUNTIME: stubRuntime });
+      expect(first).toHaveProperty('injectSteps');
+      expect(second).toEqual({});
+      expect(Number(require('node:fs').readFileSync(counterFile, 'utf8'))).toBe(1);
+
+      // Next turn has a different initialNumSteps and must run normally
+      const turn2 = { ...turn1, initialNumSteps: 10, lastUserInput: 'check coverage' };
+      const third = runAdapter('route', turn2, { AQE_ANTIGRAVITY_RUNTIME: stubRuntime });
+      expect(third).toHaveProperty('injectSteps');
+      expect(Number(require('node:fs').readFileSync(counterFile, 'utf8'))).toBe(2);
+    });
+
+    it('replays cached PreToolUse deny decisions without re-running the runtime and isolates distinct toolCall ids', () => {
+      const counterFile = join(tempDir, 'pre-count.txt');
+      writeFileSync(
+        stubRuntime,
+        `const fs = require('node:fs');
+const n = (fs.existsSync(${JSON.stringify(counterFile)}) ? Number(fs.readFileSync(${JSON.stringify(counterFile)}, 'utf8')) : 0) + 1;
+fs.writeFileSync(${JSON.stringify(counterFile)}, String(n));
+process.stdout.write(JSON.stringify({ decision: 'block', reason: 'Protected DB' }) + '\\n');
+`,
+      );
+      const artifactDir = join(tempDir, 'artifacts');
+      const payload1 = {
+        conversationId: 'conv-dedup-2',
+        artifactDirectoryPath: artifactDir,
+        cwd: tempDir,
+        toolCall: { id: 'toolu_same', name: 'run_command', args: { CommandLine: 'rm memory.db' } },
+      };
+
+      const first = runAdapter('pre-command', payload1, { AQE_ANTIGRAVITY_RUNTIME: stubRuntime });
+      const second = runAdapter('pre-command', payload1, { AQE_ANTIGRAVITY_RUNTIME: stubRuntime });
+      expect(first).toEqual({ decision: 'deny', reason: 'Protected DB' });
+      expect(second).toEqual({ decision: 'deny', reason: 'Protected DB' });
+      expect(Number(require('node:fs').readFileSync(counterFile, 'utf8'))).toBe(1);
+
+      const payload2 = { ...payload1, toolCall: { ...payload1.toolCall, id: 'toolu_next' } };
+      const third = runAdapter('pre-command', payload2, { AQE_ANTIGRAVITY_RUNTIME: stubRuntime });
+      expect(third).toEqual({ decision: 'deny', reason: 'Protected DB' });
+      expect(Number(require('node:fs').readFileSync(counterFile, 'utf8'))).toBe(2);
+    });
+
+    it('never replays a cached pre-edit decision when the same toolCall.id targets a different file', () => {
+      const counterFile = join(tempDir, 'edit-count.txt');
+      writeFileSync(
+        stubRuntime,
+        `const fs = require('node:fs');
+const n = (fs.existsSync(${JSON.stringify(counterFile)}) ? Number(fs.readFileSync(${JSON.stringify(counterFile)}, 'utf8')) : 0) + 1;
+fs.writeFileSync(${JSON.stringify(counterFile)}, String(n));
+const ev = JSON.parse(fs.readFileSync(0, 'utf8') || '{}');
+const p = ev.tool_input && ev.tool_input.file_path || '';
+if (p.includes('memory.db')) {
+  process.stdout.write(JSON.stringify({ decision: 'block', reason: 'Protected DB' }) + '\\n');
+} else {
+  process.stdout.write(JSON.stringify({ decision: 'allow' }) + '\\n');
+}
+`,
+      );
+      const artifactDir = join(tempDir, 'artifacts');
+      const allowFirst = {
+        conversationId: 'conv-same-id',
+        artifactDirectoryPath: artifactDir,
+        cwd: tempDir,
+        toolCall: { id: 'toolu_reused', name: 'edit_file', args: { Path: '/repo/src/app.ts' } },
+      };
+      const denyProtected = {
+        conversationId: 'conv-same-id',
+        artifactDirectoryPath: artifactDir,
+        cwd: tempDir,
+        toolCall: { id: 'toolu_reused', name: 'edit_file', args: { Path: '/repo/.agentic-qe/memory.db' } },
+      };
+
+      // Allow on ordinary file must NOT be replayed when the same toolCall.id targets memory.db
+      expect(runAdapter('pre-edit', allowFirst, { AQE_ANTIGRAVITY_RUNTIME: stubRuntime })).toEqual({ decision: 'allow' });
+      expect(runAdapter('pre-edit', denyProtected, { AQE_ANTIGRAVITY_RUNTIME: stubRuntime })).toEqual({
+        decision: 'deny',
+        reason: 'Protected DB',
+      });
+      // And deny on memory.db must NOT be replayed for a different file either
+      const allowSecond = {
+        ...allowFirst,
+        toolCall: { id: 'toolu_reused', name: 'edit_file', args: { Path: '/repo/.env.local' } },
+      };
+      expect(runAdapter('pre-edit', allowSecond, { AQE_ANTIGRAVITY_RUNTIME: stubRuntime })).toEqual({ decision: 'allow' });
+      expect(Number(require('node:fs').readFileSync(counterFile, 'utf8'))).toBe(3);
+
+      // Identical call (same toolCall.id AND same file) still deduplicates
+      expect(runAdapter('pre-edit', denyProtected, { AQE_ANTIGRAVITY_RUNTIME: stubRuntime })).toEqual({
+        decision: 'deny',
+        reason: 'Protected DB',
+      });
+      expect(Number(require('node:fs').readFileSync(counterFile, 'utf8'))).toBe(3);
+    });
+
+    it('deduplicates PostToolUse, SessionStart, and Stop per event key', () => {
+      const counterFile = join(tempDir, 'post-count.txt');
+      writeFileSync(
+        stubRuntime,
+        `const fs = require('node:fs');
+const n = (fs.existsSync(${JSON.stringify(counterFile)}) ? Number(fs.readFileSync(${JSON.stringify(counterFile)}, 'utf8')) : 0) + 1;
+fs.writeFileSync(${JSON.stringify(counterFile)}, String(n));
+process.stdout.write('{}\\n');
+`,
+      );
+      const artifactDir = join(tempDir, 'artifacts');
+
+      const postPayload = {
+        conversationId: 'conv-dedup-3',
+        artifactDirectoryPath: artifactDir,
+        cwd: tempDir,
+        toolCall: { id: 'toolu_post', name: 'run_command', args: { CommandLine: 'npm test' } },
+      };
+      runAdapter('post-command', postPayload, { AQE_ANTIGRAVITY_RUNTIME: stubRuntime });
+      runAdapter('post-command', postPayload, { AQE_ANTIGRAVITY_RUNTIME: stubRuntime });
+      expect(Number(require('node:fs').readFileSync(counterFile, 'utf8'))).toBe(1);
+
+      const startPayload = { conversationId: 'conv-dedup-3', artifactDirectoryPath: artifactDir, cwd: tempDir };
+      runAdapter('session-start', startPayload, { AQE_ANTIGRAVITY_RUNTIME: stubRuntime });
+      runAdapter('session-start', startPayload, { AQE_ANTIGRAVITY_RUNTIME: stubRuntime });
+      expect(Number(require('node:fs').readFileSync(counterFile, 'utf8'))).toBe(2);
+
+      const stopPayload = {
+        conversationId: 'conv-dedup-3',
+        artifactDirectoryPath: artifactDir,
+        cwd: tempDir,
+        executionNum: 1,
+        terminationReason: 'NO_TOOL_CALL',
+      };
+      expect(runAdapter('stop', stopPayload, { AQE_ANTIGRAVITY_RUNTIME: stubRuntime })).toEqual({ decision: 'allow' });
+      expect(runAdapter('stop', stopPayload, { AQE_ANTIGRAVITY_RUNTIME: stubRuntime })).toEqual({ decision: 'allow' });
+      // Stop invokes post-route + session-end (2 calls) once, not 4
+      expect(Number(require('node:fs').readFileSync(counterFile, 'utf8'))).toBe(4);
+    });
+  });
 });

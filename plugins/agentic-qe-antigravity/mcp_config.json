@@ -8,8 +8,9 @@
         "agentic-qe@3.16.1",
         "mcp"
       ],
+      "cwd": "${PLUGIN_DATA}",
       "env": {
-        "AQE_MEMORY_PATH": ".agentic-qe/memory.db",
+        "AQE_MEMORY_PATH": "${PLUGIN_DATA}/.agentic-qe/memory.db",
         "AQE_V3_MODE": "true"
       }
     }
