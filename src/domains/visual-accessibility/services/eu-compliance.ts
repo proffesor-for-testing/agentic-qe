@@ -12,6 +12,7 @@
 
 import { Result, ok, err } from '../../../shared/types/index.js';
 import type { MemoryBackend } from '../../../kernel/interfaces.js';
+import { VISUAL_ACCESSIBILITY_NAMESPACE, VISUAL_ACCESSIBILITY_READ } from '../memory-namespaces.js';
 import { toError } from '../../../shared/error-utils.js';
 import type {
   AccessibilityReport,
@@ -887,7 +888,7 @@ export class EUComplianceService {
   private async cacheReport(report: EUComplianceReport): Promise<void> {
     const cacheKey = `eu-compliance:${this.hashUrl(report.url)}`;
     await this.memory.set(cacheKey, report, {
-      namespace: 'visual-accessibility',
+      namespace: VISUAL_ACCESSIBILITY_NAMESPACE,
       ttl: this.config.cacheTTL,
     });
   }
@@ -897,7 +898,7 @@ export class EUComplianceService {
    */
   async getCachedReport(url: string): Promise<EUComplianceReport | null> {
     const cacheKey = `eu-compliance:${this.hashUrl(url)}`;
-    const cached = await this.memory.get<EUComplianceReport>(cacheKey);
+    const cached = await this.memory.get<EUComplianceReport>(cacheKey, VISUAL_ACCESSIBILITY_READ);
     return cached ?? null;
   }
 

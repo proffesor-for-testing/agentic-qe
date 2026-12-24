@@ -20,6 +20,8 @@ import {
   AgentCoordinator,
   AgentSpawnConfig,
 } from '../../kernel/interfaces.js';
+import { VISUAL_ACCESSIBILITY_NAMESPACE, VISUAL_ACCESSIBILITY_READ } from './memory-namespaces.js';
+import { reviveScreenshot } from './stored-evidence.js';
 import {
   IVisualAccessibilityCoordinator,
   Viewport,
@@ -36,6 +38,7 @@ import {
   ViolationRemediation,
   VisualTestingStatus,
   VisualDiff,
+  Screenshot,
   TopAccessibilityIssue,
   VisualTestItem,
   VisualTestPrioritizationContext,
@@ -585,7 +588,8 @@ export class VisualAccessibilityCoordinator
       for (const diffId of diffIds) {
         // Get the diff from memory
         const diff = await this.memory.get<VisualDiff>(
-          `visual-accessibility:diff:${diffId}`
+          `visual-accessibility:diff:${diffId}`,
+          VISUAL_ACCESSIBILITY_READ
         );
 
         if (!diff) {
@@ -593,9 +597,10 @@ export class VisualAccessibilityCoordinator
         }
 
         // Get the comparison screenshot and set it as new baseline
-        const screenshot = await this.memory.get<any>(
-          `visual-accessibility:screenshot:${diff.comparisonId}`
-        );
+        const screenshot = reviveScreenshot(await this.memory.get<Screenshot>(
+          `visual-accessibility:screenshot:${diff.comparisonId}`,
+          VISUAL_ACCESSIBILITY_READ
+        ));
 
         if (screenshot) {
           // #1713: an invalid image is refused and the existing baseline is kept
@@ -656,19 +661,21 @@ export class VisualAccessibilityCoordinator
       // Get baseline count
       const baselineKeys = await this.memory.search(
         'visual-accessibility:baseline:*',
-        1000
+        1000,
+        VISUAL_ACCESSIBILITY_READ
       );
       const baselineCount = baselineKeys.length;
 
       // Get pending reviews (diffs with status 'changed' or 'failed')
       const diffKeys = await this.memory.search(
         'visual-accessibility:diff:*',
-        1000
+        1000,
+        VISUAL_ACCESSIBILITY_READ
       );
       let pendingReviews = 0;
 
       for (const key of diffKeys) {
-        const diff = await this.memory.get<VisualDiff>(key);
+        const diff = await this.memory.get<VisualDiff>(key, VISUAL_ACCESSIBILITY_READ);
         if (diff && (diff.status === 'changed' || diff.status === 'failed')) {
           pendingReviews++;
         }
@@ -842,13 +849,15 @@ export class VisualAccessibilityCoordinator
     threshold?: number;
   }): Promise<Result<{ diffPercentage: number; passed: boolean; diffImagePath?: string }, Error>> {
     try {
-      const baselineScreenshot = await this.memory.get<any>(
-        `visual-accessibility:screenshot:${options.baseline}`
-      );
+      const baselineScreenshot = reviveScreenshot(await this.memory.get<Screenshot>(
+        `visual-accessibility:screenshot:${options.baseline}`,
+        VISUAL_ACCESSIBILITY_READ
+      ));
 
-      const currentScreenshot = await this.memory.get<any>(
-        `visual-accessibility:screenshot:${options.current}`
-      );
+      const currentScreenshot = reviveScreenshot(await this.memory.get<Screenshot>(
+        `visual-accessibility:screenshot:${options.current}`,
+        VISUAL_ACCESSIBILITY_READ
+      ));
 
       // #1696: no simulated pass. Unknown screenshots or an unmeasured diff are errors.
       if (!baselineScreenshot || !currentScreenshot) {
@@ -1483,7 +1492,7 @@ export class VisualAccessibilityCoordinator
       await this.memory.set(
         `visual-accessibility:embedding:${url}:${viewport.width}x${viewport.height}`,
         { embedding, url, viewport, diffScore, passed, timestamp: new Date() },
-        { namespace: 'visual-accessibility', persist: true }
+        { namespace: VISUAL_ACCESSIBILITY_NAMESPACE, persist: true }
       );
 
       logger.info(`Stored visual pattern for ${url} at ${viewport.width}x${viewport.height}`);
@@ -1612,7 +1621,8 @@ export class VisualAccessibilityCoordinator
 
   private async loadWorkflowState(): Promise<void> {
     const savedState = await this.memory.get<WorkflowStatus[]>(
-      'visual-accessibility:coordinator:workflows'
+      'visual-accessibility:coordinator:workflows',
+      VISUAL_ACCESSIBILITY_READ
     );
 
     if (savedState) {
@@ -1632,7 +1642,7 @@ export class VisualAccessibilityCoordinator
     await this.memory.set(
       'visual-accessibility:coordinator:workflows',
       workflows,
-      { namespace: 'visual-accessibility', persist: true }
+      { namespace: VISUAL_ACCESSIBILITY_NAMESPACE, persist: true }
     );
   }
 

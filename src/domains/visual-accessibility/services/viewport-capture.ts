@@ -17,6 +17,8 @@ import { v4 as uuidv4 } from 'uuid';
 import { Result, ok, err } from '../../../shared/types/index.js';
 import { FilePath } from '../../../shared/value-objects/index.js';
 import { MemoryBackend } from '../../../kernel/interfaces.js';
+import { VISUAL_ACCESSIBILITY_NAMESPACE, VISUAL_ACCESSIBILITY_READ } from '../memory-namespaces.js';
+import { reviveScreenshot } from '../stored-evidence.js';
 import { Screenshot, Viewport, ScreenshotMetadata } from '../interfaces.js';
 import type {
   VibiumClient,
@@ -796,10 +798,10 @@ export class ViewportCaptureService implements IViewportCaptureService {
    * Get stored screenshot by ID
    */
   async getScreenshot(id: string): Promise<Screenshot | null> {
-    const screenshot = await this.memory.get<Screenshot>(
-      `visual-accessibility:viewport-capture:screenshot:${id}`
-    );
-    return screenshot ?? null;
+    return reviveScreenshot(await this.memory.get<Screenshot>(
+      `visual-accessibility:viewport-capture:screenshot:${id}`,
+      VISUAL_ACCESSIBILITY_READ
+    ));
   }
 
   // ============================================================================
@@ -1263,7 +1265,7 @@ export class ViewportCaptureService implements IViewportCaptureService {
     await this.memory.set(
       `visual-accessibility:viewport-capture:screenshot:${screenshot.id}`,
       screenshot,
-      { namespace: 'visual-accessibility', ttl: 86400 * 7 } // 7 days
+      { namespace: VISUAL_ACCESSIBILITY_NAMESPACE, ttl: 86400 * 7 } // 7 days
     );
   }
 
@@ -1277,7 +1279,7 @@ export class ViewportCaptureService implements IViewportCaptureService {
     await this.memory.set(
       `visual-accessibility:viewport-capture:multi:${resultId}`,
       result,
-      { namespace: 'visual-accessibility', ttl: 86400 * 30 } // 30 days
+      { namespace: VISUAL_ACCESSIBILITY_NAMESPACE, ttl: 86400 * 30 } // 30 days
     );
   }
 
@@ -1291,7 +1293,7 @@ export class ViewportCaptureService implements IViewportCaptureService {
     await this.memory.set(
       `visual-accessibility:viewport-capture:analysis:${analysisId}`,
       analysis,
-      { namespace: 'visual-accessibility', ttl: 86400 * 30 } // 30 days
+      { namespace: VISUAL_ACCESSIBILITY_NAMESPACE, ttl: 86400 * 30 } // 30 days
     );
   }
 

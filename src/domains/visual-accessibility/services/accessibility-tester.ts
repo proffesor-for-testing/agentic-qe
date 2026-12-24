@@ -26,6 +26,7 @@ import { LoggerFactory } from '../../../logging/index.js';
 import { v4 as uuidv4 } from 'uuid';
 import { Result, ok, err } from '../../../shared/types/index.js';
 import { MemoryBackend } from '../../../kernel/interfaces.js';
+import { VISUAL_ACCESSIBILITY_NAMESPACE, VISUAL_ACCESSIBILITY_READ } from '../memory-namespaces.js';
 import {
   IAccessibilityAuditingService,
   AccessibilityReport,
@@ -361,7 +362,7 @@ export class AccessibilityTesterService implements IAccessibilityAuditingService
       if (urlProblem) return err(new CallerInputError(urlProblem));
       // v3 (#1145, #1228): never serve a guessed result cached by an earlier version.
       const cacheKey = `visual-accessibility:contrast:v3:${hashUrl(url)}`;
-      const cached = await this.memory.get<ContrastAnalysis[]>(cacheKey);
+      const cached = await this.memory.get<ContrastAnalysis[]>(cacheKey, VISUAL_ACCESSIBILITY_READ);
       if (cached) return ok(cached);
 
       const level = this.config.defaultWCAGLevel;
@@ -371,7 +372,7 @@ export class AccessibilityTesterService implements IAccessibilityAuditingService
       );
       if (!result.success) return err(notMeasuredError('Color contrast', url, result.error.message));
 
-      await this.memory.set(cacheKey, result.value, { namespace: 'visual-accessibility', ttl: 3600 });
+      await this.memory.set(cacheKey, result.value, { namespace: VISUAL_ACCESSIBILITY_NAMESPACE, ttl: 3600 });
       return ok(result.value);
     } catch (error) {
       return err(toError(error));
@@ -454,7 +455,7 @@ export class AccessibilityTesterService implements IAccessibilityAuditingService
       if (urlProblem) return err(new CallerInputError(urlProblem));
       // v3 (#1228): earlier versions cached hasVisibleFocus: true without measuring it.
       const cacheKey = `visual-accessibility:keyboard:v3:${hashUrl(url)}`;
-      const cached = await this.memory.get<KeyboardNavigationReport>(cacheKey);
+      const cached = await this.memory.get<KeyboardNavigationReport>(cacheKey, VISUAL_ACCESSIBILITY_READ);
       if (cached) return ok(cached);
 
       if (!this.config.enableKeyboardCheck) {
@@ -466,7 +467,7 @@ export class AccessibilityTesterService implements IAccessibilityAuditingService
       );
       if (!result.success) return err(notMeasuredError('Keyboard navigation', url, result.error.message));
 
-      await this.memory.set(cacheKey, result.value, { namespace: 'visual-accessibility', ttl: 3600 });
+      await this.memory.set(cacheKey, result.value, { namespace: VISUAL_ACCESSIBILITY_NAMESPACE, ttl: 3600 });
       return ok(result.value);
     } catch (error) {
       return err(toError(error));
@@ -482,13 +483,13 @@ export class AccessibilityTesterService implements IAccessibilityAuditingService
     await this.memory.set(
       `visual-accessibility:report:${reportId}`,
       report,
-      { namespace: 'visual-accessibility', persist: true }
+      { namespace: VISUAL_ACCESSIBILITY_NAMESPACE, persist: true }
     );
 
     await this.memory.set(
       `visual-accessibility:latest:${hashUrl(report.url)}`,
       report,
-      { namespace: 'visual-accessibility', persist: true }
+      { namespace: VISUAL_ACCESSIBILITY_NAMESPACE, persist: true }
     );
   }
 
