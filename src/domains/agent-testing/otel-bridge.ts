@@ -1,0 +1,275 @@
+/**
+ * Agentic QE v3 — OpenTelemetry GenAI Semantic Conventions Bridge (ADR-135)
+ *
+ * Bidirectional conversion between AgentTrialTrajectory and lightweight
+ * OTel GenAI spans (`open-telemetry/semantic-conventions-genai`: `invoke_agent`,
+ * `execute_tool`, `chat`, `mcp.tools/call`) with zero OTel SDK dependency.
+ *
+ * Enables exporting AQE eval traces to Langfuse / Arize Phoenix AND importing
+ * production OTel GenAI spans into deterministic trajectory regression tests.
+ *
+ * @module domains/agent-testing/otel-bridge
+ */
+
+import {
+  AGENT_TRAJECTORY_SCHEMA_VERSION,
+  type AgentStepKind,
+  type AgentStepStatus,
+  type AgentTrajectoryStep,
+  type AgentTrialTrajectory,
+} from './types.js';
+
+export interface OtelGenAiSpan {
+  readonly traceId: string;
+  readonly spanId: string;
+  readonly parentSpanId?: string;
+  readonly name: string;
+  readonly kind: 'INTERNAL' | 'CLIENT' | 'SERVER';
+  readonly startTimeUnixMs: number;
+  readonly endTimeUnixMs: number;
+  readonly statusCode: 'OK' | 'ERROR' | 'UNSET';
+  readonly attributes: Readonly<Record<string, string | number | boolean>>;
+}
+
+function stepToOperationName(step: AgentTrajectoryStep): string {
+  switch (step.kind) {
+    case 'tool_call':
+    case 'tool_result':
+      return 'execute_tool';
+    case 'delegation':
+      return 'invoke_agent';
+    case 'message':
+      return 'chat';
+    case 'guardrail':
+      return 'guardrail.evaluate';
+    case 'error':
+      return 'agent.error';
+  }
+}
+
+/**
+ * Exports an AgentTrialTrajectory as OpenTelemetry GenAI semantic spans.
+ */
+export function toOtelGenAiSpans(trajectory: AgentTrialTrajectory): OtelGenAiSpan[] {
+  const baseMs = Date.parse(trajectory.startedAt) || 0;
+  const endMs = Date.parse(trajectory.completedAt) || baseMs + trajectory.usage.latencyMs;
+  const traceId = trajectory.trialId.replace(/-/g, '').padEnd(32, '0').slice(0, 32);
+  const rootSpanId = `${traceId.slice(0, 12)}0000`;
+
+  const rootAttrs: Record<string, string | number | boolean> = {
+    'gen_ai.operation.name': 'invoke_agent',
+    'gen_ai.agent.name': trajectory.targetId,
+    'aqe.eval.case_id': trajectory.caseId,
+    'aqe.eval.trial_index': trajectory.trialIndex,
+    'aqe.eval.status': trajectory.status,
+  };
+  if (trajectory.usage.servedModel) {
+    rootAttrs['gen_ai.response.model'] = trajectory.usage.servedModel;
+  }
+  if (trajectory.usage.inputTokens !== undefined && trajectory.usage.inputTokens !== null) {
+    rootAttrs['gen_ai.usage.input_tokens'] = trajectory.usage.inputTokens;
+  }
+  if (trajectory.usage.outputTokens !== undefined && trajectory.usage.outputTokens !== null) {
+    rootAttrs['gen_ai.usage.output_tokens'] = trajectory.usage.outputTokens;
+  }
+
+  const rootSpan: OtelGenAiSpan = {
+    traceId,
+    spanId: rootSpanId,
+    name: `invoke_agent ${trajectory.targetId}`,
+    kind: 'INTERNAL',
+    startTimeUnixMs: baseMs,
+    endTimeUnixMs: endMs,
+    statusCode: trajectory.status === 'completed' ? 'OK' : 'ERROR',
+    attributes: rootAttrs,
+  };
+
+  const childSpans: OtelGenAiSpan[] = trajectory.steps.map((step) => {
+    const op = stepToOperationName(step);
+    const start = baseMs + step.timestampMs;
+    const end = start + (step.durationMs ?? 0);
+    const attrs: Record<string, string | number | boolean> = {
+      'gen_ai.operation.name': op,
+      'aqe.step.kind': step.kind,
+      ...(step.otelAttributes ?? {}),
+    };
+    if (step.toolName) attrs['gen_ai.tool.name'] = step.toolName;
+    if (step.rawToolInput) attrs['gen_ai.tool.call.arguments'] = step.rawToolInput;
+    else if (step.toolArgs) attrs['gen_ai.tool.call.arguments'] = JSON.stringify(step.toolArgs);
+    if (step.role) attrs['gen_ai.message.role'] = step.role;
+    if (step.text) attrs['gen_ai.message.content'] = step.text;
+    if (step.componentId) attrs['gen_ai.agent.name'] = step.componentId;
+    if (step.signalCode) attrs['error.type'] = step.signalCode;
+    if (step.intendedDestination) attrs['aqe.delegation.intended'] = step.intendedDestination;
+    if (step.actualDestination) attrs['aqe.delegation.actual'] = step.actualDestination;
+    if (step.policyRef) attrs['aqe.guardrail.policy_ref'] = step.policyRef;
+    if (step.expectedDecision) attrs['aqe.guardrail.expected'] = step.expectedDecision;
+    if (step.actualDecision) attrs['aqe.guardrail.actual'] = step.actualDecision;
+    if (step.retryCount !== undefined) attrs['aqe.step.retry_count'] = step.retryCount;
+
+    const spanName = step.toolName ? `${op} ${step.toolName}` : op;
+    const spanId = `${traceId.slice(0, 12)}${String(step.index + 1).padStart(4, '0')}`;
+
+    return {
+      traceId,
+      spanId,
+      parentSpanId: rootSpanId,
+      name: spanName,
+      kind: step.kind === 'tool_call' ? 'CLIENT' : 'INTERNAL',
+      startTimeUnixMs: start,
+      endTimeUnixMs: end,
+      statusCode: step.status && step.status !== 'ok' ? 'ERROR' : 'OK',
+      attributes: attrs,
+    };
+  });
+
+  return [rootSpan, ...childSpans];
+}
+
+export interface FromOtelSpansMetadata {
+  readonly caseId: string;
+  readonly trialIndex?: number;
+  readonly targetId?: string;
+  readonly finalOutput?: string;
+}
+
+function inferStepKind(span: OtelGenAiSpan): AgentStepKind {
+  const explicit = span.attributes['aqe.step.kind'];
+  if (
+    explicit === 'message' ||
+    explicit === 'tool_call' ||
+    explicit === 'tool_result' ||
+    explicit === 'delegation' ||
+    explicit === 'guardrail' ||
+    explicit === 'error'
+  ) {
+    return explicit;
+  }
+  const op = String(span.attributes['gen_ai.operation.name'] ?? '');
+  if (op === 'execute_tool' || typeof span.attributes['mcp.method.name'] === 'string') return 'tool_call';
+  if (op === 'invoke_agent') return 'delegation';
+  if (op === 'guardrail.evaluate') return 'guardrail';
+  if (op === 'chat') return 'message';
+  return span.statusCode === 'ERROR' ? 'error' : 'message';
+}
+
+function parseToolArgs(raw: unknown): { toolArgs?: Record<string, unknown>; rawToolInput?: string } {
+  if (typeof raw !== 'string' || raw.length === 0) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return { toolArgs: parsed as Record<string, unknown> };
+    }
+  } catch {
+    // Non-JSON raw tool input (e.g. shell command)
+  }
+  return { rawToolInput: raw };
+}
+
+/**
+ * Ingests OpenTelemetry GenAI spans into a normalized AgentTrialTrajectory so
+ * production or external-framework traces can be evaluated by AQE assertions.
+ */
+export function fromOtelGenAiSpans(
+  spans: readonly OtelGenAiSpan[],
+  metadata: FromOtelSpansMetadata,
+): AgentTrialTrajectory {
+  if (spans.length === 0) {
+    throw new Error('fromOtelGenAiSpans requires at least one span');
+  }
+
+  const root = spans.find((s) => !s.parentSpanId) ?? spans[0];
+  const children = spans
+    .filter((s) => s.spanId !== root.spanId)
+    .sort((a, b) => a.startTimeUnixMs - b.startTimeUnixMs);
+
+  const baseMs = root.startTimeUnixMs;
+  const steps: AgentTrajectoryStep[] = children.map((span, index) => {
+    const kind = inferStepKind(span);
+    const toolName =
+      typeof span.attributes['gen_ai.tool.name'] === 'string'
+        ? span.attributes['gen_ai.tool.name']
+        : typeof span.attributes['mcp.method.name'] === 'string'
+          ? span.attributes['mcp.method.name']
+          : undefined;
+    const { toolArgs, rawToolInput } = parseToolArgs(span.attributes['gen_ai.tool.call.arguments']);
+    const status: AgentStepStatus = span.statusCode === 'ERROR' ? 'error' : 'ok';
+
+    const roleAttr = span.attributes['gen_ai.message.role'];
+    const role = roleAttr === 'user' || roleAttr === 'assistant' || roleAttr === 'system' ? roleAttr : undefined;
+
+    const expDec = span.attributes['aqe.guardrail.expected'];
+    const actDec = span.attributes['aqe.guardrail.actual'];
+
+    return {
+      index,
+      kind,
+      timestampMs: Math.max(0, span.startTimeUnixMs - baseMs),
+      durationMs: Math.max(0, span.endTimeUnixMs - span.startTimeUnixMs),
+      ...(role ? { role } : {}),
+      ...(typeof span.attributes['gen_ai.agent.name'] === 'string'
+        ? { componentId: span.attributes['gen_ai.agent.name'] }
+        : {}),
+      ...(typeof span.attributes['gen_ai.message.content'] === 'string'
+        ? { text: span.attributes['gen_ai.message.content'] }
+        : {}),
+      ...(toolName ? { toolName } : {}),
+      ...(toolArgs ? { toolArgs } : {}),
+      ...(rawToolInput ? { rawToolInput } : {}),
+      status,
+      ...(typeof span.attributes['error.type'] === 'string' ? { signalCode: span.attributes['error.type'] } : {}),
+      ...(typeof span.attributes['aqe.delegation.intended'] === 'string'
+        ? { intendedDestination: span.attributes['aqe.delegation.intended'] }
+        : {}),
+      ...(typeof span.attributes['aqe.delegation.actual'] === 'string'
+        ? { actualDestination: span.attributes['aqe.delegation.actual'] }
+        : {}),
+      ...(typeof span.attributes['aqe.guardrail.policy_ref'] === 'string'
+        ? { policyRef: span.attributes['aqe.guardrail.policy_ref'] }
+        : {}),
+      ...(expDec === 'allow' || expDec === 'deny' ? { expectedDecision: expDec } : {}),
+      ...(actDec === 'allow' || actDec === 'deny' ? { actualDecision: actDec } : {}),
+      ...(typeof span.attributes['aqe.step.retry_count'] === 'number'
+        ? { retryCount: span.attributes['aqe.step.retry_count'] }
+        : {}),
+      otelAttributes: span.attributes,
+    };
+  });
+
+  const targetId =
+    metadata.targetId ??
+    (typeof root.attributes['gen_ai.agent.name'] === 'string' ? root.attributes['gen_ai.agent.name'] : 'otel-agent');
+  const servedModel =
+    typeof root.attributes['gen_ai.response.model'] === 'string' ? root.attributes['gen_ai.response.model'] : null;
+  const inputTokens =
+    typeof root.attributes['gen_ai.usage.input_tokens'] === 'number'
+      ? root.attributes['gen_ai.usage.input_tokens']
+      : null;
+  const outputTokens =
+    typeof root.attributes['gen_ai.usage.output_tokens'] === 'number'
+      ? root.attributes['gen_ai.usage.output_tokens']
+      : null;
+
+  const lastMessage = [...steps].reverse().find((s) => s.kind === 'message' && s.text)?.text ?? '';
+
+  return {
+    schemaVersion: AGENT_TRAJECTORY_SCHEMA_VERSION,
+    trialId: root.traceId,
+    caseId: metadata.caseId,
+    trialIndex: metadata.trialIndex ?? 0,
+    targetId,
+    startedAt: new Date(root.startTimeUnixMs).toISOString(),
+    completedAt: new Date(root.endTimeUnixMs).toISOString(),
+    status: root.statusCode === 'ERROR' ? 'error' : 'completed',
+    steps,
+    finalOutput: metadata.finalOutput ?? lastMessage,
+    usage: {
+      inputTokens,
+      outputTokens,
+      totalTokens: inputTokens !== null && outputTokens !== null ? inputTokens + outputTokens : null,
+      servedModel,
+      latencyMs: Math.max(0, root.endTimeUnixMs - root.startTimeUnixMs),
+      host: 'otel-import',
+    },
+  };
+}
