@@ -22,7 +22,7 @@ import type {
   VibiumClient,
   ScreenshotOptions as VibiumScreenshotOptions,
 } from '../../../integrations/vibium/types.js';
-import { compareCapturedImages } from './visual-capture-evidence.js';
+import { compareCapturedImages, persistCapturedImage } from './visual-capture-evidence.js';
 import { toErrorMessage, toError } from '../../../shared/error-utils.js';
 import {
   getBrowserClientForUseCase,
@@ -672,6 +672,7 @@ export class ViewportCaptureService implements IViewportCaptureService {
     options?: SingleCaptureOptions
   ): Promise<Result<ViewportCaptureResult, Error>> {
     const startTime = Date.now();
+    let browserFailure: string | undefined;
 
     try {
       // First, try agent-browser if available (provides device emulation)
@@ -687,6 +688,8 @@ export class ViewportCaptureService implements IViewportCaptureService {
         if (result.success && result.value.success) {
           return result;
         }
+        // #1713: keep the reason (e.g. an invalid image) for the not-captured result
+        browserFailure = result.success ? result.value.error : result.error.message;
         // Log failure and try next option
         logger.warn(`Browser client capture failed, trying Vibium`);
       }
@@ -700,7 +703,7 @@ export class ViewportCaptureService implements IViewportCaptureService {
       }
 
       // #1696: no simulated capture
-      return this.notCaptured(url, viewport, startTime);
+      return this.notCaptured(url, viewport, startTime, browserFailure);
     } catch (error) {
       const captureTimeMs = Date.now() - startTime;
       return ok({
@@ -861,11 +864,14 @@ export class ViewportCaptureService implements IViewportCaptureService {
 
         const captureTimeMs = Date.now() - startTime;
 
+        // #1713: only a valid image on disk is a capture, never an invented path
+        const imagePath = await persistCapturedImage(ssResult.value);
+
         // Create screenshot object
         const screenshot = this.createScreenshot(
           url,
           viewport,
-          ssResult.value.path ?? undefined,
+          imagePath,
           options?.fullPage ?? this.config.fullPageDefault,
           captureTimeMs
         );
@@ -959,11 +965,14 @@ export class ViewportCaptureService implements IViewportCaptureService {
 
       const captureTimeMs = Date.now() - startTime;
 
+      // #1713: only a valid image on disk is a capture, never an invented path
+      const imagePath = await persistCapturedImage(ssResult.value);
+
       // Create screenshot object
       const screenshot = this.createScreenshot(
         url,
         viewport,
-        ssResult.value.path ?? undefined,
+        imagePath,
         options?.fullPage ?? this.config.fullPageDefault,
         captureTimeMs
       );
@@ -999,7 +1008,8 @@ export class ViewportCaptureService implements IViewportCaptureService {
   private notCaptured(
     url: string,
     viewport: Viewport,
-    startTime: number
+    startTime: number,
+    browserFailure?: string
   ): Result<ViewportCaptureResult, Error> {
     return ok({
       viewport,
@@ -1008,7 +1018,9 @@ export class ViewportCaptureService implements IViewportCaptureService {
       captureTimeMs: Date.now() - startTime,
       success: false,
       error: `Screenshot not captured for ${url} at ${viewport.width}x${viewport.height}: ` +
-        'no browser capture backend (agent-browser or an active Vibium session) produced an image.',
+        (browserFailure
+          ? `no browser capture backend produced a valid image (agent-browser: ${browserFailure}).`
+          : 'no browser capture backend (agent-browser or an active Vibium session) produced an image.'),
     });
   }
 

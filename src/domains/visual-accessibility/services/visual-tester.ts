@@ -26,6 +26,7 @@ import { getClaudeModelForTier } from '../../../shared/llm/model-registry.js';
 import {
   ScreenshotNotCapturedError,
   compareCapturedImages,
+  imageEvidenceReason,
 } from './visual-capture-evidence.js';
 
 /**
@@ -364,10 +365,19 @@ export class VisualTesterService implements IVisualTestingService {
   }
 
   /**
-   * Set screenshot as new baseline
+   * Set screenshot as new baseline.
+   *
+   * #1713: only a valid PNG/JPEG image becomes a baseline. An empty, missing,
+   * non-image or truncated file is refused and nothing is stored, so an
+   * invalid capture can neither create nor overwrite a baseline.
    */
   async setBaseline(screenshot: Screenshot): Promise<Result<string, Error>> {
     try {
+      const invalidReason = await imageEvidenceReason(screenshot.path?.value, `Screenshot ${screenshot.id}`);
+      if (invalidReason) {
+        return err(new ScreenshotNotCapturedError(`Baseline not recorded: ${invalidReason}.`));
+      }
+
       const baselineKey = this.getBaselineKey(screenshot.url, screenshot.viewport);
 
       await this.memory.set(

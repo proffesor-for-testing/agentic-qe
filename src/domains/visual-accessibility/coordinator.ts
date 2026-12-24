@@ -57,7 +57,7 @@ import {
 } from './services/responsive-tester.js';
 import { contrastValues, contrastValuesMeasured, defaultRequiredRatio } from './services/accessibility-contrast.js';
 import {
-  missingImageReason,
+  imageEvidenceReason,
   visualReportStatus,
 } from './services/visual-capture-evidence.js';
 import { A2CAlgorithm } from '../../integrations/rl-suite/algorithms/a2c.js';
@@ -356,9 +356,10 @@ export class VisualAccessibilityCoordinator
       for (const { url, viewport } of testList) {
           const screenshotResult = await this.visualTester.captureScreenshot(url, { viewport });
 
-          // #1696: no image means nothing was tested; never a failure, a pass or a baseline
+          // #1696: no image means nothing was tested; never a failure, a pass or a baseline.
+          // #1713: an empty, non-image or truncated file is no image either.
           const notCaptured = screenshotResult.success
-            ? missingImageReason(screenshotResult.value.path?.value, 'Screenshot')
+            ? await imageEvidenceReason(screenshotResult.value.path?.value, 'Screenshot')
             : screenshotResult.error.message;
           if (!screenshotResult.success || notCaptured) {
             notMeasured++;
@@ -374,8 +375,16 @@ export class VisualAccessibilityCoordinator
           const baseline = await this.visualTester.getBaseline(url, viewport);
 
           if (!baseline) {
-            // No baseline, set this as baseline
-            await this.visualTester.setBaseline(screenshot);
+            // No baseline, set this as baseline. #1713: an image setBaseline
+            // refuses is not a new baseline; the step is not measured.
+            const baselineResult = await this.visualTester.setBaseline(screenshot);
+            if (!baselineResult.success) {
+              notMeasured++;
+              results.push({ url, viewport, status: 'not-measured', notMeasuredReason: baselineResult.error.message });
+              completedTests++;
+              this.updateWorkflowProgress(workflowId, (completedTests / totalTests) * 100);
+              continue;
+            }
             newBaselines++;
             results.push({
               url,
@@ -589,7 +598,9 @@ export class VisualAccessibilityCoordinator
         );
 
         if (screenshot) {
-          await this.visualTester.setBaseline(screenshot);
+          // #1713: an invalid image is refused and the existing baseline is kept
+          const baselineResult = await this.visualTester.setBaseline(screenshot);
+          if (!baselineResult.success) return err(baselineResult.error);
 
           // Publish baseline updated event
           if (this.config.publishEvents) {
@@ -938,7 +949,7 @@ export class VisualAccessibilityCoordinator
         // #1696: a capture alone checks nothing about layout; without an image
         // the viewport is not measured, and with one there is no layout check yet
         const notCaptured = screenshotResult.success
-          ? missingImageReason(screenshotResult.value.path?.value, 'Screenshot')
+          ? await imageEvidenceReason(screenshotResult.value.path?.value, 'Screenshot')
           : screenshotResult.error.message;
         viewportResults.push({
           viewport: viewportName,
