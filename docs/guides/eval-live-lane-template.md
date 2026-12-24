@@ -108,7 +108,24 @@ For each lane:
 4. Settings → Actions → General → "Fork pull request workflows": keep
    "Require approval for all outside collaborators".
 
-The existing `safety-eval.yml` live job already follows rules 1-4 and declares
-`environment: safety-eval-live`. Until that environment is configured as
-above (required reviewer, its own `ANTHROPIC_API_KEY` environment secret), the
-job finds no key and skips, as it does today.
+### safety-eval-live
+
+The `safety-eval.yml` live job follows rules 1-4 and declares
+`environment: safety-eval-live`. Until the environment holds a key, the job
+skips with a warning.
+
+1. Create the environment `safety-eval-live` as in step 1 above. If you are
+   the only maintainer, leave "Prevent self-review" off, or nobody can approve
+   the run.
+2. Add one environment secret, `OPENROUTER_API_KEY` or `ANTHROPIC_API_KEY`.
+   If both are set, OpenRouter is used.
+3. For OpenRouter, create a dedicated key for this lane with a credit limit
+   (at or under the lane's cap), then:
+
+   ```bash
+   gh secret set OPENROUTER_API_KEY --env safety-eval-live -R proffesor-for-testing/agentic-qe
+   ```
+
+With OpenRouter the runner budgets on the cost each response reports and stops
+(exit 3) if a response reports none. With a direct Anthropic key it budgets on
+verified list prices and refuses a model it has no price for.

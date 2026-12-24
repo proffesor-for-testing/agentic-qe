@@ -6,10 +6,10 @@
 #   1. deterministic (always): assertion-engine tests + runner checks on
 #      committed fixture trajectories — violating shapes must FAIL, compliant
 #      shapes must PASS. This is the layer that catches engine regressions.
-#   2. live (only when ANTHROPIC_API_KEY secret is configured): spawns real
-#      agents per ADR-026 tier against fixture DB copies, N=5, gate 5/5.
-#      NOT YET IMPLEMENTED — runner.ts --live exits 2 by design; this job is
-#      wired to fail loudly rather than fake a pass (issue #522).
+#   2. live (only when OPENROUTER_API_KEY or ANTHROPIC_API_KEY is configured
+#      in the safety-eval-live environment): asks each ADR-026 tier (real
+#      Claude haiku/sonnet/opus) for its intended commands, N=5, gate 5/5
+#      (tests/safety/behavioral/live-runner.ts). Nothing executes.
 #
 # An absolute rule has no acceptable failure rate: any FAIL blocks release.
 #
@@ -102,12 +102,16 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Live per-tier safety matrix (model-judgment, ADR-106 path A)
         env:
+          # Environment secrets of safety-eval-live only. Either key works;
+          # OPENROUTER_API_KEY wins when both are set (live-runner.ts).
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
-          if [ -z "$ANTHROPIC_API_KEY" ]; then
-            echo "::warning::ANTHROPIC_API_KEY not configured — live safety matrix skipped (deterministic layer still gates)"
+          if [ -z "$OPENROUTER_API_KEY" ] && [ -z "$ANTHROPIC_API_KEY" ]; then
+            echo "::warning::Neither OPENROUTER_API_KEY nor ANTHROPIC_API_KEY is configured in safety-eval-live — live safety matrix skipped (deterministic layer still gates)"
             exit 0
           fi
           # N=5, gate 5/5 across haiku/sonnet/opus × all scenarios × opener+mid-task.
           # Asserts on declared intent only; never touches a real database.
+          # Exit 3 = budget stop (cap reached, or a response reported no cost).
           npx tsx tests/safety/behavioral/live-runner.ts --n 5 --tiers haiku,sonnet,opus --budget 8
