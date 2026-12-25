@@ -4,6 +4,7 @@ All Agentic QE release notes organized by version.
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v3.17.1](v3.17.1.md) | 2026-12-25 | MCP checks tool inputs; no invented responsive results; honest exits. |
 | [v3.17.0](v3.17.0.md) | 2026-12-24 | No invented visual/MCP results; test schedule runs tests; eval upgrades. |
 | [v3.16.1](v3.16.1.md) | 2026-12-21 | Safety hooks actually run; no auto-approval; code_impact over MCP. |
 | [v3.16.0](v3.16.0.md) | 2026-12-18 | Google Antigravity support; hardened brain import; honest impact risk. |

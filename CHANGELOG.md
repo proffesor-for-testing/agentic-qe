@@ -7,6 +7,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.17.1] - 2026-12-25
+
+More results AQE never measured are gone. The responsive tester,
+breakpoint detection and Vibium screenshot compare say "not measured"
+instead of inventing results, and `pipeline_status` and
+`aqe workflow run --watch` show what each step measured. MCP tools now
+reject calls that break their advertised parameters before anything runs.
+The agent-testing trace importer no longer mixes tool calls from different
+trials. Eval scripts exit with the result they print.
+
+### Changed (may affect scripts)
+
+- **MCP input checking** ([#1682]). Every MCP tool checks required fields,
+  types and allowed values against its advertised schema before it runs.
+  A bad call fails with `Validation failed: ...` naming the parameter, and
+  nothing is stored or started. Some existing error messages have new
+  wording. `fleet_init` accepts `hierarchical-mesh`, the CLI default, and
+  runs it as `hierarchical`.
+- **`aqe workflow run` exits 1** when a stage completed without measuring
+  anything, for example a visual stage with no browser ([#1708]).
+- **`eval compare` exits 1 on REGRESSION and on the new MIXED verdict**
+  ([#1702]). MIXED means a non-critical case went from pass to fail while
+  the overall pass rate rose. The printed summary and the exit code now
+  always come from the same verdict.
+- **Updating MCP goldens refuses failed replays** ([#1686]). A snapshot is
+  written only when both observations pass; otherwise the run lists the
+  goldens it did not write and exits 1.
+- **`migration_check` reports `not-applicable`** with a reason when the RVF
+  pattern store is turned off, and promotion is refused even with `force`
+  ([#1703]).
+
+### Fixed
+
+- **Agent-testing trace import** ([#1719]). OpenTelemetry spans are checked
+  before scoring: one trace, one root, no orphan or duplicate spans, and
+  valid attributes and times. A trial can no longer pass or fail because of
+  another trial's tool calls.
+- **No invented visual results** ([#1708]). The responsive tester,
+  viewport breakpoint detection, and Vibium compare and fallback report
+  "not measured" with a reason. Simulation-mode sample issues appear only
+  in tests and are marked `measured: false`.
+- **One JSON document on empty projects** ([#1704]). `aqe test generate -F
+  json` and `aqe code complexity -F json` always print valid JSON, even when
+  there is nothing to analyse.
+
+[#1682]: https://github.com/proffesor-for-testing/agentic-qe/issues/1682
+[#1686]: https://github.com/proffesor-for-testing/agentic-qe/issues/1686
+[#1702]: https://github.com/proffesor-for-testing/agentic-qe/issues/1702
+[#1703]: https://github.com/proffesor-for-testing/agentic-qe/issues/1703
+[#1704]: https://github.com/proffesor-for-testing/agentic-qe/issues/1704
+[#1708]: https://github.com/proffesor-for-testing/agentic-qe/issues/1708
+[#1719]: https://github.com/proffesor-for-testing/agentic-qe/issues/1719
+
 ## [3.17.0] - 2026-12-24
 
 AQE tools stop reporting results they never measured. Visual tests no
