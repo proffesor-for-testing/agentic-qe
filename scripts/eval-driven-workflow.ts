@@ -16,6 +16,7 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
+import { compareModels, formatComparison, normalizeRunResult, type EvalRunResult } from './eval-compare.js';
 
 // ============================================================================
 // CONSTANTS
@@ -476,83 +477,14 @@ metadata:
 // COMPARE SUBCOMMAND
 // ============================================================================
 
-interface TestCaseResult {
-  id: string;
-  passed: boolean;
-  skipped: boolean;
-  execution_time_ms: number;
-}
-
-interface ModelEvalResult {
-  model: string;
-  skill: string;
-  pass_rate: number;
-  critical_pass_rate: number;
-  total_execution_time_ms: number;
-  test_results: TestCaseResult[];
-}
-
-interface EvalRunResult {
-  skill: string;
-  model_results: ModelEvalResult[];
-  summary: {
-    avg_pass_rate: number;
-  };
-}
-
-/** Per-test result as written by `aqe eval run --output` (ParallelEvalResult.testResults). */
-interface CliTestResult {
-  testId: string;
-  passed: boolean;
-  skipped?: boolean;
-  priority?: string;
-  executionTimeMs?: number;
-}
-
-/**
- * Accept both result formats: scripts/run-skill-eval.ts (`model_results`) and
- * `aqe eval run --output` (ParallelEvalResult: `testResults`, `passRate`).
- * Returns undefined for anything else.
- */
-export function normalizeRunResult(raw: unknown): EvalRunResult | undefined {
-  const r = raw as Partial<EvalRunResult> & {
-    model?: string;
-    passRate?: number;
-    totalDurationMs?: number;
-    testResults?: CliTestResult[];
-  };
-  if (!r || typeof r !== 'object') return undefined;
-  if (Array.isArray(r.model_results)) return r as EvalRunResult;
-  if (!Array.isArray(r.testResults)) return undefined;
-  const tests = r.testResults;
-  const critical = tests.filter((t) => t.priority === 'critical' && !t.skipped);
-  const passRate = typeof r.passRate === 'number' ? r.passRate : 0;
-  const model: ModelEvalResult = {
-    model: r.model ?? 'unknown',
-    skill: r.skill ?? 'unknown',
-    pass_rate: passRate,
-    critical_pass_rate:
-      critical.length === 0 ? 1 : critical.filter((t) => t.passed).length / critical.length,
-    total_execution_time_ms: r.totalDurationMs ?? 0,
-    test_results: tests.map((t) => ({
-      id: t.testId,
-      passed: t.passed,
-      skipped: t.skipped === true,
-      execution_time_ms: t.executionTimeMs ?? 0,
-    })),
-  };
-  return { skill: model.skill, model_results: [model], summary: { avg_pass_rate: passRate } };
-}
+export { normalizeRunResult } from './eval-compare.js';
 
 function runCompare(beforePath: string, afterPath: string): void {
-  // 1. Read files
-  if (!existsSync(beforePath)) {
-    console.error(`Error: Before file not found: ${beforePath}`);
-    process.exit(1);
-  }
-  if (!existsSync(afterPath)) {
-    console.error(`Error: After file not found: ${afterPath}`);
-    process.exit(1);
+  for (const file of [beforePath, afterPath]) {
+    if (!existsSync(file)) {
+      console.error(`Error: ${file === beforePath ? 'Before' : 'After'} file not found: ${file}`);
+      process.exit(1);
+    }
   }
 
   let before: EvalRunResult;
@@ -573,116 +505,25 @@ function runCompare(beforePath: string, afterPath: string): void {
     process.exit(1);
   }
 
-  const skillName = after.skill || before.skill || 'unknown';
-
   // Use first model result for comparison (most common use case)
   const beforeModel = before.model_results?.[0];
   const afterModel = after.model_results?.[0];
-
   if (!beforeModel || !afterModel) {
     console.error('Error: Both files must contain at least one model_results entry.');
     process.exit(1);
   }
 
-  // 2. Compare aggregate metrics
-  const beforePassRate = beforeModel.pass_rate * 100;
-  const afterPassRate = afterModel.pass_rate * 100;
-  const deltaPassRate = afterPassRate - beforePassRate;
-
-  const beforeCritical = beforeModel.critical_pass_rate * 100;
-  const afterCritical = afterModel.critical_pass_rate * 100;
-  const deltaCritical = afterCritical - beforeCritical;
-
-  const beforeTime = beforeModel.total_execution_time_ms / 1000;
-  const afterTime = afterModel.total_execution_time_ms / 1000;
-  const deltaTime = afterTime - beforeTime;
-
-  // 3. Compare per-test-case results
-  const beforeResults = new Map<string, TestCaseResult>();
-  for (const r of beforeModel.test_results || []) {
-    beforeResults.set(r.id, r);
-  }
-
-  interface TestChange {
-    id: string;
-    before: string;
-    after: string;
-    label: string;
-  }
-  const changes: TestChange[] = [];
-
-  for (const r of afterModel.test_results || []) {
-    const b = beforeResults.get(r.id);
-    const bStatus = b ? (b.skipped ? 'SKIP' : b.passed ? 'PASS' : 'FAIL') : 'NEW';
-    const aStatus = r.skipped ? 'SKIP' : r.passed ? 'PASS' : 'FAIL';
-
-    let label: string;
-    if (bStatus === 'NEW') label = '(new test)';
-    else if (bStatus === 'FAIL' && aStatus === 'PASS') label = '(improved)';
-    else if (bStatus === 'PASS' && aStatus === 'FAIL') label = '(REGRESSION)';
-    else if (bStatus === aStatus) label = '(stable)';
-    else label = '(changed)';
-
-    changes.push({ id: r.id, before: bStatus, after: aStatus, label });
-  }
-
-  // Check for tests removed in after
-  for (const [id] of beforeResults) {
-    if (!afterModel.test_results?.find(r => r.id === id)) {
-      changes.push({ id, before: 'PASS/FAIL', after: 'REMOVED', label: '(removed)' });
-    }
-  }
-
-  // 4. Output diff table
-  const sep = '='.repeat(72);
-  const divider = '-'.repeat(54);
-
-  console.log(sep);
-  console.log(`EVAL COMPARISON: ${skillName}`);
-  console.log(sep);
-
-  console.log(`${'Metric'.padEnd(26)}${'Before'.padStart(10)}${'After'.padStart(10)}${'Delta'.padStart(10)}`);
-  console.log(divider);
-
-  const fmtPct = (v: number) => `${v.toFixed(1)}%`;
-  const fmtDelta = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`;
-  const fmtTime = (v: number) => `${v.toFixed(1)}s`;
-  const fmtTimeDelta = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}s`;
-
-  const arrow = (v: number) => v > 0 ? ' \u2191' : v < 0 ? ' \u2193' : '';
-
-  console.log(
-    `${'Pass rate'.padEnd(26)}${fmtPct(beforePassRate).padStart(10)}${fmtPct(afterPassRate).padStart(10)}${(fmtDelta(deltaPassRate) + arrow(deltaPassRate)).padStart(10)}`
+  // One verdict drives both the printed summary and the exit code (#1702).
+  const comparison = compareModels(beforeModel, afterModel);
+  const skillName = after.skill || before.skill || 'unknown';
+  const lines = formatComparison(
+    skillName,
+    comparison,
+    (beforeModel.total_execution_time_ms ?? 0) / 1000,
+    (afterModel.total_execution_time_ms ?? 0) / 1000
   );
-  console.log(
-    `${'Critical pass rate'.padEnd(26)}${fmtPct(beforeCritical).padStart(10)}${fmtPct(afterCritical).padStart(10)}${(fmtDelta(deltaCritical) + arrow(deltaCritical)).padStart(10)}`
-  );
-  console.log(
-    `${'Avg execution time'.padEnd(26)}${fmtTime(beforeTime).padStart(10)}${fmtTime(afterTime).padStart(10)}${fmtTimeDelta(deltaTime).padStart(10)}`
-  );
-
-  console.log('');
-  console.log('Test Case Changes:');
-  for (const c of changes) {
-    const idPad = c.id.length > 30 ? c.id.slice(0, 27) + '...' : c.id.padEnd(30);
-    console.log(`  ${idPad} ${c.before} \u2192 ${c.after}  ${c.label}`);
-  }
-
-  console.log(sep);
-
-  // 5. Determine result
-  const regressions = changes.filter(c => c.label === '(REGRESSION)');
-  if (deltaPassRate > 0) {
-    console.log(`Result: IMPROVEMENT (+${deltaPassRate.toFixed(1)}% pass rate)`);
-  } else if (deltaPassRate === 0 && regressions.length === 0) {
-    console.log('Result: NO CHANGE');
-  } else {
-    console.log(`Result: REGRESSION (${deltaPassRate.toFixed(1)}% pass rate, ${regressions.length} test(s) regressed)`);
-  }
-  console.log(sep);
-
-  // Exit code: 0 if after >= before, 1 if regression
-  process.exit(afterPassRate >= beforePassRate ? 0 : 1);
+  for (const line of lines) console.log(line);
+  process.exit(comparison.exitCode);
 }
 
 // ============================================================================
@@ -700,6 +541,10 @@ Usage:
 Subcommands:
   init <skill>                Bootstrap eval YAML with 5 seed test cases from SKILL.md
   compare <before> <after>    Compare two eval run JSON files and show diff table
+                              Exit 0: IMPROVEMENT or NO CHANGE. Exit 1: REGRESSION
+                              (critical case PASS->FAIL, critical/overall pass rate
+                              drop, or same-rate PASS->FAIL) or MIXED (an optional
+                              case PASS->FAIL despite a higher pass rate)
 
 Options:
   --help, -h                  Show this help
