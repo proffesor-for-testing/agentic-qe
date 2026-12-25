@@ -227,6 +227,24 @@ describe('#1719 OTel importer single-trial contract', () => {
       expect(importCode([span({ spanId: 'r', traceId: '' })])).toBe('invalid-span');
     });
 
+    it.each([
+      ['missing attributes', { attributes: undefined }],
+      ['null attributes', { attributes: null }],
+      ['array attributes', { attributes: [] }],
+      ['NaN start time', { startTimeUnixMs: Number.NaN }],
+      ['string end time', { endTimeUnixMs: '5' }],
+      ['infinite end time', { endTimeUnixMs: Number.POSITIVE_INFINITY }],
+    ])('rejects a span with %s as invalid-span (typed error and infra-error)', (_label, bad) => {
+      const malformed = { ...A[0], ...bad } as unknown as OtelGenAiSpan;
+      for (const spans of [[malformed], [malformed, ...B.slice(1).map((s) => ({ ...s, traceId: A[0].traceId, parentSpanId: A[0].spanId }))]]) {
+        expect(importCode(spans)).toBe('invalid-span');
+        const t = fromOtelGenAiSpansOrInfraError(spans, { caseId: 'a' });
+        expect(t.status).toBe('infra-error');
+        expect(t.error).toMatch(/invalid-span/);
+        expect(evaluateTrajectoryAssertions(t, requireLookup).status).toBe('inconclusive');
+      }
+    });
+
     it('rejects caseId / trialIndex that contradict AQE root attributes', () => {
       expect(importCode(B, { caseId: 'a' })).toBe('metadata-mismatch');
       expect(importCode(A, { caseId: 'a', trialIndex: 3 })).toBe('metadata-mismatch');

@@ -78,6 +78,12 @@ function indexSpans(spans: readonly OtelGenAiSpan[]): Map<string, OtelGenAiSpan>
     if (s === null || typeof s !== 'object' || !isNonEmptyString(s.spanId) || !isNonEmptyString(s.traceId)) {
       throw new OtelTrialImportError('invalid-span', 'every span needs a non-empty traceId and spanId');
     }
+    if (s.attributes === null || typeof s.attributes !== 'object' || Array.isArray(s.attributes)) {
+      throw new OtelTrialImportError('invalid-span', `span "${s.spanId}" has no attributes object`, [s.spanId]);
+    }
+    if (!Number.isFinite(s.startTimeUnixMs) || !Number.isFinite(s.endTimeUnixMs)) {
+      throw new OtelTrialImportError('invalid-span', `span "${s.spanId}" needs finite start/end times`, [s.spanId]);
+    }
     if (s.parentSpanId !== undefined && typeof s.parentSpanId !== 'string') {
       throw new OtelTrialImportError('invalid-span', `span "${s.spanId}" has a non-string parentSpanId`, [s.spanId]);
     }
