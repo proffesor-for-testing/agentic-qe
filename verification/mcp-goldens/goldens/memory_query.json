@@ -65,7 +65,7 @@
         "outcome": "tool-error",
         "payload": {
           "success": false,
-          "error": "Invalid memory_query params: 'pattern' must be a string"
+          "error": "Validation failed: pattern must be of type string, got number"
         }
       }
     }

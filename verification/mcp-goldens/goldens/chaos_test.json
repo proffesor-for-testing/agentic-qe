@@ -58,20 +58,10 @@
       },
       "compare": "exact",
       "response": {
-        "outcome": "success",
+        "outcome": "tool-error",
         "payload": {
-          "success": true,
-          "data": {
-            "taskId": "<id>",
-            "status": "not-executed",
-            "faultType": 12345,
-            "resilience": null,
-            "note": "Chaos engineering requires infrastructure-level fault injection. Use tools like Chaos Monkey, Litmus, or toxiproxy for real resilience testing. For Node.js apps, consider: nock (HTTP faults), testcontainers (dependency failures).",
-            "duration": "<duration>",
-            "savedFiles": "<ignored>",
-            "resultsSaved": true,
-            "resultsNote": "Saved 1 result file(s) under .agentic-qe/results/; see savedFiles. Pass saveResults: false to skip."
-          }
+          "success": false,
+          "error": "Validation failed: faultType must be of type string, got number"
         }
       }
     }

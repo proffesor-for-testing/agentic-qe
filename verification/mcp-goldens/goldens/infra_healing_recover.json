@@ -55,18 +55,10 @@
       },
       "compare": "exact",
       "response": {
-        "outcome": "success",
+        "outcome": "tool-error",
         "payload": {
-          "success": true,
-          "data": {
-            "recoveryResults": [],
-            "summary": {
-              "attempted": 0,
-              "succeeded": 0,
-              "failed": 0,
-              "testsToRerun": []
-            }
-          }
+          "success": false,
+          "error": "Validation failed: services must be an array"
         }
       }
     }

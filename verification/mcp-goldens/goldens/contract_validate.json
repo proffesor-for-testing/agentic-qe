@@ -59,10 +59,7 @@
         "outcome": "tool-error",
         "payload": {
           "success": false,
-          "error": "Invalid validate-contracts payload: 'contractPath' must be a non-empty path string, got number",
-          "data": {
-            "callerError": true
-          }
+          "error": "Validation failed: contractPath must be of type string, got number"
         }
       }
     }

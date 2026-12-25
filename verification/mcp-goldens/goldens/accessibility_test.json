@@ -124,10 +124,7 @@
         "outcome": "tool-error",
         "payload": {
           "success": false,
-          "error": "Failed to test accessibility: url must be a non-empty http or https URL",
-          "data": {
-            "callerError": true
-          }
+          "error": "Validation failed: Missing required field: url"
         }
       }
     }

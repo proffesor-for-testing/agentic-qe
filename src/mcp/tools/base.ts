@@ -25,6 +25,7 @@ export function isMemoryOnlyMode(): boolean {
 import * as path from 'path';
 import * as fs from 'fs';
 import { toErrorMessage } from '../../shared/error-utils.js';
+import { validateToolInput, formatToolInputErrors } from '../tool-input-validation.js';
 
 // ============================================================================
 // Shared Memory Backend for MCP Tools
@@ -461,87 +462,9 @@ export abstract class MCPToolBase<
    * @returns Validation result
    */
   validate(params: unknown): { valid: boolean; errors: string[] } {
-    const errors: string[] = [];
-
-    if (typeof params !== 'object' || params === null) {
-      return { valid: false, errors: ['Parameters must be an object'] };
-    }
-
-    const paramsObj = params as Record<string, unknown>;
-    const { properties, required } = this.config.schema;
-
-    // Check required fields
-    if (required) {
-      for (const field of required) {
-        if (!(field in paramsObj)) {
-          errors.push(`Missing required field: ${field}`);
-        }
-      }
-    }
-
-    // Type check each property
-    for (const [key, value] of Object.entries(paramsObj)) {
-      const schema = properties[key];
-      if (!schema) {
-        continue; // Allow additional properties by default
-      }
-
-      const typeError = this.validateType(key, value, schema);
-      if (typeError) {
-        errors.push(typeError);
-      }
-    }
-
-    return { valid: errors.length === 0, errors };
-  }
-
-  /**
-   * Validate a single value against its schema
-   */
-  private validateType(
-    key: string,
-    value: unknown,
-    schema: MCPSchemaProperty
-  ): string | null {
-    if (value === undefined || value === null) {
-      return null; // Optional fields can be undefined
-    }
-
-    const actualType = Array.isArray(value) ? 'array' : typeof value;
-
-    if (schema.type === 'array' && !Array.isArray(value)) {
-      return `${key} must be an array`;
-    }
-
-    if (schema.type !== 'array' && actualType !== schema.type) {
-      return `${key} must be of type ${schema.type}, got ${actualType}`;
-    }
-
-    if (schema.enum && !schema.enum.includes(value as string)) {
-      return `${key} must be one of: ${schema.enum.join(', ')}`;
-    }
-
-    if (schema.type === 'number') {
-      const num = value as number;
-      if (schema.minimum !== undefined && num < schema.minimum) {
-        return `${key} must be >= ${schema.minimum}`;
-      }
-      if (schema.maximum !== undefined && num > schema.maximum) {
-        return `${key} must be <= ${schema.maximum}`;
-      }
-    }
-
-    if (schema.type === 'string') {
-      const str = value as string;
-      if (schema.minLength !== undefined && str.length < schema.minLength) {
-        return `${key} must be at least ${schema.minLength} characters`;
-      }
-      if (schema.maxLength !== undefined && str.length > schema.maxLength) {
-        return `${key} must be at most ${schema.maxLength} characters`;
-      }
-    }
-
-    return null;
+    // #1682: the protocol server enforces the same advertised schema with the
+    // same validator before any tools/call handler runs.
+    return validateToolInput(params, this.config.schema);
   }
 
   /**
@@ -592,7 +515,7 @@ export abstract class MCPToolBase<
     if (!validation.valid) {
       return {
         success: false,
-        error: `Validation failed: ${validation.errors.join('; ')}`,
+        error: formatToolInputErrors(validation.errors),
         metadata: this.createMetadata(startTime, requestId),
       };
     }

@@ -53,18 +53,10 @@
       },
       "compare": "exact",
       "response": {
-        "outcome": "success",
+        "outcome": "tool-error",
         "payload": {
-          "success": true,
-          "data": {
-            "agentId": "<id>",
-            "type": "worker",
-            "status": "spawned",
-            "capabilities": [
-              "general"
-            ],
-            "level": "lead"
-          }
+          "success": false,
+          "error": "Validation failed: Missing required field: domain"
         }
       }
     }

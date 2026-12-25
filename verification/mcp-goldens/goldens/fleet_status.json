@@ -65,38 +65,10 @@
       },
       "compare": "exact",
       "response": {
-        "outcome": "success",
+        "outcome": "tool-error",
         "payload": {
-          "success": true,
-          "data": {
-            "status": "healthy",
-            "uptime": "<duration>",
-            "agents": {
-              "total": 0,
-              "active": 0,
-              "idle": 0
-            },
-            "tasks": {
-              "pending": 0,
-              "running": 0,
-              "completed": 0,
-              "failed": 0
-            },
-            "teams": {
-              "active": 0,
-              "totalAgentsInTeams": "<duration>",
-              "healthyCount": 0
-            },
-            "learning": {
-              "totalPatterns": 2,
-              "totalExperiences": 0,
-              "totalTrajectories": 0,
-              "vectorCount": 0,
-              "experienceApplications": 0,
-              "dreamCycles": 0,
-              "embeddingDimension": 384
-            }
-          }
+          "success": false,
+          "error": "Validation failed: verbose must be of type boolean, got string"
         }
       }
     }

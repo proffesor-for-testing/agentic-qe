@@ -145,7 +145,8 @@ describe('MCP code indexing confinement (#1096)', () => {
 
     expect(result).toMatchObject({
       success: false,
-      error: "Invalid task_orchestrate params: 'filePaths' must be an array of file paths, got string",
+      // #1682: the advertised schema is enforced before the handler runs.
+      error: 'Validation failed: filePaths must be an array',
     });
   });
 });

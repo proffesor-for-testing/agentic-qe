@@ -42,7 +42,7 @@
         "outcome": "tool-error",
         "payload": {
           "success": false,
-          "error": "No team found for domain: undefined"
+          "error": "Validation failed: Missing required field: domain"
         }
       }
     }

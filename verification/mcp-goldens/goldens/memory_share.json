@@ -42,7 +42,8 @@
           "targetAgentIds": [
             "agent-b"
           ],
-          "knowledgeDomain": "golden"
+          "knowledgeDomain": "golden",
+          "knowledgeContent": {}
         }
       },
       "compare": "exact",
@@ -98,7 +99,7 @@
         "outcome": "tool-error",
         "payload": {
           "success": false,
-          "error": "Missing required parameter 'sourceAgentId' (non-empty string)."
+          "error": "Validation failed: Missing required field: sourceAgentId; Missing required field: targetAgentIds; Missing required field: knowledgeDomain; Missing required field: knowledgeContent"
         }
       }
     }

@@ -75,7 +75,7 @@
         "outcome": "tool-error",
         "payload": {
           "success": false,
-          "error": "Unknown task type 'undefined': no domain is configured for it and no loaded domain handles it. Pass a target domain."
+          "error": "Validation failed: Missing required field: type"
         }
       }
     }

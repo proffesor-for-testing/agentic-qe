@@ -10,8 +10,7 @@
           "description": "Memory key"
         },
         "value": {
-          "type": "object",
-          "description": "Value to store"
+          "description": "Value to store (any JSON value: object, array, string, number, boolean or null)"
         },
         "namespace": {
           "type": "string",
@@ -63,7 +62,7 @@
         "outcome": "tool-error",
         "payload": {
           "success": false,
-          "error": "Invalid memory_store params: 'key' is required (non-empty string); 'value' is required"
+          "error": "Validation failed: Missing required field: key; Missing required field: value"
         }
       }
     }

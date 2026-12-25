@@ -71,6 +71,12 @@ describe('live MCP polling with the session cache enabled', () => {
     expect((await call('task_list', { status: 'running' })).data).toHaveLength(0);
   });
 
+  const REQUIRED_ARGS: Record<string, Record<string, unknown>> = {
+    agent_metrics: { agentId: 'agent-1' },
+    agent_status: { agentId: 'agent-1' },
+    team_health: { domain: 'test-generation' },
+  };
+
   // Preserve each built-in's actual definition; replace only its service
   // result so a change in live health/metrics can be observed deterministically.
   it.each([
@@ -82,9 +88,11 @@ describe('live MCP polling with the session cache enabled', () => {
     const entry = server['tools'].get(name)!;
     let observed = 1;
     entry.handler = async () => ({ success: true, data: { observed } });
-    expect((await call(name)).data.observed).toBe(1);
+    // #1682: required parameters are enforced before the handler runs.
+    const args = REQUIRED_ARGS[name] ?? {};
+    expect((await call(name, args)).data.observed).toBe(1);
     observed = 2;
-    expect((await call(name)).data.observed).toBe(2);
+    expect((await call(name, args)).data.observed).toBe(2);
     expect(getSessionCache().getStats().size).toBe(0);
   });
 

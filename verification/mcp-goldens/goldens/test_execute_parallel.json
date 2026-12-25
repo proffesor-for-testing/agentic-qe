@@ -58,10 +58,7 @@
         "outcome": "tool-error",
         "payload": {
           "success": false,
-          "error": "Failed to execute tests: testFiles must be an array of test file paths.",
-          "data": {
-            "callerError": true
-          }
+          "error": "Validation failed: testFiles must be an array"
         }
       }
     }

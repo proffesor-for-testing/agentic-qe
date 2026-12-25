@@ -152,11 +152,14 @@
           "kind": "bad-input",
           "args": {},
           "expect": {
-            "outcome": "error"
-          },
-          "knownFailure": {
-            "category": "input-validation",
-            "reason": "required/typed parameter 'agentName/result' is not validated: the call succeeds instead of returning a caller error"
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "^Validation failed: .*agentName"
+              }
+            ]
           }
         }
       ]
@@ -186,11 +189,14 @@
             "domain": 12345
           },
           "expect": {
-            "outcome": "error"
-          },
-          "knownFailure": {
-            "category": "input-validation",
-            "reason": "required/typed parameter 'domain' is not validated: the call succeeds instead of returning a caller error"
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "^Validation failed: .*domain"
+              }
+            ]
           }
         }
       ]
@@ -261,11 +267,14 @@
           "kind": "bad-input",
           "args": {},
           "expect": {
-            "outcome": "error"
-          },
-          "knownFailure": {
-            "category": "input-validation",
-            "reason": "required/typed parameter 'domain' is not validated: the call succeeds instead of returning a caller error"
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "^Validation failed: .*domain"
+              }
+            ]
           }
         }
       ]
@@ -301,12 +310,13 @@
                 "op": "notMatch",
                 "value": "undefined",
                 "why": "a missing agentId must be named, not echoed as \"undefined\""
+              },
+              {
+                "path": "error",
+                "op": "match",
+                "value": "^Validation failed: .*agentId"
               }
             ]
-          },
-          "knownFailure": {
-            "category": "input-validation",
-            "reason": "missing required agentId is reported as 'Agent not found: undefined'"
           }
         }
       ]
@@ -380,18 +390,21 @@
             "faultType": 12345
           },
           "expect": {
-            "outcome": "error"
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "^Validation failed: .*faultType"
+              }
+            ]
           },
           "ignore": [
             {
               "path": "data.savedFiles",
               "why": "list of saved result files; names carry a time stamp and random suffix (normalized) and the count is asserted separately"
             }
-          ],
-          "knownFailure": {
-            "category": "input-validation",
-            "reason": "required/typed parameter 'faultType' is not validated: the call succeeds instead of returning a caller error"
-          }
+          ]
         }
       ]
     },
@@ -473,18 +486,21 @@
           "kind": "bad-input",
           "args": {},
           "expect": {
-            "outcome": "error"
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "^Validation failed: .*target"
+              }
+            ]
           },
           "ignore": [
             {
               "path": "data.savedFiles",
               "why": "list of saved result files; names carry a time stamp and random suffix (normalized) and the count is asserted separately"
             }
-          ],
-          "knownFailure": {
-            "category": "input-validation",
-            "reason": "required/typed parameter 'target' is not validated: the call succeeds instead of returning a caller error"
-          }
+          ]
         }
       ],
       "cli": [
@@ -602,11 +618,14 @@
           "kind": "bad-input",
           "args": {},
           "expect": {
-            "outcome": "error"
-          },
-          "knownFailure": {
-            "category": "input-validation",
-            "reason": "required/typed parameter 'target' is not validated: the call succeeds instead of returning a caller error"
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "^Validation failed: .*target"
+              }
+            ]
           }
         }
       ],
@@ -778,18 +797,21 @@
           "kind": "bad-input",
           "args": {},
           "expect": {
-            "outcome": "error"
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "^Validation failed: .*target"
+              }
+            ]
           },
           "ignore": [
             {
               "path": "data.savedFiles",
               "why": "list of saved result files; names carry a time stamp and random suffix (normalized) and the count is asserted separately"
             }
-          ],
-          "knownFailure": {
-            "category": "input-validation",
-            "reason": "required/typed parameter 'target' is not validated: the call succeeds instead of returning a caller error"
-          }
+          ]
         }
       ]
     },
@@ -827,11 +849,14 @@
             "domain": 12345
           },
           "expect": {
-            "outcome": "error"
-          },
-          "knownFailure": {
-            "category": "input-validation",
-            "reason": "required/typed parameter 'domain' is not validated: the call succeeds instead of returning a caller error"
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "^Validation failed: .*domain"
+              }
+            ]
           }
         }
       ]
@@ -868,11 +893,14 @@
             "topology": 12345
           },
           "expect": {
-            "outcome": "error"
-          },
-          "knownFailure": {
-            "category": "input-validation",
-            "reason": "topology is an enum but 12345 is accepted (status 'ready')"
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "^Validation failed: .*topology"
+              }
+            ]
           }
         }
       ]
@@ -922,11 +950,14 @@
             "verbose": "not-a-boolean"
           },
           "expect": {
-            "outcome": "error"
-          },
-          "knownFailure": {
-            "category": "input-validation",
-            "reason": "required/typed parameter 'verbose' is not validated: the call succeeds instead of returning a caller error"
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "^Validation failed: .*verbose"
+              }
+            ]
           }
         }
       ],
@@ -1052,11 +1083,14 @@
             "services": "not-a-array"
           },
           "expect": {
-            "outcome": "error"
-          },
-          "knownFailure": {
-            "category": "input-validation",
-            "reason": "required/typed parameter 'services' is not validated: the call succeeds instead of returning a caller error"
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "^Validation failed: .*services"
+              }
+            ]
           }
         }
       ]
@@ -1089,11 +1123,14 @@
             "verbose": "not-a-boolean"
           },
           "expect": {
-            "outcome": "error"
-          },
-          "knownFailure": {
-            "category": "input-validation",
-            "reason": "required/typed parameter 'verbose' is not validated: the call succeeds instead of returning a caller error"
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "^Validation failed: .*verbose"
+              }
+            ]
           }
         }
       ]
@@ -1123,11 +1160,14 @@
           "kind": "bad-input",
           "args": {},
           "expect": {
-            "outcome": "error"
-          },
-          "knownFailure": {
-            "category": "input-validation",
-            "reason": "required/typed parameter 'key' is not validated: the call succeeds instead of returning a caller error"
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "^Validation failed: .*key"
+              }
+            ]
           }
         }
       ]
@@ -1236,11 +1276,14 @@
           "kind": "bad-input",
           "args": {},
           "expect": {
-            "outcome": "error"
-          },
-          "knownFailure": {
-            "category": "input-validation",
-            "reason": "required/typed parameter 'key' is not validated: the call succeeds instead of returning a caller error"
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "^Validation failed: .*key"
+              }
+            ]
           }
         }
       ],
@@ -1280,7 +1323,8 @@
             "targetAgentIds": [
               "agent-b"
             ],
-            "knowledgeDomain": "golden"
+            "knowledgeDomain": "golden",
+            "knowledgeContent": {}
           },
           "expect": {
             "outcome": "any",
@@ -1295,7 +1339,7 @@
                 "path": "error",
                 "op": "match",
                 "value": "nothing was shared",
-                "why": "no knowledgeContent was given, so there is nothing to share"
+                "why": "the knowledgeContent is empty, so there is nothing to share (the same input as the CLI parity case, --content {})"
               }
             ]
           }
@@ -1672,11 +1716,14 @@
           "kind": "bad-input",
           "args": {},
           "expect": {
-            "outcome": "error"
-          },
-          "knownFailure": {
-            "category": "input-validation",
-            "reason": "required/typed parameter 'phase' is not validated: the call succeeds instead of returning a caller error"
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "^Validation failed: .*phase"
+              }
+            ]
           }
         }
       ]
@@ -1705,11 +1752,14 @@
           "kind": "bad-input",
           "args": {},
           "expect": {
-            "outcome": "error"
-          },
-          "knownFailure": {
-            "category": "input-validation",
-            "reason": "required/typed parameter 'phase' is not validated: the call succeeds instead of returning a caller error"
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "^Validation failed: .*phase"
+              }
+            ]
           }
         }
       ]
@@ -3288,11 +3338,14 @@
             "includeLog": "not-a-boolean"
           },
           "expect": {
-            "outcome": "error"
-          },
-          "knownFailure": {
-            "category": "input-validation",
-            "reason": "required/typed parameter 'includeLog' is not validated: the call succeeds instead of returning a caller error"
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "^Validation failed: .*includeLog"
+              }
+            ]
           }
         }
       ]
@@ -3461,12 +3514,13 @@
                 "op": "notMatch",
                 "value": "undefined",
                 "why": "a missing taskId must be named, not echoed as \"undefined\""
+              },
+              {
+                "path": "error",
+                "op": "match",
+                "value": "^Validation failed: .*taskId"
               }
             ]
-          },
-          "knownFailure": {
-            "category": "input-validation",
-            "reason": "missing required taskId is reported as 'Task not found: undefined'"
           }
         }
       ]
@@ -3496,11 +3550,14 @@
             "status": 12345
           },
           "expect": {
-            "outcome": "error"
-          },
-          "knownFailure": {
-            "category": "input-validation",
-            "reason": "required/typed parameter 'status' is not validated: the call succeeds instead of returning a caller error"
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "^Validation failed: .*status"
+              }
+            ]
           }
         }
       ]
@@ -3579,12 +3636,13 @@
                 "op": "notMatch",
                 "value": "undefined",
                 "why": "a missing taskId must be named, not echoed as \"undefined\""
+              },
+              {
+                "path": "error",
+                "op": "match",
+                "value": "^Validation failed: .*taskId"
               }
             ]
-          },
-          "knownFailure": {
-            "category": "input-validation",
-            "reason": "missing required taskId is reported as 'Task not found: undefined'"
           }
         }
       ]
@@ -3622,7 +3680,8 @@
               {
                 "path": "error",
                 "op": "match",
-                "value": "task type"
+                "value": "Missing required field: type",
+                "why": "#1682: the advertised inputSchema is enforced before the handler runs"
               }
             ]
           }
@@ -3660,7 +3719,8 @@
               {
                 "path": "error",
                 "op": "match",
-                "value": "message type"
+                "value": "Missing required field: type",
+                "why": "#1682: the advertised inputSchema is enforced before the handler runs"
               }
             ]
           }
@@ -3698,12 +3758,13 @@
                 "op": "notMatch",
                 "value": "undefined",
                 "why": "a missing domain must be named, not echoed as \"undefined\""
+              },
+              {
+                "path": "error",
+                "op": "match",
+                "value": "^Validation failed: .*domain"
               }
             ]
-          },
-          "knownFailure": {
-            "category": "input-validation",
-            "reason": "missing required domain is reported as 'No team found for domain: undefined'"
           }
         }
       ]
@@ -3733,11 +3794,14 @@
             "domain": 12345
           },
           "expect": {
-            "outcome": "error"
-          },
-          "knownFailure": {
-            "category": "input-validation",
-            "reason": "required/typed parameter 'domain' is not validated: the call succeeds instead of returning a caller error"
+            "outcome": "error",
+            "assert": [
+              {
+                "path": "error",
+                "op": "match",
+                "value": "^Validation failed: .*domain"
+              }
+            ]
           }
         }
       ]
@@ -3774,7 +3838,8 @@
               {
                 "path": "error",
                 "op": "match",
-                "value": "message type"
+                "value": "Missing required field: type",
+                "why": "#1682: the advertised inputSchema is enforced before the handler runs"
               }
             ]
           }
@@ -3838,12 +3903,13 @@
                 "op": "notMatch",
                 "value": "'undefined'",
                 "why": "a missing domain must be named, not echoed as \"undefined\""
+              },
+              {
+                "path": "error",
+                "op": "match",
+                "value": "^Validation failed: .*domain"
               }
             ]
-          },
-          "knownFailure": {
-            "category": "input-validation",
-            "reason": "missing required domain/targetSize is reported as \"No domain team found for 'undefined'\""
           }
         }
       ]

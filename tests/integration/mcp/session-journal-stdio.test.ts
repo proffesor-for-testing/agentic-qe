@@ -262,7 +262,9 @@ describe.skipIf(!existsSync(bundle) && !process.env.CI)('session journal over bu
         // The first call of each burst runs the handler; the second is a cache
         // hit with fewer steps and settles first. First fails, then completes.
         const outcomes: Array<{ first: any; second: any; order: number[] }> = [];
-        for (const firstArgs of [{}, { yaml: yaml('fresh') }]) {
+        // #1682: an empty yaml passes the schema and fails in the handler; {}
+        // would now be refused before the journal, so it would not overlap.
+        for (const firstArgs of [{ yaml: '' }, { yaml: yaml('fresh') }]) {
           const before = server.arrivals().length;
           const { ids, responses } = server.burst([validate(firstArgs), validate({ yaml: yaml('warm') })]);
           const [first, second] = await Promise.all(responses);

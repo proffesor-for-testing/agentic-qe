@@ -22,19 +22,7 @@
         },
         "language": {
           "type": "string",
-          "description": "Programming language (one of: typescript, javascript, python, java, csharp, go, rust, swift, kotlin, dart). Issue #474.",
-          "enum": [
-            "typescript",
-            "javascript",
-            "python",
-            "java",
-            "csharp",
-            "go",
-            "rust",
-            "swift",
-            "kotlin",
-            "dart"
-          ]
+          "description": "Programming language (one of: typescript, javascript, python, java, csharp, go, rust, swift, kotlin, dart; case-insensitive, common aliases such as ts, js, py, golang accepted). Issue #474."
         },
         "testType": {
           "type": "string",
@@ -149,10 +137,7 @@
         "outcome": "tool-error",
         "payload": {
           "success": false,
-          "error": "Failed to generate tests: sourceCode must be a string.",
-          "data": {
-            "callerError": true
-          }
+          "error": "Validation failed: sourceCode must be of type string, got number"
         }
       }
     }

@@ -15,7 +15,11 @@ import { TaskType } from '../coordination/queen-coordinator';
  */
 export interface ToolParameter {
   name: string;
-  type: 'string' | 'number' | 'boolean' | 'object' | 'array';
+  /**
+   * JSON type of the value. 'any' accepts every JSON value and is advertised
+   * without a JSON Schema `type` (#1682: memory_store stores any value).
+   */
+  type: 'string' | 'number' | 'boolean' | 'object' | 'array' | 'any';
   description: string;
   required?: boolean;
   default?: unknown;

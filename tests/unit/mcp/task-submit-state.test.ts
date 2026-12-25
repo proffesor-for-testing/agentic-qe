@@ -44,7 +44,6 @@ describe('task_submit protocol state (#734)', () => {
   it.each([
     [['no-such-domain']],
     [['coverage-analysis', 'no-such-domain']],
-    ['coverage-analysis'],
   ])('rejects invalid targetDomains %j without submitting', async (targetDomains) => {
     const server = new MCPProtocolServer();
     const response = await server['handleToolsCall']({
@@ -55,6 +54,19 @@ describe('task_submit protocol state (#734)', () => {
     expect(payload.success).toBe(false);
     expect(payload.error).toContain('Unknown domain');
     expect(payload.error).toContain('Valid domains: ');
+    expect(state.submitted).toHaveLength(0);
+  });
+
+  // #1682: a non-array targetDomains fails the advertised schema before the handler runs.
+  it('rejects a targetDomains string as a schema violation without submitting', async () => {
+    const server = new MCPProtocolServer();
+    const response = await server['handleToolsCall']({
+      name: 'task_submit', arguments: { type: 'analyze-coverage', targetDomains: 'coverage-analysis' },
+    });
+    expect(response.isError).toBe(true);
+    expect(JSON.parse(response.content[0].text)).toEqual({
+      success: false, error: 'Validation failed: targetDomains must be an array',
+    });
     expect(state.submitted).toHaveLength(0);
   });
 

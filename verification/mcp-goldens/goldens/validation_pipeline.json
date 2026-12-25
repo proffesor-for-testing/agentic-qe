@@ -67,7 +67,7 @@
         "outcome": "tool-error",
         "payload": {
           "success": false,
-          "error": "Invalid validation_pipeline payload: 'filePath' must be a non-empty path string, got number"
+          "error": "Validation failed: filePath must be of type string, got number"
         }
       }
     }

@@ -36,10 +36,10 @@
       },
       "compare": "exact",
       "response": {
-        "outcome": "success",
+        "outcome": "tool-error",
         "payload": {
-          "success": true,
-          "data": []
+          "success": false,
+          "error": "Validation failed: domain must be of type string, got number"
         }
       }
     }

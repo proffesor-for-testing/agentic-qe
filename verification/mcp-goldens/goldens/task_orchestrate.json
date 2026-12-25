@@ -97,7 +97,7 @@
         "outcome": "tool-error",
         "payload": {
           "success": false,
-          "error": "Invalid task_orchestrate params: 'task' is required (a string description)"
+          "error": "Validation failed: Missing required field: task"
         }
       }
     }

@@ -179,7 +179,7 @@
         "outcome": "tool-error",
         "payload": {
           "success": false,
-          "error": "Failed to scan security: sast must be a boolean"
+          "error": "Validation failed: sast must be of type boolean, got string"
         }
       }
     }

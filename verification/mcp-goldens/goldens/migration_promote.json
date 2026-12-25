@@ -70,8 +70,7 @@
         "outcome": "tool-error",
         "payload": {
           "success": false,
-          "data": null,
-          "error": "force must be a boolean (got string); the migration stage was not changed"
+          "error": "Validation failed: force must be of type boolean, got string"
         }
       }
     }

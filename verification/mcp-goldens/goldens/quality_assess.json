@@ -117,7 +117,7 @@
         "outcome": "tool-error",
         "payload": {
           "success": false,
-          "error": "Failed to assess quality: runGate must be a boolean."
+          "error": "Validation failed: runGate must be of type boolean, got string"
         }
       }
     }
