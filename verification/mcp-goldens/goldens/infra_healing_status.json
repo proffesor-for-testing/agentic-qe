@@ -52,25 +52,10 @@
       },
       "compare": "exact",
       "response": {
-        "outcome": "success",
+        "outcome": "tool-error",
         "payload": {
-          "success": true,
-          "data": {
-            "ready": true,
-            "stats": {
-              "totalObservations": 0,
-              "infraFailuresDetected": 0,
-              "recoveriesAttempted": 0,
-              "recoveriesSucceeded": 0,
-              "recoveriesFailed": 0,
-              "lockContentionEvents": 0,
-              "byService": {}
-            },
-            "failingServices": [],
-            "pendingReruns": false,
-            "pendingRerunCount": 0,
-            "servicesWithPendingReruns": []
-          }
+          "success": false,
+          "error": "Validation failed: verbose must be of type boolean, got string"
         }
       }
     }

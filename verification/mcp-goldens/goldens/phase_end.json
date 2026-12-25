@@ -50,10 +50,10 @@
       },
       "compare": "exact",
       "response": {
-        "outcome": "success",
+        "outcome": "tool-error",
         "payload": {
-          "success": true,
-          "hooksExecuted": 1
+          "success": false,
+          "error": "Validation failed: Missing required field: phase"
         }
       }
     }

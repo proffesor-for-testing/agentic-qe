@@ -104,7 +104,9 @@ describe.skipIf(!existsSync(MCP))('built MCP server in an uninitialized project 
   });
 
   it('(a) answers initialize, tools/list, read-only and store-free tools without creating .agentic-qe', async () => {
-    const reads = READ_ONLY_SAMPLE.map((name) => tool(name, name === 'memory_query' ? { pattern: '*' } : {}));
+    // #1682: each call satisfies its schema, so the refusal comes from the init gate.
+    const READ_ARGS: Record<string, Record<string, unknown>> = { memory_query: { pattern: '*' }, format_signals: { signals: [] } };
+    const reads = READ_ONLY_SAMPLE.map((name) => tool(name, READ_ARGS[name] ?? {}));
     const storeFree = Object.entries(STORE_FREE_CALLS).map(([name, args]) => tool(name, args));
     const { responses: [init, list, ...rest], stderr } = await runSession(project, [
       initialize, { method: 'tools/list' }, ...reads, ...storeFree,

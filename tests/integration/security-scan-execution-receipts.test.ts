@@ -264,7 +264,9 @@ describe('registered security_scan_comprehensive execution receipts', () => {
   it.each(['false', 0, null])('rejects a non-boolean SAST flag (%j)', async (sast) => {
     const result = await callTool<ScanResponse>('security_scan_comprehensive', { sast });
     expect(result.success).toBe(false);
-    expect(result.error).toContain('sast must be a boolean');
+    // #1682: a wrongly typed value fails the advertised schema before the handler;
+    // null means "not set" there, so the handler's own check refuses it.
+    expect(result.error).toMatch(sast === null ? /sast must be a boolean/ : /^Validation failed: sast must be of type boolean/);
     expect(result.data).toBeUndefined();
   });
 

@@ -48,7 +48,7 @@
         "outcome": "tool-error",
         "payload": {
           "success": false,
-          "error": "Parameter 'executionId' is required and must be a non-empty string."
+          "error": "Validation failed: Missing required field: executionId; Missing required field: stepId"
         }
       }
     }

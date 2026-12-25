@@ -60,20 +60,10 @@
       },
       "compare": "exact",
       "response": {
-        "outcome": "success",
+        "outcome": "tool-error",
         "payload": {
-          "success": true,
-          "data": {
-            "domain": 12345,
-            "status": "idle",
-            "agents": {
-              "total": 0,
-              "active": 0,
-              "idle": 0,
-              "failed": 0
-            },
-            "errors": []
-          }
+          "success": false,
+          "error": "Validation failed: domain must be of type string, got number"
         }
       }
     }

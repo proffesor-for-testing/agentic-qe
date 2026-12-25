@@ -18,6 +18,7 @@ import { ToolRegistry, createToolRegistry } from './tool-registry';
 import { ToolDefinition } from './types';
 import { resolveToolAnnotations } from './tool-annotations';
 import { gateToolCall } from './lazy-fleet-init.js';
+import { validateToolInput, formatToolInputErrors, type ToolInputSchema } from './tool-input-validation.js';
 import { MiddlewareChain, type ToolCallContext, type ToolMiddleware } from './middleware/middleware-chain';
 import { createMicrocompactMiddleware } from './middleware/microcompact';
 import { SessionStore } from './services/session-store';
@@ -185,6 +186,11 @@ export interface MCPServerInfo {
 interface ToolEntry {
   definition: ToolDefinition;
   handler: (params: Record<string, unknown>) => Promise<unknown>;
+  /**
+   * #1682: the handler itself validates against the advertised schema with the
+   * shared validator (MCPToolBase.invoke), so the protocol check is skipped.
+   */
+  validatesInput?: boolean;
 }
 
 interface ToolCallResponse {
@@ -628,7 +634,9 @@ export class MCPProtocolServer {
     name: string;
     arguments?: Record<string, unknown>;
   }): Promise<ToolCallResponse> {
-    const { name, arguments: args = {} } = params;
+    // An explicit null means "no arguments", like an omitted field.
+    const name = params.name;
+    const args = params.arguments ?? {};
 
     const tool = this.tools.get(name);
     if (!tool) {
@@ -636,6 +644,18 @@ export class MCPProtocolServer {
         JSON_RPC_ERRORS.METHOD_NOT_FOUND,
         `Unknown tool: ${name}`,
       );
+    }
+
+    // #1682: enforce the advertised inputSchema (required, type, enum) before
+    // anything runs, so a malformed call has no side effect: no fleet setup by
+    // the init gate, no journal entry, no handler. Same validator and message
+    // as the qe/* tools, which run it themselves inside MCPToolBase.invoke.
+    const inputCheck = tool.validatesInput
+      ? { valid: true, errors: [] }
+      : validateToolInput(args, this.buildInputSchema(tool.definition) as ToolInputSchema);
+    if (!inputCheck.valid) {
+      const refusal = { success: false, error: formatToolInputErrors(inputCheck.errors) };
+      return { content: [{ type: 'text', text: JSON.stringify(refusal, null, 2) }], isError: true };
     }
 
     // #1498: in a project that was never initialized, a read-only tool says so
@@ -888,7 +908,7 @@ export class MCPProtocolServer {
         description: 'Initialize the AQE v3 fleet with topology and domain configuration. Example: fleet_init({ topology: "hierarchical", maxAgents: 8 })',
         category: 'core',
         parameters: [
-          { name: 'topology', type: 'string', description: 'Swarm topology type', enum: ['hierarchical', 'mesh', 'ring', 'adaptive'] },
+          { name: 'topology', type: 'string', description: 'Swarm topology type', enum: ['hierarchical', 'mesh', 'ring', 'adaptive', 'hierarchical-mesh'] },
           { name: 'maxAgents', type: 'number', description: 'Maximum number of agents', default: 15 },
           { name: 'enabledDomains', type: 'array', description: 'Domains to enable', items: { type: 'string' } },
           { name: 'lazyLoading', type: 'boolean', description: 'Enable lazy loading', default: true },
@@ -1094,7 +1114,8 @@ export class MCPProtocolServer {
           { name: 'from', type: 'string', description: 'Sender agent ID', required: true },
           { name: 'to', type: 'string', description: 'Recipient agent ID', required: true },
           { name: 'type', type: 'string', description: 'Message type', required: true, enum: ['task-assignment', 'finding', 'challenge', 'consensus', 'alert', 'heartbeat', 'idle-notification', 'completion-report'] },
-          { name: 'payload', type: 'object', description: 'Message payload', required: true },
+          // #1682: the handler forwards any payload (or none) unchanged.
+          { name: 'payload', type: 'any', description: 'Message payload (any JSON value; optional, e.g. for a heartbeat)' },
           { name: 'domain', type: 'string', description: 'Override domain context' },
         ],
       },
@@ -1109,7 +1130,8 @@ export class MCPProtocolServer {
         parameters: [
           { name: 'domain', type: 'string', description: 'Domain to broadcast to', required: true },
           { name: 'type', type: 'string', description: 'Message type', required: true, enum: ['task-assignment', 'finding', 'challenge', 'consensus', 'alert', 'heartbeat', 'idle-notification', 'completion-report'] },
-          { name: 'payload', type: 'object', description: 'Message payload', required: true },
+          // #1682: the handler forwards any payload (or none) unchanged.
+          { name: 'payload', type: 'any', description: 'Message payload (any JSON value; optional, e.g. for a heartbeat)' },
         ],
       },
       handler: (params) => handleTeamBroadcast(params as unknown as Parameters<typeof handleTeamBroadcast>[0]),
@@ -1148,7 +1170,8 @@ export class MCPProtocolServer {
           { name: 'sourceCode', type: 'string', description: 'Source code to generate tests for' },
           { name: 'filePath', type: 'string', description: 'Original source file path (used as the import target in generated tests; if omitted, generated tests reference the temp source)' },
           { name: 'sourceFiles', type: 'array', description: 'Source files inside the project to generate tests for; used instead of sourceCode/filePath.', items: { type: 'string' } },
-          { name: 'language', type: 'string', description: 'Programming language (one of: typescript, javascript, python, java, csharp, go, rust, swift, kotlin, dart). Issue #474.', enum: ['typescript', 'javascript', 'python', 'java', 'csharp', 'go', 'rust', 'swift', 'kotlin', 'dart'] },
+          // #1682: no enum; the handler also accepts case variants and aliases (ts, py, golang, c#, ...).
+          { name: 'language', type: 'string', description: 'Programming language (one of: typescript, javascript, python, java, csharp, go, rust, swift, kotlin, dart; case-insensitive, common aliases such as ts, js, py, golang accepted). Issue #474.' },
           { name: 'testType', type: 'string', description: 'Type of tests', enum: ['unit', 'integration', 'e2e'] },
           { name: 'framework', type: 'string', description: 'Test framework to use. If omitted, derived from `language`.', enum: ['jest', 'vitest', 'mocha', 'pytest', 'node-test', 'junit5', 'testng', 'xunit', 'nunit', 'go-test', 'rust-test', 'swift-testing', 'xctest', 'kotlin-junit', 'flutter-test', 'jest-rn'] },
           { name: 'coverageGoal', type: 'number', description: 'Target coverage percentage (0-100)', default: 80 },
@@ -1363,7 +1386,7 @@ export class MCPProtocolServer {
         category: 'memory',
         parameters: [
           { name: 'key', type: 'string', description: 'Memory key', required: true },
-          { name: 'value', type: 'object', description: 'Value to store', required: true },
+          { name: 'value', type: 'any', description: 'Value to store (any JSON value: object, array, string, number, boolean or null)', required: true },
           { name: 'namespace', type: 'string', description: 'Memory namespace', default: 'default' },
         ],
       },
@@ -1967,7 +1990,8 @@ export class MCPProtocolServer {
 
     for (const param of definition.parameters) {
       properties[param.name] = {
-        type: param.type === 'array' ? 'array' : param.type,
+        // #1682: an 'any' parameter has no JSON Schema type, so any value passes.
+        ...(param.type === 'any' ? {} : { type: param.type }),
         description: param.description,
       };
 

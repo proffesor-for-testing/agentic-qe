@@ -61,7 +61,7 @@
         "outcome": "tool-error",
         "payload": {
           "success": false,
-          "error": "advisor_consult: 'agent' is required (non-empty string)"
+          "error": "Validation failed: Missing required field: agent; Missing required field: task"
         }
       }
     }

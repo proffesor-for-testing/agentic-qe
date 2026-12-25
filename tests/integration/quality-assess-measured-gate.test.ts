@@ -302,7 +302,9 @@ describe('registered quality_assess measured gate', () => {
   it.each(['true', 'false', 1, 0, null])('rejects invalid runGate=%j instead of silently analyzing', async (runGate) => {
     const result = await callTool<QualityAssessResult>('quality_assess', { runGate });
     expect(result.success).toBe(false);
-    expect(result.error).toContain('runGate must be a boolean');
+    // #1682: a wrongly typed value fails the advertised schema before the handler;
+    // null means "not set" there, so the handler's own check refuses it.
+    expect(result.error).toMatch(runGate === null ? /runGate must be a boolean/ : /^Validation failed: runGate must be of type boolean/);
     expect(result.data).toBeUndefined();
   });
 

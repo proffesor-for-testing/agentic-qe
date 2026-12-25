@@ -49,13 +49,10 @@
       },
       "compare": "exact",
       "response": {
-        "outcome": "success",
+        "outcome": "tool-error",
         "payload": {
-          "success": true,
-          "data": {
-            "deleted": false,
-            "namespace": "default"
-          }
+          "success": false,
+          "error": "Validation failed: Missing required field: key"
         }
       }
     }

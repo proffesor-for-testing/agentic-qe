@@ -45,8 +45,7 @@
         "outcome": "tool-error",
         "payload": {
           "success": false,
-          "code": "tool_execution_error",
-          "error": "Tool execution failed"
+          "error": "Validation failed: Missing required field: signals"
         }
       }
     }

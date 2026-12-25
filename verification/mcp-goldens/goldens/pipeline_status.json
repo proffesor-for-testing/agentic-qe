@@ -42,7 +42,7 @@
         "outcome": "tool-error",
         "payload": {
           "success": false,
-          "error": "Parameter 'executionId' is required and must be a string."
+          "error": "Validation failed: Missing required field: executionId"
         }
       }
     }

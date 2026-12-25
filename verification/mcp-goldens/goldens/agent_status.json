@@ -42,7 +42,7 @@
         "outcome": "tool-error",
         "payload": {
           "success": false,
-          "error": "Agent not found: undefined"
+          "error": "Validation failed: Missing required field: agentId"
         }
       }
     }

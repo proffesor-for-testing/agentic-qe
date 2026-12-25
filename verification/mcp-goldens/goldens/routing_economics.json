@@ -83,7 +83,7 @@
         "outcome": "tool-error",
         "payload": {
           "success": false,
-          "error": "taskComplexity must be a number between 0 and 1, got \"not-a-number\""
+          "error": "Validation failed: taskComplexity must be of type number, got string"
         }
       }
     }

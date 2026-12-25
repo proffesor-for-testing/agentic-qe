@@ -90,7 +90,7 @@
         "outcome": "tool-error",
         "payload": {
           "success": false,
-          "error": "Invalid model_route params: 'task' is required (non-empty string)"
+          "error": "Validation failed: Missing required field: task"
         }
       }
     }

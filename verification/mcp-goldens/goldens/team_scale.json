@@ -48,7 +48,7 @@
         "outcome": "tool-error",
         "payload": {
           "success": false,
-          "error": "Failed to scale team: No domain team found for 'undefined'. Create a team first with createDomainTeam()."
+          "error": "Validation failed: Missing required field: domain; Missing required field: targetSize"
         }
       }
     }

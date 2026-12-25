@@ -42,7 +42,7 @@
         "outcome": "tool-error",
         "payload": {
           "success": false,
-          "error": "Missing required parameter 'agentId' (string). Use agent_list to find agent IDs."
+          "error": "Validation failed: Missing required field: agentId"
         }
       }
     }

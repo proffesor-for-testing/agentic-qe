@@ -12,7 +12,8 @@
             "hierarchical",
             "mesh",
             "ring",
-            "adaptive"
+            "adaptive",
+            "hierarchical-mesh"
           ]
         },
         "maxAgents": {
@@ -81,30 +82,10 @@
       },
       "compare": "exact",
       "response": {
-        "outcome": "success",
+        "outcome": "tool-error",
         "payload": {
-          "success": true,
-          "data": {
-            "fleetId": "<id>",
-            "topology": "hierarchical",
-            "maxAgents": 2,
-            "enabledDomains": [
-              "test-generation",
-              "test-execution",
-              "coverage-analysis",
-              "quality-assessment",
-              "defect-intelligence",
-              "requirements-validation",
-              "code-intelligence",
-              "security-compliance",
-              "contract-testing",
-              "visual-accessibility",
-              "chaos-resilience",
-              "learning-optimization",
-              "enterprise-integration"
-            ],
-            "status": "ready"
-          }
+          "success": false,
+          "error": "Validation failed: topology must be of type string, got number"
         }
       }
     }

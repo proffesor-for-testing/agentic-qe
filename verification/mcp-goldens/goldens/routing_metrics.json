@@ -78,47 +78,10 @@
       },
       "compare": "exact",
       "response": {
-        "outcome": "success",
+        "outcome": "tool-error",
         "payload": {
-          "success": true,
-          "data": {
-            "stats": {
-              "totalRouted": 0,
-              "avgComplexity": 0,
-              "avgDecisionTimeMs": "<duration>",
-              "downgradeRate": 0,
-              "agentBoosterRate": 0,
-              "tierDistribution": {},
-              "period": {
-                "start": "<iso-date>",
-                "end": "<iso-date>"
-              }
-            },
-            "modelRouterMetrics": {
-              "totalDecisions": 0,
-              "avgDecisionTimeMs": "<duration>",
-              "agentBoosterStats": {
-                "eligible": 0,
-                "used": 0,
-                "fallbackToLLM": 0,
-                "successRate": null,
-                "observedOutcomes": 0
-              },
-              "outcomeStats": {
-                "observed": 0,
-                "successful": 0,
-                "failed": 0,
-                "successRate": null
-              },
-              "budgetStats": {
-                "totalSpentUsd": 0,
-                "budgetUtilization": 0,
-                "downgradeCount": 0,
-                "overrideCount": 0
-              }
-            },
-            "log": []
-          }
+          "success": false,
+          "error": "Validation failed: includeLog must be of type boolean, got string"
         }
       }
     }

@@ -28,8 +28,7 @@
           ]
         },
         "payload": {
-          "type": "object",
-          "description": "Message payload"
+          "description": "Message payload (any JSON value; optional, e.g. for a heartbeat)"
         },
         "domain": {
           "type": "string",
@@ -39,8 +38,7 @@
       "required": [
         "from",
         "to",
-        "type",
-        "payload"
+        "type"
       ]
     }
   },
@@ -74,7 +72,7 @@
         "outcome": "tool-error",
         "payload": {
           "success": false,
-          "error": "Invalid message type: 'undefined'. Valid types: task-assignment, finding, challenge, consensus, alert, heartbeat, idle-notification, completion-report"
+          "error": "Validation failed: Missing required field: from; Missing required field: to; Missing required field: type"
         }
       }
     }

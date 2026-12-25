@@ -126,7 +126,8 @@ describe('advisor_consult npx fallback on win32 (#1528)', () => {
   it.each([
     ['provider', 'x" & calc & "', /'provider' must match/],
     ['provider', 'claude"&whoami&"', /'provider' must match/],
-    ['provider', ['claude'], /'provider' must be a string/],
+    // #1682: a non-string fails the advertised schema before the handler runs.
+    ['provider', ['claude'], /^Validation failed: provider must be of type string, got array$/],
     ['model', '%COMSPEC%', /'model' must match/],
     ['model', '!PATH!', /'model' must match/],
     ['model', 'm\r\nwhoami', /'model' must match/],

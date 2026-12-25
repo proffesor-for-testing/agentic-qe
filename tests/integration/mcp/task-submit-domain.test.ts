@@ -89,7 +89,8 @@ describe.skipIf(!existsSync(bundle) && !process.env.CI)('MCP task_submit domain 
     for (const priority of ['bogus', '__proto__']) {
       const result = await call('task_submit', { type: 'analyze-coverage', priority, targetDomains: ['coverage-analysis'] });
       expect(result.success).toBe(false);
-      expect(result.error).toBe(`Invalid priority: ${priority}. Valid priorities: p0, p1, p2, p3`);
+      // #1682: the advertised enum is enforced before the handler runs.
+      expect(result.error).toBe('Validation failed: priority must be one of: p0, p1, p2, p3');
     }
     const list = await call('task_list', {});
     expect(list.success).toBe(true);

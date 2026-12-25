@@ -44,6 +44,7 @@ const ALREADY_REGISTERED = new Set([
 interface ToolEntry {
   definition: ToolDefinition;
   handler: (params: Record<string, unknown>) => Promise<unknown>;
+  validatesInput?: boolean;
 }
 
 type ToolParameter = ToolDefinition['parameters'][number];
@@ -103,6 +104,9 @@ export function registerMissingQETools(
         annotations: tool.annotations,
         parameters: schemaToParameters(tool),
       },
+      // #1682: tool.invoke() validates against this same schema with the
+      // shared validator and returns its own "Validation failed" envelope.
+      validatesInput: true,
       handler: async (params) => {
         // ADR-043: explicitly forward the shared HybridRouter (registered
         // by QEKernelImpl during initialize() in production, or built

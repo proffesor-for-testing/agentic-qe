@@ -51,11 +51,10 @@
       },
       "compare": "exact",
       "response": {
-        "outcome": "success",
+        "outcome": "tool-error",
         "payload": {
-          "success": true,
-          "injectedSignals": {},
-          "totalSignals": 0
+          "success": false,
+          "error": "Validation failed: Missing required field: phase"
         }
       }
     }

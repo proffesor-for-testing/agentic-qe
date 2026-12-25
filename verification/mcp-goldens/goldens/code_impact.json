@@ -66,15 +66,7 @@
         "outcome": "tool-error",
         "payload": {
           "success": false,
-          "error": "Invalid code_impact payload: 'target' must be a non-empty path string, got number",
-          "metadata": {
-            "executionTime": "<duration>",
-            "timestamp": "<time>",
-            "requestId": "<id>",
-            "domain": "code-intelligence",
-            "toolName": "code_impact",
-            "dataSource": "real"
-          }
+          "error": "Validation failed: target must be of type string, got number"
         }
       }
     }
