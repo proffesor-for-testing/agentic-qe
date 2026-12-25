@@ -307,7 +307,8 @@ export async function handleFleetInit(
 
     state.initialized = true;
     state.initTime = new Date();
-    state.topology = (params.topology as TopologyType) || 'hierarchical';
+    // #1682: accept the CLI's default 'hierarchical-mesh' and run it as hierarchical.
+    state.topology = (params.topology === 'hierarchical-mesh' ? 'hierarchical' : params.topology) || 'hierarchical';
     state.agentLevels.clear();
 
     // #1498: a server started in an uninitialized project held back the

@@ -908,7 +908,7 @@ export class MCPProtocolServer {
         description: 'Initialize the AQE v3 fleet with topology and domain configuration. Example: fleet_init({ topology: "hierarchical", maxAgents: 8 })',
         category: 'core',
         parameters: [
-          { name: 'topology', type: 'string', description: 'Swarm topology type', enum: ['hierarchical', 'mesh', 'ring', 'adaptive'] },
+          { name: 'topology', type: 'string', description: 'Swarm topology type', enum: ['hierarchical', 'mesh', 'ring', 'adaptive', 'hierarchical-mesh'] },
           { name: 'maxAgents', type: 'number', description: 'Maximum number of agents', default: 15 },
           { name: 'enabledDomains', type: 'array', description: 'Domains to enable', items: { type: 'string' } },
           { name: 'lazyLoading', type: 'boolean', description: 'Enable lazy loading', default: true },

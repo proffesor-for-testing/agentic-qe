@@ -135,7 +135,7 @@ describe('tools/call enforces the advertised inputSchema (#1682)', () => {
     ['team_scale', {}, 'Missing required field: domain; Missing required field: targetSize'],
     ['chaos_test', { faultType: 12345 }, 'faultType must be of type string, got number'],
     ['fleet_init', { topology: 12345 }, 'topology must be of type string, got number'],
-    ['fleet_init', { topology: 'star' }, 'topology must be one of: hierarchical, mesh, ring, adaptive'],
+    ['fleet_init', { topology: 'star' }, 'topology must be one of: hierarchical, mesh, ring, adaptive, hierarchical-mesh'],
     ['fleet_status', { verbose: 'not-a-boolean' }, 'verbose must be of type boolean, got string'],
     ['infra_healing_status', { verbose: 'not-a-boolean' }, 'verbose must be of type boolean, got string'],
     ['fleet_health', { domain: 12345 }, 'domain must be of type string, got number'],

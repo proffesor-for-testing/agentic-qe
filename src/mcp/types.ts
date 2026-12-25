@@ -121,7 +121,8 @@ export interface ToolResultMetadata {
  * Fleet initialization parameters
  */
 export interface FleetInitParams {
-  topology?: 'hierarchical' | 'mesh' | 'ring' | 'adaptive';
+  /** 'hierarchical-mesh' is the CLI's default topology; it runs as 'hierarchical'. */
+  topology?: 'hierarchical' | 'mesh' | 'ring' | 'adaptive' | 'hierarchical-mesh';
   maxAgents?: number;
   testingFocus?: string[];
   frameworks?: string[];
