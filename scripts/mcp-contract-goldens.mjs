@@ -27,6 +27,16 @@
  *       1 = contract violation, assertion failure, golden drift, a known
  *           failure that now passes (remove it from the manifest), an
  *           unlisted tool, or an infrastructure error.
+ *
+ * --update observes every tool twice, in two fresh fixtures, and judges BOTH
+ * observations as full checks (#1686): setup, transport, envelope,
+ * assertions, CLI parity and known-failure semantics, with the replay also
+ * compared against the first observation (drift = nondeterminism). A golden
+ * is written only when every case of that tool passed (or is a recorded
+ * known failure / skip) on both observations; otherwise nothing is written
+ * for that tool, the existing golden stays byte-identical, and the run exits
+ * 1. Replay failures are reported as status "replay-fail" with
+ * observation: 2, separate from the per-case counts.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
@@ -220,11 +230,28 @@ function evaluateTool(tool, spec, definition, obs, golden, update) {
 function judge(tool, name, problems, drift, knownFailure, ms) {
   if (knownFailure) {
     if (problems.length === 0) return { tool, case: name, status: 'fail', ms, problems: [`known failure no longer reproduces (${knownFailure.reason}); remove knownFailure from the manifest`, ...drift] };
-    if (drift.length) return { tool, case: name, status: 'fail', ms, problems: drift, knownProblems: problems };
+    if (drift.length) return { tool, case: name, status: 'fail', ms, problems: drift, drift, knownProblems: problems };
     return { tool, case: name, status: 'known-failure', ms, reason: knownFailure.reason, category: knownFailure.category, problems };
   }
   const all = [...problems, ...drift];
-  return { tool, case: name, status: all.length ? 'fail' : 'pass', ms, problems: all };
+  return { tool, case: name, status: all.length ? 'fail' : 'pass', ms, problems: all, ...(drift.length ? { drift } : {}) };
+}
+
+const PASSING = new Set(['pass', 'skipped', 'known-failure']);
+
+/**
+ * Judge the --update replay (observation 2) as a full second check against
+ * the golden built from observation 1. Every non-passing replay result
+ * becomes a "replay-fail" carrying the original diagnostics.
+ */
+export function replayFailures(tool, secondResults) {
+  return secondResults.filter(r => !PASSING.has(r.status)).map(r => {
+    const onlyDrift = (r.drift?.length ?? 0) > 0 && r.drift.length === (r.problems ?? []).length && !r.knownProblems;
+    const header = onlyDrift
+      ? 'observation 2 is nondeterministic across fresh fixtures (add a normalization rule or compare:"shape"):'
+      : 'observation 2 (replay in a fresh fixture) failed:';
+    return { tool, case: r.case, status: 'replay-fail', observation: 2, ms: r.ms, problems: [header, ...(r.problems ?? [])] };
+  });
 }
 
 async function runPool(items, limit, worker) {
@@ -248,6 +275,7 @@ async function main() {
   const advertised = await listTools();
   const definitions = new Map(advertised.map(t => [t.name, t]));
   const results = [];
+  const notWritten = [];
 
   // Every advertised tool must be listed (covered or explicitly skipped) and vice versa.
   if (!opts.tools) {
@@ -274,17 +302,21 @@ async function main() {
     try {
       evaluated = evaluateTool(name, spec, definitions.get(name), obs, golden, opts.update);
       if (opts.update) {
-        // Determinism proof: a second fresh fixture must normalize identically.
+        // Replay in a second fresh fixture: a full second check, also proving
+        // determinism against the golden staged (in memory) from observation 1.
         const again = await observeTool(name, spec, manifest.defaults);
         try {
           const second = evaluateTool(name, spec, definitions.get(name), again, evaluated.newGolden, false);
-          for (const r of second.results) {
-            const drift = (r.problems ?? []).filter(p => p.startsWith('golden drift'));
-            if (drift.length) evaluated.results.push({ tool: name, case: r.case, status: 'fail', problems: ['nondeterministic across fresh fixtures (add a normalization rule or compare:"shape"):', ...drift] });
-          }
+          evaluated.results.push(...replayFailures(name, second.results));
         } finally { removeFixture(again.root); }
-        mkdirSync(GOLDEN_DIR, { recursive: true });
-        writeFileSync(goldenFile(name), JSON.stringify(evaluated.newGolden, null, 2) + '\n');
+        const failing = evaluated.results.filter(r => !PASSING.has(r.status));
+        if (failing.length === 0) {
+          mkdirSync(GOLDEN_DIR, { recursive: true });
+          writeFileSync(goldenFile(name), JSON.stringify(evaluated.newGolden, null, 2) + '\n');
+        } else {
+          notWritten.push(name);
+          console.error(`[goldens] ${name}: golden NOT written (${failing.length} failing result(s)); existing golden left unchanged`);
+        }
       }
     } finally {
       removeFixture(obs.root);
@@ -305,19 +337,20 @@ async function main() {
     toolsRun: runnable.length,
     toolsSkipped: skippedTools.length,
     counts,
+    ...(opts.update ? { goldensNotWritten: notWritten.sort() } : {}),
     runtimeMs: Date.now() - started,
     slowestTools: toolStats.sort((a, b) => b.ms - a.ms).slice(0, 5),
     results,
   };
   if (opts.json) writeFileSync(opts.json, JSON.stringify(summary, null, 2) + '\n');
 
-  for (const r of results.filter(x => x.status === 'fail' || (opts.verbose && x.status === 'known-failure'))) {
-    console.log(`${r.status.toUpperCase()} ${r.tool} :: ${r.case}`);
+  for (const r of results.filter(x => !PASSING.has(x.status) || (opts.verbose && x.status === 'known-failure'))) {
+    console.log(`${r.status.toUpperCase()} ${r.tool} :: ${r.case}${r.observation ? ` (observation ${r.observation})` : ''}`);
     for (const p of r.problems ?? []) console.log(`    - ${p}`);
   }
   console.log(`\nMCP contract goldens (${summary.mode}): ${definitions.size} advertised, ${runnable.length} run, ${skippedTools.length} skipped tools; ` +
     Object.entries(counts).map(([k, v]) => `${k}=${v}`).join(' ') + `; ${(summary.runtimeMs / 1000).toFixed(1)}s`);
-  return counts.fail ? 1 : 0;
+  return results.some(r => !PASSING.has(r.status)) ? 1 : 0;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
