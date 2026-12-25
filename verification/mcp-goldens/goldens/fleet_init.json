@@ -12,7 +12,8 @@
             "hierarchical",
             "mesh",
             "ring",
-            "adaptive"
+            "adaptive",
+            "hierarchical-mesh"
           ]
         },
         "maxAgents": {
