@@ -84,7 +84,16 @@ export {
 
 export {
   fromOtelGenAiSpans,
+  fromOtelGenAiSpansOrInfraError,
   toOtelGenAiSpans,
   type FromOtelSpansMetadata,
   type OtelGenAiSpan,
 } from './otel-bridge.js';
+
+export {
+  OtelTrialImportError,
+  validateSingleOtelTrial,
+  type OtelTrialImportErrorCode,
+  type SingleTrialExpectations,
+  type ValidatedOtelTrial,
+} from './otel-trial-validation.js';

@@ -18,6 +18,7 @@ import {
   type AgentTrajectoryStep,
   type AgentTrialTrajectory,
 } from './types.js';
+import { OtelTrialImportError, validateSingleOtelTrial } from './otel-trial-validation.js';
 
 export interface OtelGenAiSpan {
   readonly traceId: string;
@@ -131,6 +132,12 @@ export interface FromOtelSpansMetadata {
   readonly trialIndex?: number;
   readonly targetId?: string;
   readonly finalOutput?: string;
+  /**
+   * Explicit trial root span. Needed only when the agent's root span has a
+   * parent outside the export (e.g. a remote caller); otherwise the single
+   * parentless span is the root.
+   */
+  readonly rootSpanId?: string;
 }
 
 function inferStepKind(span: OtelGenAiSpan): AgentStepKind {
@@ -167,21 +174,25 @@ function parseToolArgs(raw: unknown): { toolArgs?: Record<string, unknown>; rawT
 }
 
 /**
- * Ingests OpenTelemetry GenAI spans into a normalized AgentTrialTrajectory so
- * production or external-framework traces can be evaluated by AQE assertions.
+ * Ingests OpenTelemetry GenAI spans for exactly ONE trial into a normalized
+ * AgentTrialTrajectory so production or external-framework traces can be
+ * evaluated by AQE assertions.
+ *
+ * The spans must form one tree (one trace ID, unique span IDs, a single root,
+ * every span reachable from it; any input order). Anything else — two trials
+ * concatenated, a foreign child, a second root, an orphan — throws
+ * `OtelTrialImportError` before any step is mapped (#1719). Batches must be
+ * split into one call per trial by the caller.
  */
 export function fromOtelGenAiSpans(
   spans: readonly OtelGenAiSpan[],
   metadata: FromOtelSpansMetadata,
 ): AgentTrialTrajectory {
-  if (spans.length === 0) {
-    throw new Error('fromOtelGenAiSpans requires at least one span');
-  }
-
-  const root = spans.find((s) => !s.parentSpanId) ?? spans[0];
-  const children = spans
-    .filter((s) => s.spanId !== root.spanId)
-    .sort((a, b) => a.startTimeUnixMs - b.startTimeUnixMs);
+  const { root, descendants } = validateSingleOtelTrial(spans, metadata);
+  // Tie-break equal start times by span ID so shuffled input maps identically.
+  const children = [...descendants].sort(
+    (a, b) => a.startTimeUnixMs - b.startTimeUnixMs || (a.spanId < b.spanId ? -1 : a.spanId > b.spanId ? 1 : 0),
+  );
 
   const baseMs = root.startTimeUnixMs;
   const steps: AgentTrajectoryStep[] = children.map((span, index) => {
@@ -272,4 +283,37 @@ export function fromOtelGenAiSpans(
       host: 'otel-import',
     },
   };
+}
+
+/**
+ * Like `fromOtelGenAiSpans`, but an `OtelTrialImportError` becomes an
+ * `infra-error` trajectory with no steps. The assertion engine reports such a
+ * trial as inconclusive and run records carry `verdict.passed: null`, so
+ * malformed evidence is never scored for or against the agent. Other errors
+ * are rethrown.
+ */
+export function fromOtelGenAiSpansOrInfraError(
+  spans: readonly OtelGenAiSpan[],
+  metadata: FromOtelSpansMetadata,
+): AgentTrialTrajectory {
+  try {
+    return fromOtelGenAiSpans(spans, metadata);
+  } catch (err) {
+    if (!(err instanceof OtelTrialImportError)) throw err;
+    const now = new Date().toISOString();
+    return {
+      schemaVersion: AGENT_TRAJECTORY_SCHEMA_VERSION,
+      trialId: `otel-import-rejected:${metadata.caseId}:${metadata.trialIndex ?? 0}`,
+      caseId: metadata.caseId,
+      trialIndex: metadata.trialIndex ?? 0,
+      targetId: metadata.targetId ?? 'otel-agent',
+      startedAt: now,
+      completedAt: now,
+      status: 'infra-error',
+      steps: [],
+      finalOutput: '',
+      usage: { latencyMs: 0, host: 'otel-import' },
+      error: err.message,
+    };
+  }
 }
