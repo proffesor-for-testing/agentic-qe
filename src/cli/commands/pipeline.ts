@@ -17,6 +17,7 @@ import chalk from 'chalk';
 import type { CLIContext } from '../handlers/interfaces.js';
 import { YamlPipelineLoader } from '../../coordination/yaml-pipeline-loader.js';
 import type { WorkflowOrchestrator } from '../../coordination/workflow-orchestrator.js';
+import { measurementSummaryLines, summarizeStepMeasurements } from '../../coordination/step-measurement.js';
 
 // ============================================================================
 // Helpers
@@ -185,14 +186,19 @@ export function createPipelineCommand(
           await new Promise((r) => setTimeout(r, 500));
           status = orchestrator.getWorkflowStatus(executionId);
         }
+        // #1708: same measurement summary as MCP pipeline_status
+        const measurement = summarizeStepMeasurements(status?.stepResults);
+        const fullyMeasured = measurement.status === 'measured' || measurement.status === 'none';
         if (status) {
           const statusColor = status.status === 'completed' ? chalk.green : chalk.red;
           console.log(`  Status:  ${statusColor(status.status)}`);
           if (status.duration) console.log(`  Duration: ${chalk.cyan(`${status.duration}ms`)}`);
           if (status.error) console.log(`  Error:   ${chalk.red(status.error)}`);
+          const color = fullyMeasured ? chalk.gray : chalk.yellow;
+          for (const line of measurementSummaryLines(measurement)) console.log(color(`  ${line}`));
         }
         console.log('');
-        await cleanupAndExit(status?.status === 'completed' ? 0 : 1);
+        await cleanupAndExit(status?.status === 'completed' && fullyMeasured ? 0 : 1);
         return;
       }
 

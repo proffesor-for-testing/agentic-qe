@@ -39,11 +39,13 @@ import {
   VibiumConnectionError,
   VibiumNavigationError,
   VibiumScreenshotError,
+  VibiumComparisonNotMeasuredError,
   VibiumInteractionError,
   createVibiumError,
 } from './errors';
 import { toError } from '../../shared/error-utils.js';
 import { toJsLiteral } from '../../shared/security/js-literal.js';
+import { validateImageBytes } from '../../domains/visual-accessibility/services/image-artifact-validation.js';
 import {
   isBrowserModeEnabled,
   isScreenshotCaptureEnabled,
@@ -704,33 +706,58 @@ export class VibiumClientImpl implements VibiumClient {
     }
   }
 
+  /**
+   * Compare two screenshot files byte for byte.
+   *
+   * #1708: there is no pixel-diff backend here. Two valid PNG/JPEG files with
+   * identical bytes match (0%). Invalid images, or images whose bytes differ,
+   * return VibiumComparisonNotMeasuredError; any byte difference used to be
+   * reported as `differencePercent: 100`, a size of change nobody measured.
+   */
   async compareScreenshots(
     baseline: string,
     current: string,
-    threshold: number = 0.01
+    _threshold: number = 0.01
   ): Promise<Result<VisualComparisonResult, VibiumError>> {
-    // Visual comparison requires external library (not part of core Vibium)
-    // Return a basic comparison result
+    let baselineBuffer: Buffer;
+    let currentBuffer: Buffer;
     try {
       const fs = await import('fs/promises');
-      const baselineBuffer = await fs.readFile(baseline);
-      const currentBuffer = await fs.readFile(current);
-
-      // Simple byte-level comparison
-      const matches = baselineBuffer.equals(currentBuffer);
-
-      const result: VisualComparisonResult = {
-        matches,
-        differencePercent: matches ? 0 : 100,
-        diffRegions: [],
-        comparedAt: new Date(),
-      };
-
-      return { success: true, value: result };
+      [baselineBuffer, currentBuffer] = await Promise.all([fs.readFile(baseline), fs.readFile(current)]);
     } catch (error) {
       const vibiumError = createVibiumError(error, 'Failed to compare screenshots');
       return { success: false, error: vibiumError };
     }
+
+    for (const [label, path, bytes] of [
+      ['Baseline', baseline, baselineBuffer],
+      ['Current', current, currentBuffer],
+    ] as const) {
+      const image = validateImageBytes(bytes);
+      if (!image.valid) {
+        return {
+          success: false,
+          error: new VibiumComparisonNotMeasuredError(
+            `Visual diff not measured: ${label} image ${path} is not a valid image: ${image.reason}`
+          ),
+        };
+      }
+    }
+
+    if (!baselineBuffer.equals(currentBuffer)) {
+      return {
+        success: false,
+        error: new VibiumComparisonNotMeasuredError(
+          `Visual diff not measured: ${baseline} and ${current} differ, ` +
+          'but no pixel-diff backend is available to measure how much.'
+        ),
+      };
+    }
+
+    return {
+      success: true,
+      value: { matches: true, differencePercent: 0, diffRegions: [], comparedAt: new Date() },
+    };
   }
 
   // ========================================================================

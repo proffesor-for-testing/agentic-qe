@@ -106,6 +106,7 @@ export {
   VibiumConfigError,
   VibiumNavigationError,
   VibiumScreenshotError,
+  VibiumComparisonNotMeasuredError,
   VibiumInteractionError,
 
   // Error Type Guards

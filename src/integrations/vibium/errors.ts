@@ -217,6 +217,19 @@ export class VibiumScreenshotError extends VibiumError {
 }
 
 /**
+ * Two screenshots could not be compared, so no difference was measured (#1708).
+ *
+ * The Vibium wrapper only compares bytes. Byte-identical valid images match;
+ * anything else is not measured rather than reported as a guessed percentage.
+ */
+export class VibiumComparisonNotMeasuredError extends VibiumError {
+  constructor(message: string, cause?: Error) {
+    super(message, 'VISUAL_DIFF_NOT_MEASURED', cause);
+    this.name = 'VibiumComparisonNotMeasuredError';
+  }
+}
+
+/**
  * Thrown when element interaction fails
  *
  * Common causes:

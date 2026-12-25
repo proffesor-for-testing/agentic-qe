@@ -291,10 +291,12 @@ describe('viewport-capture', () => {
       expect(result.success).toBe(true);
       if (result.success) {
         expect(result.value.captures.length).toBeGreaterThan(0);
-        expect(result.value.detectedBreakpoints).toBeDefined();
-        expect(result.value.layoutShifts).toBeDefined();
-        expect(result.value.responsiveScore).toBeGreaterThanOrEqual(0);
-        expect(result.value.responsiveScore).toBeLessThanOrEqual(100);
+        // #1708: captures are not a layout analysis; nothing is invented from them
+        expect(result.value.detectedBreakpoints).toEqual([]);
+        expect(result.value.layoutShifts).toEqual([]);
+        expect(result.value.responsiveScore).toBe(-1);
+        expect(result.value.measured).toBe(false);
+        expect(result.value.capturedCount).toBe(result.value.captures.filter((c) => c.success).length);
       }
     });
 
@@ -356,7 +358,7 @@ describe('viewport-capture', () => {
       }
     });
 
-    it('should calculate responsive score', async () => {
+    it('should report responsive score -1 with a reason, not a calculated score (#1708)', async () => {
       const service = createViewportCaptureService(mockMemory, mockVibiumClient, { preferAgentBrowser: false });
 
       const result = await service.captureResponsiveBreakpoints(
@@ -367,8 +369,8 @@ describe('viewport-capture', () => {
 
       expect(result.success).toBe(true);
       if (result.success) {
-        expect(result.value.responsiveScore).toBeGreaterThanOrEqual(0);
-        expect(result.value.responsiveScore).toBeLessThanOrEqual(100);
+        expect(result.value.responsiveScore).toBe(-1);
+        expect(result.value.notMeasuredReason).toMatch(/^Not measured: /);
       }
     });
   });

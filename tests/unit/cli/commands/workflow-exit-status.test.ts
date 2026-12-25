@@ -51,4 +51,72 @@ describe('waited workflow command exit status', () => {
     );
     expect(exit).toHaveBeenCalledWith(1);
   });
+
+  /** #1708: a run whose only measuring stage measured nothing. */
+  const notMeasuredStatus = () => ({
+    status: 'completed', progress: 100, currentSteps: [], completedSteps: ['visual'],
+    failedSteps: [], skippedSteps: [], startedAt: new Date(), duration: 5,
+    stepResults: new Map([['visual', { stepId: 'visual', status: 'completed', output: {
+      status: 'not-measured', notMeasured: 1, message: 'Visual tests NOT MEASURED for 1 of 1',
+      results: [{ notMeasuredReason: 'Screenshot not captured' }],
+    } }]]),
+  });
+
+  it('#1708: workflow run --watch reports a completed but unmeasured run and exits unsuccessfully', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const exit = vi.fn(async () => undefined) as unknown as (code: number) => Promise<never>;
+    const context = {
+      workflowOrchestrator: {
+        getWorkflow: () => ({}),
+        executeWorkflow: async () => ({ success: true, value: 'execution-1' }),
+        getWorkflowStatus: notMeasuredStatus,
+      },
+    } as unknown as CLIContext;
+    await createWorkflowCommand(context, exit, async () => true).parseAsync(
+      ['run', 'example.yaml', '--watch'], { from: 'user' },
+    );
+    const out = log.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(out).toContain('not fully measured');
+    expect(out).not.toContain('Workflow completed successfully');
+    expect(out).toContain('visual: not-measured, 1 not measured');
+    expect(out).toContain('- Screenshot not captured');
+    expect(exit).toHaveBeenCalledWith(1);
+  });
+
+  it('#1708: pipeline run --wait shows the same measurement summary and exits unsuccessfully', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const exit = vi.fn(async () => undefined) as unknown as (code: number) => Promise<never>;
+    const context = {
+      workflowOrchestrator: {
+        executeWorkflow: async () => ({ success: true, value: 'execution-1' }),
+        getWorkflowStatus: notMeasuredStatus,
+      },
+    } as unknown as CLIContext;
+    await createPipelineCommand(context, exit, async () => true).parseAsync(
+      ['run', 'example', '--wait'], { from: 'user' },
+    );
+    const out = log.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(out).toContain('Measurement: not-measured');
+    expect(out).toContain('- Screenshot not captured');
+    expect(exit).toHaveBeenCalledWith(1);
+  });
+
+  it('#1708: workflow run --watch still exits 0 when nothing reports a measurement', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const exit = vi.fn(async () => undefined) as unknown as (code: number) => Promise<never>;
+    const context = {
+      workflowOrchestrator: {
+        getWorkflow: () => ({}),
+        executeWorkflow: async () => ({ success: true, value: 'execution-1' }),
+        getWorkflowStatus: () => ({ ...notMeasuredStatus(), stepResults: new Map() }),
+      },
+    } as unknown as CLIContext;
+    await createWorkflowCommand(context, exit, async () => true).parseAsync(
+      ['run', 'example.yaml', '--watch'], { from: 'user' },
+    );
+    expect(log.mock.calls.map((c) => String(c[0])).join('\n')).toContain('Workflow completed successfully');
+    expect(exit).toHaveBeenCalledWith(0);
+  });
 });

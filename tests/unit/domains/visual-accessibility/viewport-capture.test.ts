@@ -265,8 +265,9 @@ describe('ViewportCaptureService', () => {
       if (result.success) {
         expect(result.value.captures.length).toBeGreaterThan(0);
         expect(result.value.url).toBe('https://example.com');
-        expect(result.value.responsiveScore).toBeGreaterThanOrEqual(0);
-        expect(result.value.responsiveScore).toBeLessThanOrEqual(100);
+        // #1708: no layout analysis ran, so no score is reported
+        expect(result.value.responsiveScore).toBe(-1);
+        expect(result.value.measured).toBe(false);
       }
     });
 
@@ -279,8 +280,8 @@ describe('ViewportCaptureService', () => {
 
       expect(result.success).toBe(true);
       if (result.success) {
-        // Should detect standard breakpoints within range
-        expect(result.value.detectedBreakpoints.length).toBeGreaterThanOrEqual(0);
+        // #1708: breakpoints are not invented from a URL hash
+        expect(result.value.detectedBreakpoints).toEqual([]);
 
         // Each breakpoint should have required properties
         for (const bp of result.value.detectedBreakpoints) {

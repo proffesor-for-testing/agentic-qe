@@ -100,16 +100,26 @@ export interface MultiViewportCaptureResult {
 export interface ResponsiveAnalysis {
   /** URL analyzed */
   readonly url: string;
-  /** Detected CSS breakpoints where layout changes */
+  /** Measured CSS breakpoints where layout changes; empty when not measured (#1708) */
   readonly detectedBreakpoints: DetectedBreakpoint[];
-  /** Layout shifts detected between viewports */
+  /** Measured layout shifts between viewports; empty when not measured (#1708) */
   readonly layoutShifts: LayoutShift[];
   /** Capture results at each width tested */
   readonly captures: ViewportCaptureResult[];
-  /** Overall responsive score (0-100) */
+  /** Overall responsive score (0-100) when measured; -1 when not measured (#1708) */
   readonly responsiveScore: number;
   /** Analysis timestamp */
   readonly timestamp: Date;
+  /**
+   * #1708: true only when captured viewports were analyzed for breakpoints
+   * and layout shifts. There is no layout-analysis backend yet, so this is
+   * false even when screenshots were captured.
+   */
+  readonly measured: boolean;
+  /** #1708: viewports that produced a valid image. */
+  readonly capturedCount: number;
+  /** #1708: why breakpoints, shifts and the score were not measured. */
+  readonly notMeasuredReason?: string;
 }
 
 /**
@@ -630,25 +640,21 @@ export class ViewportCaptureService implements IViewportCaptureService {
         return err(captureResult.success === false ? captureResult.error : new Error('Unknown error'));
       }
 
-      // Analyze captures to detect breakpoints and layout shifts
-      const detectedBreakpoints = this.detectBreakpoints(
-        captureResult.value.captures,
-        url
-      );
-      const layoutShifts = this.detectLayoutShifts(captureResult.value.captures);
-      const responsiveScore = this.calculateResponsiveScore(
-        detectedBreakpoints,
-        layoutShifts,
-        captureResult.value
-      );
-
+      // #1708: breakpoints, layout shifts and the score need an analysis of
+      // the captured images. None exists yet, so none of them is reported;
+      // they used to come from a URL hash and the viewport widths alone.
+      const { captures } = captureResult.value;
+      const capturedCount = captures.filter((c) => c.success).length;
       const analysis: ResponsiveAnalysis = {
         url,
-        detectedBreakpoints,
-        layoutShifts,
-        captures: captureResult.value.captures,
-        responsiveScore,
+        detectedBreakpoints: [],
+        layoutShifts: [],
+        captures,
+        responsiveScore: -1,
         timestamp: new Date(),
+        measured: false,
+        capturedCount,
+        notMeasuredReason: this.responsiveNotMeasuredReason(captures, capturedCount),
       };
 
       // Store analysis
@@ -1067,195 +1073,18 @@ export class ViewportCaptureService implements IViewportCaptureService {
     return this.createScreenshot(url, viewport, undefined, false, 0);
   }
 
-  /**
-   * Detect breakpoints from capture results
-   */
-  private detectBreakpoints(
+  /** #1708: why a breakpoint analysis has no breakpoints, shifts or score. */
+  private responsiveNotMeasuredReason(
     captures: ViewportCaptureResult[],
-    url: string
-  ): DetectedBreakpoint[] {
-    const breakpoints: DetectedBreakpoint[] = [];
-    const urlHash = this.hashUrl(url);
-    const hashNum = parseInt(urlHash.substring(0, 6), 36);
-
-    // Sort captures by width
-    const sorted = [...captures].sort(
-      (a, b) => a.viewport.width - b.viewport.width
-    );
-
-    // Analyze transitions between captures
-    for (let i = 0; i < sorted.length - 1; i++) {
-      const current = sorted[i];
-      const next = sorted[i + 1];
-
-      // Deterministic breakpoint detection based on width
-      const determinant = (hashNum + current.viewport.width + next.viewport.width) % 100;
-
-      // Check for common breakpoint widths
-      const commonBreakpoints = [320, 480, 640, 768, 1024, 1280, 1440, 1920];
-      for (const bp of commonBreakpoints) {
-        if (bp > current.viewport.width && bp <= next.viewport.width) {
-          // Higher confidence for standard breakpoints
-          const confidence = 0.6 + (determinant % 40) / 100;
-
-          const changeTypes: DetectedBreakpoint['changeType'][] = [
-            'layout',
-            'visibility',
-            'spacing',
-            'typography',
-          ];
-          const changeType = changeTypes[(hashNum + bp) % 4];
-
-          breakpoints.push({
-            width: bp,
-            changeType,
-            confidence: Math.min(confidence, 1),
-            description: this.getBreakpointDescription(bp, changeType),
-          });
-        }
-      }
-    }
-
-    return breakpoints;
-  }
-
-  /**
-   * Get description for detected breakpoint
-   */
-  private getBreakpointDescription(
-    width: number,
-    changeType: DetectedBreakpoint['changeType']
+    capturedCount: number
   ): string {
-    const sizeCategory =
-      width < 480
-        ? 'small mobile'
-        : width < 768
-          ? 'mobile'
-          : width < 1024
-            ? 'tablet'
-            : width < 1440
-              ? 'desktop'
-              : 'large desktop';
-
-    switch (changeType) {
-      case 'layout':
-        return `Layout restructures at ${width}px for ${sizeCategory} view`;
-      case 'visibility':
-        return `Elements show/hide at ${width}px breakpoint`;
-      case 'spacing':
-        return `Spacing adjusts at ${width}px for ${sizeCategory}`;
-      case 'typography':
-        return `Typography scales at ${width}px breakpoint`;
-      default:
-        return `Design changes at ${width}px`;
+    if (capturedCount === 0) {
+      const firstError = captures.find((c) => c.error)?.error;
+      return `Not measured: none of the ${captures.length} viewports was captured` +
+        (firstError ? ` (${firstError})` : '') + '.';
     }
-  }
-
-  /**
-   * Detect layout shifts between captures
-   */
-  private detectLayoutShifts(captures: ViewportCaptureResult[]): LayoutShift[] {
-    const shifts: LayoutShift[] = [];
-
-    // Sort captures by width
-    const sorted = [...captures]
-      .filter((c) => c.success)
-      .sort((a, b) => a.viewport.width - b.viewport.width);
-
-    for (let i = 0; i < sorted.length - 1; i++) {
-      const current = sorted[i];
-      const next = sorted[i + 1];
-
-      // Calculate shift based on viewport difference
-      const widthDiff = Math.abs(next.viewport.width - current.viewport.width);
-      const relativeChange = widthDiff / current.viewport.width;
-
-      // Detect significant shifts
-      if (relativeChange > 0.1) {
-        const shiftMagnitude = Math.min(relativeChange * 100, 100);
-        const isProblematic = shiftMagnitude > 30 && widthDiff < 200;
-
-        // Determine affected areas based on viewport sizes
-        const affectedAreas = this.getAffectedAreas(
-          current.viewport.width,
-          next.viewport.width
-        );
-
-        shifts.push({
-          fromWidth: current.viewport.width,
-          toWidth: next.viewport.width,
-          shiftMagnitude,
-          affectedAreas,
-          isProblematic,
-        });
-      }
-    }
-
-    return shifts;
-  }
-
-  /**
-   * Get areas likely affected by viewport change
-   */
-  private getAffectedAreas(fromWidth: number, toWidth: number): string[] {
-    const areas: string[] = [];
-
-    // Mobile to tablet transition
-    if (fromWidth < 768 && toWidth >= 768) {
-      areas.push('navigation', 'sidebar', 'grid-layout');
-    }
-
-    // Tablet to desktop transition
-    if (fromWidth < 1024 && toWidth >= 1024) {
-      areas.push('main-content', 'sidebar', 'footer');
-    }
-
-    // Large desktop changes
-    if (fromWidth < 1440 && toWidth >= 1440) {
-      areas.push('content-width', 'whitespace', 'typography');
-    }
-
-    // Default areas
-    if (areas.length === 0) {
-      areas.push('content-layout', 'spacing');
-    }
-
-    return areas;
-  }
-
-  /**
-   * Calculate responsive score
-   */
-  private calculateResponsiveScore(
-    breakpoints: DetectedBreakpoint[],
-    shifts: LayoutShift[],
-    captureResult: MultiViewportCaptureResult
-  ): number {
-    let score = 100;
-
-    // Deduct for problematic shifts
-    const problematicShifts = shifts.filter((s) => s.isProblematic);
-    score -= problematicShifts.length * 10;
-
-    // Deduct for missing common breakpoints
-    const coveredBreakpoints = new Set(breakpoints.map((b) => b.width));
-    const standardBreakpoints = [768, 1024, 1280];
-    for (const bp of standardBreakpoints) {
-      if (!coveredBreakpoints.has(bp)) {
-        score -= 5;
-      }
-    }
-
-    // Deduct for failed captures
-    score -= captureResult.failedCount * 5;
-
-    // Bonus for smooth transitions
-    const smoothShifts = shifts.filter(
-      (s) => !s.isProblematic && s.shiftMagnitude < 20
-    );
-    score += Math.min(smoothShifts.length * 2, 10);
-
-    return Math.max(0, Math.min(100, score));
+    return `Not measured: ${capturedCount} of ${captures.length} viewports were captured, but no ` +
+      'layout-analysis backend compares them, so no breakpoints, layout shifts or responsive score were measured.';
   }
 
   /**

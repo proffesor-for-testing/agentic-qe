@@ -107,13 +107,13 @@ describe('ResponsiveTesterService', () => {
       }
     });
 
-    it('should return layout score between 0 and 100', async () => {
+    it('should report layout score -1 when nothing was measured (#1708)', async () => {
       const result = await service.testResponsiveness('https://example.com');
 
       expect(result.success).toBe(true);
       if (result.success) {
-        expect(result.value.layoutScore).toBeGreaterThanOrEqual(0);
-        expect(result.value.layoutScore).toBeLessThanOrEqual(105); // Includes bonus
+        expect(result.value.layoutScore).toBe(-1);
+        expect(result.value.status).toBe('not-measured');
       }
     });
 
@@ -146,14 +146,13 @@ describe('ResponsiveTesterService', () => {
       }
     });
 
-    it('should include render time for each viewport', async () => {
+    it('should report render time -1 for each unmeasured viewport (#1708)', async () => {
       const result = await service.testResponsiveness('https://example.com');
 
       expect(result.success).toBe(true);
       if (result.success) {
         result.value.viewports.forEach((viewportResult) => {
-          expect(typeof viewportResult.renderTime).toBe('number');
-          expect(viewportResult.renderTime).toBeGreaterThan(0);
+          expect(viewportResult.renderTime).toBe(-1);
         });
       }
     });
@@ -167,15 +166,14 @@ describe('ResponsiveTesterService', () => {
       }
     });
 
-    it('should include screenshot for each viewport', async () => {
+    it('should report no screenshot for any viewport without a browser (#1708)', async () => {
       const result = await service.testResponsiveness('https://example.com');
 
       expect(result.success).toBe(true);
       if (result.success) {
         result.value.viewports.forEach((viewportResult) => {
-          expect(viewportResult.screenshot).toBeDefined();
-          expect(viewportResult.screenshot.id).toBeDefined();
-          expect(viewportResult.screenshot.url).toBe('https://example.com');
+          expect(viewportResult.screenshot).toBeUndefined();
+          expect(viewportResult.measured).toBe(false);
         });
       }
     });
@@ -201,47 +199,17 @@ describe('ResponsiveTesterService', () => {
   });
 
   describe('compareViewports', () => {
-    it('should compare two viewports', async () => {
-      const result = await service.compareViewports(
-        'https://example.com',
-        DEVICE_VIEWPORTS['iphone-14'],
-        DEVICE_VIEWPORTS['desktop-hd']
-      );
-
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(result.value.baselineId).toBeDefined();
-        expect(result.value.comparisonId).toBeDefined();
-        expect(typeof result.value.diffPercentage).toBe('number');
-      }
-    });
-
-    it('should return valid diff status', async () => {
-      const result = await service.compareViewports(
-        'https://example.com',
-        DEVICE_VIEWPORTS['iphone-14'],
-        DEVICE_VIEWPORTS['laptop']
-      );
-
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(['identical', 'acceptable', 'changed', 'failed']).toContain(
-          result.value.status
-        );
-      }
-    });
-
-    it('should calculate structural diff based on viewport size difference', async () => {
+    it('should return a not-measured error instead of a diff from viewport sizes (#1708)', async () => {
       const result = await service.compareViewports(
         'https://example.com',
         DEVICE_VIEWPORTS['iphone-se'],
         DEVICE_VIEWPORTS['desktop-2k']
       );
 
-      expect(result.success).toBe(true);
-      if (result.success) {
-        // Larger viewport differences should result in higher diff percentage
-        expect(result.value.diffPercentage).toBeGreaterThan(0);
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error.name).toBe('VisualDiffNotMeasuredError');
+        expect(result.error.message).toMatch(/not measured/i);
       }
     });
   });
@@ -305,14 +273,13 @@ describe('ResponsiveTesterService', () => {
       }
     });
 
-    it('should return coverage score', async () => {
+    it('should report coverage score -1 when breakpoints were not analyzed (#1708)', async () => {
       const result = await service.analyzeBreakpoints('https://example.com');
 
       expect(result.success).toBe(true);
       if (result.success) {
-        expect(typeof result.value.coverageScore).toBe('number');
-        expect(result.value.coverageScore).toBeGreaterThanOrEqual(0);
-        expect(result.value.coverageScore).toBeLessThanOrEqual(100);
+        expect(result.value.coverageScore).toBe(-1);
+        expect(result.value.measured).toBe(false);
       }
     });
 
@@ -328,19 +295,12 @@ describe('ResponsiveTesterService', () => {
       }
     });
 
-    it('should suggest standard breakpoints', async () => {
+    it('should suggest no breakpoints without measured content breaks (#1708)', async () => {
       const result = await service.analyzeBreakpoints('https://example.com');
 
       expect(result.success).toBe(true);
       if (result.success) {
-        const suggested = result.value.suggestedBreakpoints;
-        expect(suggested.length).toBeGreaterThan(0);
-        // Should include some standard breakpoints
-        const standardBreakpoints = [576, 768, 992, 1200, 1400];
-        const hasStandard = suggested.some((bp) =>
-          standardBreakpoints.some((std) => Math.abs(bp - std) < 50)
-        );
-        expect(hasStandard).toBe(true);
+        expect(result.value.suggestedBreakpoints).toEqual([]);
       }
     });
   });
@@ -460,15 +420,14 @@ describe('ResponsiveTesterService', () => {
       }
     });
 
-    it('should handle compare viewports errors gracefully', async () => {
-      // Create mock that works normally for regular operations
+    it('should return compare viewports as an error result, not throw (#1708)', async () => {
       const result = await service.compareViewports(
         'https://example.com',
         DEVICE_VIEWPORTS['iphone-14'],
         DEVICE_VIEWPORTS['desktop-hd']
       );
 
-      expect(result.success).toBe(true);
+      expect(result.success).toBe(false);
     });
 
     it('should handle breakpoint analysis errors gracefully', async () => {
@@ -486,23 +445,23 @@ describe('ResponsiveTesterService', () => {
       if (result.success) {
         result.value.viewports.forEach((viewportResult) => {
           expect(viewportResult).toHaveProperty('viewport');
-          expect(viewportResult).toHaveProperty('screenshot');
           expect(viewportResult).toHaveProperty('layoutIssues');
           expect(viewportResult).toHaveProperty('renderTime');
           expect(viewportResult).toHaveProperty('passed');
+          expect(viewportResult).toHaveProperty('measured');
+          expect(viewportResult).toHaveProperty('notMeasuredReason');
         });
       }
     });
 
-    it('should include screenshot metadata', async () => {
+    it('should not report a pass for an unmeasured viewport (#1708)', async () => {
       const result = await service.testResponsiveness('https://example.com');
 
       expect(result.success).toBe(true);
       if (result.success) {
         result.value.viewports.forEach((viewportResult) => {
-          expect(viewportResult.screenshot.metadata).toHaveProperty('browser');
-          expect(viewportResult.screenshot.metadata).toHaveProperty('os');
-          expect(viewportResult.screenshot.metadata).toHaveProperty('loadTime');
+          expect(viewportResult.passed).toBe(false);
+          expect(viewportResult.notMeasuredReason).toMatch(/not measured/i);
         });
       }
     });

@@ -5,6 +5,10 @@
  * These implementations return stub/mock responses with `usedFallback: true`
  * indicator, allowing applications to continue functioning without browser automation.
  *
+ * Measurements are never stubbed (#1708): screenshot(), compareScreenshots(),
+ * checkAccessibility() and evaluate() return a VibiumUnavailableError, so no
+ * fake capture, match or accessibility pass is reported.
+ *
  * @module integrations/vibium/fallback
  */
 
@@ -298,76 +302,38 @@ export class FallbackVibiumClient implements VibiumClient {
   // Screenshots and Visual
   // ========================================================================
 
+  /**
+   * #1708: there is no browser, so nothing is captured. This used to return a
+   * hardcoded 1x1 PNG as a successful capture; that image is valid, so the
+   * image checks from #1713 could not reject it.
+   */
   async screenshot(
-    options?: ScreenshotOptions
+    _options?: ScreenshotOptions
   ): Promise<Result<ScreenshotResult, VibiumError>> {
-    this.logWarning('screenshot() - returning stub screenshot');
-
-    const result: ScreenshotResult = {
-      base64: options?.path
-        ? undefined
-        : 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
-      path: options?.path,
-      format: options?.format ?? 'png',
-      dimensions: this.config.viewport,
-      sizeBytes: 68,
-      capturedAt: new Date(),
-    };
-
-    return {
-      success: true,
-      value: result,
-    };
+    this.logWarning('screenshot() - not captured in fallback mode');
+    return this.unavailable('Screenshot not captured: no browser is available in fallback mode.');
   }
 
+  /** #1708: nothing was compared; this used to report a match at 0%. */
   async compareScreenshots(
-    baseline: string,
-    current: string,
-    threshold: number = 0.01
+    _baseline: string,
+    _current: string,
+    _threshold: number = 0.01
   ): Promise<Result<VisualComparisonResult, VibiumError>> {
-    this.logWarning('compareScreenshots() - returning stub comparison');
-
-    const result: VisualComparisonResult = {
-      matches: true,
-      differencePercent: 0,
-      diffRegions: [],
-      comparedAt: new Date(),
-    };
-
-    return {
-      success: true,
-      value: result,
-    };
+    this.logWarning('compareScreenshots() - not measured in fallback mode');
+    return this.unavailable('Visual diff not measured: screenshot comparison is not available in fallback mode.');
   }
 
   // ========================================================================
   // Accessibility
   // ========================================================================
 
+  /** #1708: nothing was checked; this used to report `passes: true`. */
   async checkAccessibility(
-    options?: AccessibilityCheckOptions
+    _options?: AccessibilityCheckOptions
   ): Promise<Result<AccessibilityResult, VibiumError>> {
-    this.logWarning('checkAccessibility() - returning stub result');
-
-    const result: AccessibilityResult = {
-      passes: true,
-      violations: [],
-      violationsBySeverity: {
-        critical: 0,
-        high: 0,
-        medium: 0,
-        low: 0,
-        info: 0,
-      },
-      passedRules: ['fallback-rule'],
-      incompleteRules: [],
-      checkedAt: new Date(),
-    };
-
-    return {
-      success: true,
-      value: result,
-    };
+    this.logWarning('checkAccessibility() - not measured in fallback mode');
+    return this.unavailable('Accessibility not measured: no browser is available in fallback mode.');
   }
 
   // ========================================================================
@@ -424,6 +390,11 @@ export class FallbackVibiumClient implements VibiumClient {
    */
   private logWarning(message: string): void {
     console.warn(`[Vibium Fallback] ${message}`);
+  }
+
+  /** A failed result: fallback mode cannot produce this measurement. */
+  private unavailable<T>(message: string): Result<T, VibiumError> {
+    return { success: false, error: new VibiumUnavailableError(message) };
   }
 
   /**

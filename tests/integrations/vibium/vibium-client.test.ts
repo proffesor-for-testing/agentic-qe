@@ -9,6 +9,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { tinyPng } from '../../unit/domains/visual-accessibility/image-fixtures';
 
 // ============================================================================
 // Mock Vibium Package
@@ -580,7 +581,8 @@ describe('VibiumClientImpl', () => {
       const fs = await import('fs/promises');
       const baselinePath = '/tmp/test-baseline.png';
       const currentPath = '/tmp/test-current.png';
-      const testData = Buffer.from('fake-image-data');
+      // #1708: a complete PNG; identical non-image bytes are not a match
+      const testData = tinyPng();
 
       await fs.writeFile(baselinePath, testData);
       await fs.writeFile(currentPath, testData);
@@ -815,25 +817,23 @@ describe('FallbackVibiumClient', () => {
       }
     });
 
-    it('should return stub screenshot result', async () => {
+    it('should not capture a screenshot in fallback mode (#1708)', async () => {
       await client.launch();
       const result = await client.screenshot();
 
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(result.value.base64).toBeDefined();
-        expect(result.value.format).toBe('png');
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error).toBeInstanceOf(VibiumUnavailableError);
       }
     });
 
-    it('should return stub accessibility result', async () => {
+    it('should not report an accessibility pass in fallback mode (#1708)', async () => {
       await client.launch();
       const result = await client.checkAccessibility();
 
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(result.value.passes).toBe(true);
-        expect(result.value.violations).toHaveLength(0);
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error).toBeInstanceOf(VibiumUnavailableError);
       }
     });
 

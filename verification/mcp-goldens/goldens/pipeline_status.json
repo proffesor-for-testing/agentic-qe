@@ -1,7 +1,7 @@
 {
   "tool": "pipeline_status",
   "definition": {
-    "description": "Read pipeline execution status and parallel composition receipts without raw step outputs.",
+    "description": "Read pipeline execution status, parallel composition receipts and what each step measured (measured, partial or not-measured, with reasons), without raw step outputs.",
     "inputSchema": {
       "type": "object",
       "properties": {

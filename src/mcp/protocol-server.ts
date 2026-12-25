@@ -1725,7 +1725,7 @@ export class MCPProtocolServer {
     this.registerTool({
       definition: {
         name: 'pipeline_status',
-        description: 'Read pipeline execution status and parallel composition receipts without raw step outputs.',
+        description: 'Read pipeline execution status, parallel composition receipts and what each step measured (measured, partial or not-measured, with reasons), without raw step outputs.',
         category: 'coordination',
         // Status changes while a run is active; the session cache must not
         // replay an earlier "running" result for the same execution ID.
