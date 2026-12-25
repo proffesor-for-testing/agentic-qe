@@ -1,6 +1,13 @@
 /**
  * Agentic QE v3 - Responsive Testing Service
- * Implements responsive design and cross-device testing
+ *
+ * #1708: this service has no browser. It used to report a made-up screenshot
+ * path, a load time and render time derived from a URL hash, layout issues
+ * guessed from words in the URL, a pass from those guesses, a "structural"
+ * diff from viewport sizes and content breaks from a hash. None of that was
+ * measured. Every viewport is now reported as not measured with a reason;
+ * no path, timing, score, breakpoint, diff or pass is invented. Real
+ * capture and layout analysis are tracked in #1710.
  */
 
 import { v4 as uuidv4 } from 'uuid';
@@ -12,8 +19,17 @@ import {
   Screenshot,
   VisualDiff,
 } from '../interfaces.js';
-import { FilePath } from '../../../shared/value-objects/index.js';
 import { toError } from '../../../shared/error-utils.js';
+import { VisualDiffNotMeasuredError, visualReportStatus } from './visual-capture-evidence.js';
+
+/** Why a viewport has no measured result: there is no browser in this service. */
+export const RESPONSIVE_NOT_MEASURED_REASON =
+  'Not measured: ResponsiveTesterService has no browser, so no screenshot was captured, ' +
+  'no render time was timed and no layout check ran.';
+
+/** Why a simulation-mode viewport is not measured either. */
+export const RESPONSIVE_SIMULATION_REASON =
+  'Not measured: simulation mode returns synthetic layout issues; no browser loaded the page.';
 
 /**
  * Responsive testing interfaces
@@ -23,16 +39,31 @@ export interface ResponsiveTestResult {
   readonly timestamp: Date;
   readonly viewports: ViewportResult[];
   readonly breakpointIssues: BreakpointIssue[];
+  /** 0-100 when measured; -1 when no viewport was measured (#1708). */
   readonly layoutScore: number;
   readonly recommendations: string[];
+  /** #1708: `measured` when every viewport was measured, `partial` when some were, `not-measured` when none were. */
+  readonly status: 'measured' | 'partial' | 'not-measured';
+  /** #1708: viewports with no measured layout result. */
+  readonly notMeasured: number;
+  /** #1708: says which viewports were not measured and why. */
+  readonly message?: string;
 }
 
 export interface ViewportResult {
   readonly viewport: Viewport;
-  readonly screenshot: Screenshot;
+  /** Absent when no screenshot was captured (#1708). */
+  readonly screenshot?: Screenshot;
+  /** Measured issues; synthetic in simulation mode, where `measured` stays false. */
   readonly layoutIssues: LayoutIssue[];
+  /** Milliseconds when measured; -1 when not measured (#1708). */
   readonly renderTime: number;
+  /** Only true for a measured layout check with no critical issue (#1708). */
   readonly passed: boolean;
+  /** #1708: true only when a browser rendered the viewport and the layout was checked. */
+  readonly measured: boolean;
+  /** #1708: why the viewport was not measured. */
+  readonly notMeasuredReason?: string;
 }
 
 export interface LayoutIssue {
@@ -67,8 +98,9 @@ export interface ResponsiveTestConfig {
   minTouchTargetSize: number;
   /**
    * Enable simulation mode for testing purposes only.
-   * When true, returns deterministic stub data for layout issues.
-   * When false (default), returns empty results (no browser available).
+   * When true, returns deterministic synthetic layout issues, still labelled
+   * not measured (#1708). When false (default), no layout issues are
+   * reported because no browser is available.
    */
   simulationMode: boolean;
 }
@@ -76,77 +108,20 @@ export interface ResponsiveTestConfig {
 /**
  * Predefined device viewports
  */
+const device = (width: number, height: number, deviceScaleFactor: number, touch: boolean): Viewport =>
+  ({ width, height, deviceScaleFactor, isMobile: touch, hasTouch: touch });
+
 export const DEVICE_VIEWPORTS: Record<string, Viewport> = {
-  'iphone-se': {
-    width: 375,
-    height: 667,
-    deviceScaleFactor: 2,
-    isMobile: true,
-    hasTouch: true,
-  },
-  'iphone-14': {
-    width: 390,
-    height: 844,
-    deviceScaleFactor: 3,
-    isMobile: true,
-    hasTouch: true,
-  },
-  'iphone-14-pro-max': {
-    width: 430,
-    height: 932,
-    deviceScaleFactor: 3,
-    isMobile: true,
-    hasTouch: true,
-  },
-  'ipad-mini': {
-    width: 768,
-    height: 1024,
-    deviceScaleFactor: 2,
-    isMobile: true,
-    hasTouch: true,
-  },
-  'ipad-pro': {
-    width: 1024,
-    height: 1366,
-    deviceScaleFactor: 2,
-    isMobile: true,
-    hasTouch: true,
-  },
-  'pixel-7': {
-    width: 412,
-    height: 915,
-    deviceScaleFactor: 2.625,
-    isMobile: true,
-    hasTouch: true,
-  },
-  'galaxy-s21': {
-    width: 360,
-    height: 800,
-    deviceScaleFactor: 3,
-    isMobile: true,
-    hasTouch: true,
-  },
-  'desktop-hd': {
-    width: 1920,
-    height: 1080,
-    deviceScaleFactor: 1,
-    isMobile: false,
-    hasTouch: false,
-  },
-  'desktop-2k': {
-    width: 2560,
-    height: 1440,
-    deviceScaleFactor: 1,
-    isMobile: false,
-    hasTouch: false,
-  },
-  'laptop': {
-    width: 1366,
-    height: 768,
-    deviceScaleFactor: 1,
-    isMobile: false,
-    hasTouch: false,
-  },
+  'iphone-se': device(375, 667, 2, true),
+  'iphone-14': device(390, 844, 3, true),
+  'iphone-14-pro-max': device(430, 932, 3, true),
+  'ipad-mini': device(768, 1024, 2, true),
+  'ipad-pro': device(1024, 1366, 2, true),
+  'pixel-7': device(412, 915, 2.625, true),
+  'galaxy-s21': device(360, 800, 3, true),
+  'desktop-hd': device(1920, 1080, 1, false),
+  'desktop-2k': device(2560, 1440, 1, false),
+  'laptop': device(1366, 768, 1, false),
 };
 
 const DEFAULT_CONFIG: ResponsiveTestConfig = {
@@ -173,7 +148,8 @@ export interface IResponsiveTestingService {
   testResponsiveness(url: string, options?: Partial<ResponsiveTestConfig>): Promise<Result<ResponsiveTestResult, Error>>;
 
   /**
-   * Compare layouts between viewports
+   * Compare layouts between viewports. #1708: returns a
+   * VisualDiffNotMeasuredError, since nothing is captured to compare.
    */
   compareViewports(url: string, viewport1: Viewport, viewport2: Viewport): Promise<Result<VisualDiff, Error>>;
 
@@ -190,9 +166,16 @@ export interface IResponsiveTestingService {
 
 export interface BreakpointAnalysis {
   readonly currentBreakpoints: number[];
+  /** Breakpoints suggested from measured content breaks; empty when not measured (#1708). */
   readonly suggestedBreakpoints: number[];
+  /** Widths where the content was seen to break; empty when not measured (#1708). */
   readonly contentBreaks: ContentBreak[];
+  /** 0-100 when measured; -1 when not measured (#1708). */
   readonly coverageScore: number;
+  /** #1708: true only when the page was rendered across widths and its content breaks found. */
+  readonly measured: boolean;
+  /** #1708: why the breakpoints were not analyzed. */
+  readonly notMeasuredReason?: string;
 }
 
 export interface ContentBreak {
@@ -215,7 +198,8 @@ export class ResponsiveTesterService implements IResponsiveTestingService {
   }
 
   /**
-   * Test responsive design across viewports
+   * Test responsive design across viewports.
+   * #1708: without a browser every viewport is not measured.
    */
   async testResponsiveness(
     url: string,
@@ -223,39 +207,28 @@ export class ResponsiveTesterService implements IResponsiveTestingService {
   ): Promise<Result<ResponsiveTestResult, Error>> {
     try {
       const testConfig = { ...this.config, ...options };
-      const viewportResults: ViewportResult[] = [];
-      const allIssues: LayoutIssue[] = [];
-
-      // Test each viewport
-      for (const viewport of testConfig.viewports) {
-        const result = await this.testViewport(url, viewport, testConfig);
-        viewportResults.push(result);
-        allIssues.push(...result.layoutIssues);
-      }
-
-      // Detect breakpoint issues
-      const breakpointIssues = this.detectBreakpointIssues(
-        url,
-        viewportResults,
-        testConfig
+      const viewportResults = testConfig.viewports.map((viewport) =>
+        this.testViewport(url, viewport, testConfig)
       );
-
-      // Calculate layout score
-      const layoutScore = this.calculateLayoutScore(viewportResults, allIssues);
-
-      // Generate recommendations
-      const recommendations = this.generateRecommendations(allIssues, breakpointIssues);
+      const allIssues = viewportResults.flatMap((r) => r.layoutIssues);
+      const breakpointIssues = this.detectBreakpointIssues(url, viewportResults, testConfig);
+      const notMeasured = viewportResults.filter((r) => !r.measured).length;
 
       const result: ResponsiveTestResult = {
         url,
         timestamp: new Date(),
         viewports: viewportResults,
         breakpointIssues,
-        layoutScore,
-        recommendations,
+        layoutScore: this.calculateLayoutScore(viewportResults),
+        recommendations: this.generateRecommendations(allIssues, breakpointIssues),
+        status: visualReportStatus(viewportResults.length, notMeasured),
+        notMeasured,
+        message: notMeasured > 0
+          ? `${notMeasured} of ${viewportResults.length} viewports not measured: ` +
+            (testConfig.simulationMode ? RESPONSIVE_SIMULATION_REASON : RESPONSIVE_NOT_MEASURED_REASON)
+          : undefined,
       };
 
-      // Store result
       await this.storeResult(result);
 
       return ok(result);
@@ -265,25 +238,20 @@ export class ResponsiveTesterService implements IResponsiveTestingService {
   }
 
   /**
-   * Compare layouts between viewports
+   * Compare layouts between viewports.
+   * #1708: no screenshots are captured here, so there is nothing to compare.
+   * This used to report a percentage computed from the viewport sizes.
    */
   async compareViewports(
     url: string,
     viewport1: Viewport,
     viewport2: Viewport
   ): Promise<Result<VisualDiff, Error>> {
-    try {
-      // Capture screenshots for both viewports
-      const screenshot1 = this.createScreenshot(url, viewport1);
-      const screenshot2 = this.createScreenshot(url, viewport2);
-
-      // Calculate structural diff (not pixel diff)
-      const diff = this.calculateStructuralDiff(screenshot1, screenshot2);
-
-      return ok(diff);
-    } catch (error) {
-      return err(toError(error));
-    }
+    return err(new VisualDiffNotMeasuredError(
+      `Visual diff not measured for ${url} at ${viewport1.width}x${viewport1.height} vs ` +
+      `${viewport2.width}x${viewport2.height}: ResponsiveTesterService has no browser, so no ` +
+      'screenshots were captured to compare.'
+    ));
   }
 
   /**
@@ -302,301 +270,52 @@ export class ResponsiveTesterService implements IResponsiveTestingService {
         hasTouch: breakpoint < 1024,
       };
 
-      const result = await this.testViewport(url, viewport, this.config);
-      return ok(result);
+      return ok(this.testViewport(url, viewport, this.config));
     } catch (error) {
       return err(toError(error));
     }
   }
 
   /**
-   * Analyze breakpoints based on content
+   * Analyze breakpoints based on content.
+   * #1708: finding content breaks needs the page rendered at many widths.
+   * This used to pick "content breaks" from a URL hash and URL keywords.
    */
   async analyzeBreakpoints(url: string): Promise<Result<BreakpointAnalysis, Error>> {
-    try {
-      // Test across a range of widths to find content breaks
-      const contentBreaks = this.findContentBreaks(url);
-
-      // Compare with current breakpoints
-      const currentBreakpoints = this.config.breakpoints;
-      const suggestedBreakpoints = this.suggestBreakpoints(contentBreaks);
-
-      // Calculate coverage score
-      const coverageScore = this.calculateBreakpointCoverage(
-        currentBreakpoints,
-        contentBreaks
-      );
-
-      return ok({
-        currentBreakpoints,
-        suggestedBreakpoints,
-        contentBreaks,
-        coverageScore,
-      });
-    } catch (error) {
-      return err(toError(error));
-    }
+    return ok({
+      currentBreakpoints: [...this.config.breakpoints],
+      suggestedBreakpoints: [],
+      contentBreaks: [],
+      coverageScore: -1,
+      measured: false,
+      notMeasuredReason:
+        `Not measured: breakpoints for ${url} were not analyzed. ResponsiveTesterService has no ` +
+        'browser to render the page across widths, so no content breaks were found.',
+    });
   }
 
   // ============================================================================
   // Private Helper Methods
   // ============================================================================
 
-  private async testViewport(
+  /** #1708: no screenshot, no timing, no pass; synthetic issues only in simulation mode. */
+  private testViewport(
     url: string,
     viewport: Viewport,
     config: ResponsiveTestConfig
-  ): Promise<ViewportResult> {
-    const screenshot = this.createScreenshot(url, viewport);
-    const layoutIssues = this.detectLayoutIssues(url, viewport, config);
-
-    // Deterministic render time based on URL hash and viewport
-    const urlHash = this.hashUrl(url);
-    const hashNum = parseInt(urlHash, 36);
-    const renderTime = 200 + ((hashNum + viewport.width) % 1000);
-
-    const passed = layoutIssues.filter((i) => i.severity === 'critical').length === 0;
-
+  ): ViewportResult {
     return {
       viewport,
-      screenshot,
-      layoutIssues,
-      renderTime,
-      passed,
+      layoutIssues: config.simulationMode
+        ? this.detectLayoutIssuesSimulation(url, viewport, config)
+        : [],
+      renderTime: -1,
+      passed: false,
+      measured: false,
+      notMeasuredReason: config.simulationMode
+        ? RESPONSIVE_SIMULATION_REASON
+        : RESPONSIVE_NOT_MEASURED_REASON,
     };
-  }
-
-  private createScreenshot(url: string, viewport: Viewport): Screenshot {
-    // Deterministic load time based on URL hash and viewport
-    const urlHash = this.hashUrl(url);
-    const hashNum = parseInt(urlHash, 36);
-    const loadTime = 500 + ((hashNum + viewport.width + viewport.height) % 2000);
-
-    return {
-      id: uuidv4(),
-      url,
-      viewport,
-      timestamp: new Date(),
-      path: FilePath.create(`.visual-tests/responsive/${viewport.width}x${viewport.height}.png`),
-      metadata: {
-        browser: 'chromium',
-        os: process.platform,
-        fullPage: false,
-        loadTime,
-      },
-    };
-  }
-
-  private detectLayoutIssues(
-    url: string,
-    viewport: Viewport,
-    config: ResponsiveTestConfig
-  ): LayoutIssue[] {
-    // Simulation mode: use deterministic results based on URL hash and viewport
-    if (config.simulationMode) {
-      return this.detectLayoutIssuesSimulation(url, viewport, config);
-    }
-
-    // Production mode: perform heuristic-based responsive analysis
-    // without browser automation (static analysis based on URL patterns and viewport)
-    return this.detectLayoutIssuesHeuristic(url, viewport, config);
-  }
-
-  /**
-   * Heuristic-based responsive layout issue detection for production mode.
-   * Analyzes URL patterns and viewport characteristics to identify likely issues.
-   */
-  private detectLayoutIssuesHeuristic(
-    url: string,
-    viewport: Viewport,
-    config: ResponsiveTestConfig
-  ): LayoutIssue[] {
-    const issues: LayoutIssue[] = [];
-    const urlLower = url.toLowerCase();
-
-    // === Check CSS breakpoint coverage ===
-    // Identify pages that commonly have breakpoint issues
-    const hasResponsivePatterns = this.hasResponsivePatterns(urlLower);
-
-    // Check for horizontal overflow risk at small viewports
-    if (viewport.width < 768) {
-      // Pages with tables, wide images, or fixed-width elements
-      if (this.hasWideContentPatterns(urlLower)) {
-        issues.push({
-          type: 'horizontal-overflow',
-          severity: 'critical',
-          element: '.wide-content, table, pre',
-          description: 'Wide content elements may cause horizontal overflow on mobile',
-          viewport,
-        });
-      }
-
-      // Pages without responsive patterns
-      if (!hasResponsivePatterns) {
-        issues.push({
-          type: 'horizontal-overflow',
-          severity: 'warning',
-          element: '.container',
-          description: 'Page may lack responsive CSS breakpoints for mobile',
-          viewport,
-        });
-      }
-    }
-
-    // === Check viewport meta tag issues ===
-    // Very small widths without proper viewport handling
-    if (viewport.width <= 320) {
-      issues.push({
-        type: 'text-overflow',
-        severity: 'warning',
-        element: 'body',
-        description: 'Verify viewport meta tag is set correctly for very small screens',
-        viewport,
-      });
-    }
-
-    // === Check touch target sizes ===
-    if (config.checkTouchTargets && viewport.hasTouch) {
-      // Interactive pages need proper touch targets
-      if (this.hasInteractiveElements(urlLower)) {
-        issues.push({
-          type: 'touch-target-size',
-          severity: 'warning',
-          element: 'button, a, input',
-          description: `Touch targets should be at least ${config.minTouchTargetSize}px for accessibility`,
-          viewport,
-        });
-      }
-
-      // Navigation links on mobile
-      if (viewport.isMobile && this.hasNavigationElements(urlLower)) {
-        issues.push({
-          type: 'touch-target-size',
-          severity: 'info',
-          element: 'nav a',
-          description: 'Navigation links may be too small for touch on mobile devices',
-          viewport,
-        });
-      }
-    }
-
-    // === Check font size readability ===
-    if (viewport.isMobile && config.minFontSize > 0) {
-      // Forms and data-heavy pages often have small text
-      if (this.hasDataDensePatterns(urlLower)) {
-        issues.push({
-          type: 'font-size-too-small',
-          severity: 'warning',
-          element: '.data, .table, .form-label',
-          description: `Font size may be below ${config.minFontSize}px on mobile`,
-          viewport,
-        });
-      }
-    }
-
-    // === Check image responsiveness ===
-    if (this.hasImagePatterns(urlLower)) {
-      // Large viewports should use higher resolution images
-      if (viewport.deviceScaleFactor > 1) {
-        issues.push({
-          type: 'image-not-responsive',
-          severity: 'info',
-          element: 'img',
-          description: 'Verify images use srcset for high-DPI displays',
-          viewport,
-        });
-      }
-
-      // Small viewports should use appropriately sized images
-      if (viewport.width < 480) {
-        issues.push({
-          type: 'image-not-responsive',
-          severity: 'info',
-          element: 'img',
-          description: 'Verify images are resized for mobile to reduce bandwidth',
-          viewport,
-        });
-      }
-    }
-
-    // === Check media query coverage ===
-    // Analyze standard breakpoint coverage
-    const nearestBreakpoint = this.findNearestBreakpoint(viewport.width, config.breakpoints);
-    if (nearestBreakpoint.gap > 200) {
-      issues.push({
-        type: 'hidden-content',
-        severity: 'info',
-        element: 'body',
-        description: `Viewport ${viewport.width}px is ${nearestBreakpoint.gap}px from nearest breakpoint (${nearestBreakpoint.value}px)`,
-        viewport,
-      });
-    }
-
-    // === Check element overlap risks ===
-    if (this.hasOverlapRiskPatterns(urlLower) && viewport.width < 1024) {
-      issues.push({
-        type: 'overlapping-elements',
-        severity: 'warning',
-        element: '.positioned, .absolute, .fixed',
-        description: 'Positioned elements may overlap on smaller screens',
-        viewport,
-      });
-    }
-
-    return issues;
-  }
-
-  // URL pattern detection helpers for responsive analysis
-  private hasResponsivePatterns(url: string): boolean {
-    // URLs that typically have responsive design
-    return url.includes('mobile') || url.includes('responsive') ||
-           url.includes('bootstrap') || url.includes('tailwind') ||
-           url.includes('material') || url.includes('foundation');
-  }
-
-  private hasWideContentPatterns(url: string): boolean {
-    return url.includes('table') || url.includes('data') || url.includes('report') ||
-           url.includes('code') || url.includes('pre') || url.includes('spreadsheet');
-  }
-
-  private hasInteractiveElements(url: string): boolean {
-    return url.includes('form') || url.includes('button') || url.includes('input') ||
-           url.includes('select') || url.includes('click') || url.includes('action');
-  }
-
-  private hasNavigationElements(url: string): boolean {
-    return url.includes('nav') || url.includes('menu') || url.includes('header') ||
-           url.includes('sidebar') || url.includes('footer') || url.includes('breadcrumb');
-  }
-
-  private hasDataDensePatterns(url: string): boolean {
-    return url.includes('dashboard') || url.includes('analytics') || url.includes('report') ||
-           url.includes('table') || url.includes('stats') || url.includes('metrics');
-  }
-
-  private hasImagePatterns(url: string): boolean {
-    return url.includes('gallery') || url.includes('photo') || url.includes('image') ||
-           url.includes('media') || url.includes('portfolio') || url.includes('hero');
-  }
-
-  private hasOverlapRiskPatterns(url: string): boolean {
-    return url.includes('modal') || url.includes('overlay') || url.includes('tooltip') ||
-           url.includes('dropdown') || url.includes('popup') || url.includes('float');
-  }
-
-  private findNearestBreakpoint(width: number, breakpoints: number[]): { value: number; gap: number } {
-    let nearest = breakpoints[0] || 0;
-    let minGap = Math.abs(width - nearest);
-
-    for (const bp of breakpoints) {
-      const gap = Math.abs(width - bp);
-      if (gap < minGap) {
-        minGap = gap;
-        nearest = bp;
-      }
-    }
-
-    return { value: nearest, gap: minGap };
   }
 
   /**
@@ -722,156 +441,32 @@ export class ResponsiveTesterService implements IResponsiveTestingService {
     return issues;
   }
 
-  private calculateLayoutScore(
-    viewportResults: ViewportResult[],
-    issues: LayoutIssue[]
-  ): number {
-    const baseScore = 100;
+  /** #1708: a score only from measured viewports; -1 when none was measured. */
+  private calculateLayoutScore(viewportResults: ViewportResult[]): number {
+    const measured = viewportResults.filter((r) => r.measured);
+    if (measured.length === 0) return -1;
 
-    // Deduct points for issues
+    const issues = measured.flatMap((r) => r.layoutIssues);
     const criticalPenalty = issues.filter((i) => i.severity === 'critical').length * 15;
     const warningPenalty = issues.filter((i) => i.severity === 'warning').length * 5;
     const infoPenalty = issues.filter((i) => i.severity === 'info').length * 1;
 
-    // Bonus for passing all viewport tests
-    const passingBonus = viewportResults.every((r) => r.passed) ? 5 : 0;
-
-    return Math.max(0, baseScore - criticalPenalty - warningPenalty - infoPenalty + passingBonus);
+    return Math.max(0, 100 - criticalPenalty - warningPenalty - infoPenalty);
   }
 
   private generateRecommendations(
     layoutIssues: LayoutIssue[],
     breakpointIssues: BreakpointIssue[]
   ): string[] {
-    const recommendations: string[] = [];
-
-    // Group issues by type
-    const issuesByType = new Map<LayoutIssueType, LayoutIssue[]>();
-    for (const issue of layoutIssues) {
-      const existing = issuesByType.get(issue.type) || [];
-      issuesByType.set(issue.type, [...existing, issue]);
-    }
-
-    // Generate recommendations for each issue type
-    if (issuesByType.has('horizontal-overflow')) {
-      recommendations.push(
-        'Use CSS overflow-x: hidden or adjust element widths to prevent horizontal scrolling'
-      );
-    }
-
-    if (issuesByType.has('touch-target-size')) {
-      recommendations.push(
-        'Increase touch target sizes to at least 44x44 pixels for better mobile usability'
-      );
-    }
-
-    if (issuesByType.has('font-size-too-small')) {
-      recommendations.push(
-        'Use relative font units (rem/em) and ensure minimum 16px base font size on mobile'
-      );
-    }
-
-    if (issuesByType.has('image-not-responsive')) {
-      recommendations.push(
-        'Use srcset and sizes attributes for responsive images, or CSS max-width: 100%'
-      );
-    }
-
-    if (breakpointIssues.length > 0) {
-      recommendations.push(
-        'Review CSS media queries to ensure smooth transitions between breakpoints'
-      );
-    }
-
-    return recommendations;
-  }
-
-  private calculateStructuralDiff(
-    screenshot1: Screenshot,
-    screenshot2: Screenshot
-  ): VisualDiff {
-    // Calculate difference based on viewport changes
-    const widthDiff = Math.abs(screenshot1.viewport.width - screenshot2.viewport.width);
-    const heightDiff = Math.abs(screenshot1.viewport.height - screenshot2.viewport.height);
-
-    // Larger viewport differences typically mean more layout changes
-    const diffPercentage = Math.min(50, (widthDiff + heightDiff) / 20);
-
-    return {
-      baselineId: screenshot1.id,
-      comparisonId: screenshot2.id,
-      diffPercentage,
-      diffPixels: Math.floor(diffPercentage * 1000),
-      regions: [],
-      status: diffPercentage < 10 ? 'acceptable' : 'changed',
-    };
-  }
-
-  /**
-   * Find content break points by analyzing URL structure
-   * In production, this would test rendering at many widths
-   */
-  private findContentBreaks(url: string): ContentBreak[] {
-    const breaks: ContentBreak[] = [];
-
-    // Use URL hash for deterministic results
-    const urlHash = this.hashUrl(url);
-    const hashNum = parseInt(urlHash.substring(0, 6), 36);
-
-    // Common responsive breakpoints to test
-    const potentialBreaks = [375, 540, 768, 992, 1200, 1400];
-
-    // Analyze URL patterns to determine likely break points
-    const isEcommerce = url.includes('shop') || url.includes('product') || url.includes('cart');
-    const isDashboard = url.includes('dashboard') || url.includes('admin') || url.includes('panel');
-    const isContent = url.includes('blog') || url.includes('article') || url.includes('news');
-
-    for (let i = 0; i < potentialBreaks.length; i++) {
-      const width = potentialBreaks[i];
-
-      // Deterministic decision based on hash and URL type
-      const determinant = (hashNum + i * 100 + width) % 100;
-
-      // Different page types have different break point patterns
-      let threshold: number;
-      let elements: string[];
-      let reason: string;
-
-      if (isEcommerce) {
-        threshold = 40; // E-commerce often has more breakpoints
-        elements = ['.product-grid', '.cart-items', '.checkout-form', '.filters'];
-        reason = 'Product grid layout adjusts for viewport';
-      } else if (isDashboard) {
-        threshold = 50;
-        elements = ['.sidebar', '.dashboard-cards', '.data-table', '.nav-menu'];
-        reason = 'Dashboard layout reorganizes for smaller screens';
-      } else if (isContent) {
-        threshold = 60;
-        elements = ['.article-content', '.sidebar-widgets', '.comments'];
-        reason = 'Content width and sidebar visibility changes';
-      } else {
-        threshold = 55;
-        elements = ['.container', '.grid', '.navigation', '.footer'];
-        reason = 'Content layout changes significantly';
-      }
-
-      if (determinant < threshold) {
-        // Select affected elements based on breakpoint width
-        const affectedCount = Math.min(
-          elements.length,
-          1 + Math.floor((hashNum + width) % elements.length)
-        );
-        const affectedElements = elements.slice(0, affectedCount);
-
-        breaks.push({
-          width,
-          reason,
-          affectedElements,
-        });
-      }
-    }
-
-    return breaks;
+    const types = new Set(layoutIssues.map((issue) => issue.type));
+    const advice: Array<[boolean, string]> = [
+      [types.has('horizontal-overflow'), 'Use CSS overflow-x: hidden or adjust element widths to prevent horizontal scrolling'],
+      [types.has('touch-target-size'), 'Increase touch target sizes to at least 44x44 pixels for better mobile usability'],
+      [types.has('font-size-too-small'), 'Use relative font units (rem/em) and ensure minimum 16px base font size on mobile'],
+      [types.has('image-not-responsive'), 'Use srcset and sizes attributes for responsive images, or CSS max-width: 100%'],
+      [breakpointIssues.length > 0, 'Review CSS media queries to ensure smooth transitions between breakpoints'],
+    ];
+    return advice.filter(([applies]) => applies).map(([, text]) => text);
   }
 
   /**
@@ -885,44 +480,6 @@ export class ResponsiveTesterService implements IResponsiveTestingService {
       hash = hash & hash;
     }
     return Math.abs(hash).toString(36);
-  }
-
-  private suggestBreakpoints(contentBreaks: ContentBreak[]): number[] {
-    // Suggest breakpoints based on content breaks
-    const suggestions = new Set<number>();
-
-    for (const breakItem of contentBreaks) {
-      // Round to nearest common breakpoint
-      const rounded = Math.round(breakItem.width / 100) * 100;
-      suggestions.add(rounded);
-    }
-
-    // Add standard breakpoints if not covered
-    const standard = [576, 768, 992, 1200, 1400];
-    for (const bp of standard) {
-      if (!Array.from(suggestions).some((s) => Math.abs(s - bp) < 50)) {
-        suggestions.add(bp);
-      }
-    }
-
-    return Array.from(suggestions).sort((a, b) => a - b);
-  }
-
-  private calculateBreakpointCoverage(
-    current: number[],
-    contentBreaks: ContentBreak[]
-  ): number {
-    if (contentBreaks.length === 0) return 100;
-
-    let covered = 0;
-    for (const breakItem of contentBreaks) {
-      // Check if any current breakpoint is within 50px
-      if (current.some((bp) => Math.abs(bp - breakItem.width) < 50)) {
-        covered++;
-      }
-    }
-
-    return Math.round((covered / contentBreaks.length) * 100);
   }
 
   private async storeResult(result: ResponsiveTestResult): Promise<void> {
