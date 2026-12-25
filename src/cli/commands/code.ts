@@ -8,7 +8,9 @@ import { Command } from 'commander';
 import chalk from 'chalk';
 import type { CLIContext } from '../handlers/interfaces.js';
 import { walkSourceFiles, SOURCE_EXTENSIONS } from '../utils/file-discovery.js';
-import { type OutputFormat, writeOutput, toJSON } from '../utils/ci-output.js';
+import { type OutputFormat, toJSON } from '../utils/ci-output.js';
+import { documentOnlyStdout } from '../utils/document-stdout.js';
+import { complexityNoSourcesDocument } from '../utils/no-data-documents.js';
 import type { C4DiagramResult } from '../../shared/c4-model';
 import { expandImpactTarget } from '../../domains/code-intelligence/impact-target.js';
 import { describeTestDiscovery } from '../../domains/code-intelligence/services/impact-test-discovery.js';
@@ -44,7 +46,17 @@ Examples:
   aqe code c4 . --format json -o c4.json   Full C4 result as JSON
 `)
     .action(async (action: string, target: string, options) => {
-      if (!await ensureInitialized()) return;
+      // #1704: with -F json stdout carries exactly one document: progress goes
+      // to stderr, and a failure prints {success: false, error} and exits 1.
+      const format = (options.format || 'text') as OutputFormat;
+      const out = documentOnlyStdout(format === 'json');
+      const exitWith = async (code: number): Promise<never> => {
+        if (code !== 0 && format === 'json' && !out.emitted) {
+          out.emit(toJSON({ success: false, error: out.lastLine ?? `aqe code ${action} failed` }), options.output);
+        }
+        return cleanupAndExit(code);
+      };
+      if (!await ensureInitialized()) return await exitWith(1);
 
       try {
         const codeAPI = await context.kernel!.getDomainAPIAsync!<{
@@ -60,15 +72,14 @@ Examples:
 
         if (!codeAPI) {
           console.log(chalk.red('Code intelligence domain not available'));
-          return;
+          return await exitWith(1);
         }
 
         const path = await import('path');
-        const format = (options.format || 'text') as OutputFormat;
         const parsedDepth = parseInt(options.depth);
         if (isNaN(parsedDepth) || parsedDepth < 1) {
           console.log(chalk.red(`Invalid --depth value: "${options.depth}" (must be a positive integer)`));
-          return;
+          return await exitWith(1);
         }
 
         if (action === 'index') {
@@ -85,7 +96,7 @@ Examples:
             const refError = getGitRefError(gitSince, '--git-since ref');
             if (refError) {
               console.log(chalk.red(refError));
-              return await cleanupAndExit(1);
+              return await exitWith(1);
             }
             // Use git diff to find changed files since the ref
             // SEC: Use execFileSync with array args to prevent shell injection (CWE-78)
@@ -126,7 +137,7 @@ Examples:
           if (result.success && result.value) {
             const idx = result.value as { filesIndexed: number; nodesCreated: number; edgesCreated: number; duration: number; errors: Array<{ file: string; error: string }>; warnings?: string[]; skipped?: Array<{ path: string; reason: string }> };
             if (format === 'json') {
-              writeOutput(toJSON(idx), options.output);
+              out.emit(toJSON(idx), options.output);
             } else {
               console.log(chalk.green(`Indexing complete\n`));
               console.log(chalk.cyan('  Results:'));
@@ -156,13 +167,13 @@ Examples:
           } else {
             // #1096: nothing indexed (or indexing failed) is a failed command.
             console.log(chalk.red(`Failed: ${result.error?.message || 'Unknown error'}`));
-            return await cleanupAndExit(1);
+            return await exitWith(1);
           }
 
         } else if (action === 'search') {
           if (!target) {
             console.log(chalk.red('Search query required'));
-            return;
+            return await exitWith(1);
           }
 
           console.log(chalk.blue(`\n Searching for: "${target}"...\n`));
@@ -176,7 +187,7 @@ Examples:
           if (result.success && result.value) {
             const search = result.value as { results: Array<{ file: string; line?: number; snippet: string; score: number }>; total: number; searchTime: number; mode?: string; reason?: string };
             if (format === 'json') {
-              writeOutput(toJSON(search), options.output);
+              out.emit(toJSON(search), options.output);
             } else {
               // #1224: say when no embedding model ranked the results.
               if (search.mode === 'lexical-only') {
@@ -198,7 +209,7 @@ Examples:
           } else {
             // #1224: a search that could not run (e.g. nothing indexed) is a failed command.
             console.log(chalk.red(`Failed: ${result.error?.message || 'Unknown error'}`));
-            return await cleanupAndExit(1);
+            return await exitWith(1);
           }
 
         } else if (action === 'impact') {
@@ -228,7 +239,7 @@ Examples:
             };
 
             if (format === 'json') {
-              writeOutput(toJSON(impact), options.output);
+              out.emit(toJSON(impact), options.output);
             } else {
               const riskColor = impact.riskLevel === 'high' ? chalk.red : impact.riskLevel === 'medium' ? chalk.yellow : chalk.green;
               console.log(`  Risk Level: ${riskColor(impact.riskLevel)}\n`);
@@ -282,6 +293,7 @@ Examples:
             }
           } else {
             console.log(chalk.red(`Failed: ${result.error?.message || 'Unknown error'}`));
+            return await exitWith(1);
           }
 
         } else if (action === 'deps') {
@@ -306,7 +318,7 @@ Examples:
             };
 
             if (format === 'json') {
-              writeOutput(toJSON(deps), options.output);
+              out.emit(toJSON(deps), options.output);
             } else {
               console.log(chalk.cyan('  Dependency Metrics:'));
               console.log(`    Nodes: ${chalk.white(deps.metrics.totalNodes)}`);
@@ -332,6 +344,7 @@ Examples:
             }
           } else {
             console.log(chalk.red(`Failed: ${result.error?.message || 'Unknown error'}`));
+            return await exitWith(1);
           }
 
         } else if (action === 'complexity') {
@@ -344,7 +357,9 @@ Examples:
           }).slice(0, 50);
 
           if (files.length === 0) {
-            console.log(chalk.yellow('  No source files found'));
+            // #1704: the same honest no-data document as `aqe coverage -F json`.
+            if (format === 'json') out.emit(toJSON(complexityNoSourcesDocument(targetPath)), options.output);
+            else console.log(chalk.yellow('  No source files found'));
             return await cleanupAndExit(0);
           }
 
@@ -355,7 +370,7 @@ Examples:
 
           if (!analyzer) {
             console.log(chalk.red('Semantic analyzer not available — ensure fleet is initialized'));
-            return await cleanupAndExit(1);
+            return await exitWith(1);
           }
 
           interface FileComplexity {
@@ -408,7 +423,7 @@ Examples:
           const highComplexity = results.filter(r => r.cyclomatic > 10).length;
 
           if (format === 'json') {
-            writeOutput(toJSON({
+            out.emit(toJSON({
               filesAnalyzed: results.length,
               aggregate: {
                 totalCyclomatic,
@@ -453,12 +468,12 @@ Examples:
           const validLevels = ['context', 'container', 'component', 'all'];
           if (!validLevels.includes(level)) {
             console.log(chalk.red(`Invalid --level: "${level}" (must be ${validLevels.join('|')})`));
-            return await cleanupAndExit(1);
+            return await exitWith(1);
           }
 
           if (typeof codeAPI.getCoordinator !== 'function' || !codeAPI.getCoordinator()) {
             console.log(chalk.red('C4 generation not available — ensure the fleet is initialized'));
-            return await cleanupAndExit(1);
+            return await exitWith(1);
           }
 
           console.log(chalk.blue(`\n Generating C4 diagrams for ${targetPath} (level: ${level})...\n`));
@@ -476,14 +491,14 @@ Examples:
 
           if (!result.success || !result.value) {
             console.log(chalk.red(`Failed: ${result.error?.message || 'Unknown error'}`));
-            return await cleanupAndExit(1);
+            return await exitWith(1);
           }
 
           const c4 = result.value;
           const confidence = c4.metadata.analysisMetadata?.confidence;
 
           if (format === 'json') {
-            writeOutput(toJSON(c4), options.output);
+            out.emit(toJSON(c4), options.output);
           } else {
             // Build the Markdown (fenced mermaid blocks) — copy-paste into GitHub/IDE.
             const blocks: string[] = [];
@@ -497,7 +512,7 @@ Examples:
             const markdown = `# C4 Architecture — ${c4.metadata.projectName}\n\n${blocks.join('\n\n')}\n`;
 
             if (options.output) {
-              writeOutput(markdown, options.output);
+              out.emit(markdown, options.output);
             } else {
               console.log(markdown);
             }
@@ -524,17 +539,22 @@ Examples:
           }
 
         } else {
-          console.log(chalk.red(`\nUnknown action: ${action}`));
           console.log(chalk.gray('  Available: index, search, impact, deps, complexity, c4\n'));
-          await cleanupAndExit(1);
+          console.log(chalk.red(`\nUnknown action: ${action}`));
+          await exitWith(1);
         }
 
-        console.log('');
+        if (!out.emitted) console.log('');
         await cleanupAndExit(0);
 
       } catch (error) {
         console.error(chalk.red('\nFailed:'), error);
+        if (format === 'json' && !out.emitted) {
+          out.emit(toJSON({ success: false, error: error instanceof Error ? error.message : String(error) }), options.output);
+        }
         await cleanupAndExit(1);
+      } finally {
+        out.restore();
       }
     });
 

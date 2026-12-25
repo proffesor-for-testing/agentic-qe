@@ -8,6 +8,8 @@
 import {
   RvfMigrationCoordinator,
   type MigrationStatus,
+  type NotApplicableCheckResult,
+  type RvfNotApplicable,
 } from '../../persistence/rvf-migration-coordinator.js';
 import type { ConsistencyCheckResult } from '../../persistence/rvf-consistency-validator.js';
 import type { StageGateResult } from '../../persistence/rvf-stage-gate.js';
@@ -25,7 +27,8 @@ export interface MigrationStatusResult {
 
 export interface MigrationCheckResult {
   success: boolean;
-  data: ConsistencyCheckResult | null;
+  /** #1703: status 'not-applicable' (with the reason) when RVF is not in use. */
+  data: ConsistencyCheckResult | NotApplicableCheckResult | null;
   error?: string;
 }
 
@@ -36,7 +39,7 @@ export interface MigrationPromoteResult {
     previousStage: MigrationStage;
     newStage: MigrationStage;
     gateResult: StageGateResult;
-  } | null;
+  } & Partial<RvfNotApplicable> | null;
   error?: string;
 }
 
@@ -119,12 +122,12 @@ export async function handleMigrationPromote(
   }
   try {
     const coord = await getCoordinator();
-    const { promoted, previousStage, newStage, result } = coord.promote(
+    const { promoted, previousStage, newStage, result, ...notApplicable } = coord.promote(
       force === true,
     );
     return {
       success: true,
-      data: { promoted, previousStage, newStage, gateResult: result },
+      data: { promoted, previousStage, newStage, gateResult: result, ...notApplicable },
     };
   } catch (err) {
     return {

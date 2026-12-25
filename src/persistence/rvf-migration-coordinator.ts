@@ -16,12 +16,29 @@
 import { RvfMigrationAdapter, type MigrationStage, type MigrationMetrics, STAGE_NAMES } from './rvf-migration-adapter.js';
 import { RvfConsistencyValidator, type ConsistencyCheckResult } from './rvf-consistency-validator.js';
 import { RvfStageGate, type StageGateResult } from './rvf-stage-gate.js';
+import { getRvfPatternStoreDisabledReason } from '../integrations/ruvector/rvf-pattern-store-mode.js';
 
 // ============================================================================
 // Types
 // ============================================================================
 
-export interface MigrationStatus {
+/**
+ * #1703: RVF is not in use (RVF pattern store disabled, AQE_RVF_MODE=sqlite-only
+ * or the in-memory backend), so SQLite and RVF are not compared: the RVF
+ * index is empty by design and a comparison would only report noise.
+ */
+export interface RvfNotApplicable {
+  status: 'not-applicable';
+  rvfInUse: false;
+  reason: string;
+}
+
+/** migration_check result when RVF is not in use; never counted as a check. */
+export interface NotApplicableCheckResult extends RvfNotApplicable {
+  timestamp: number;
+}
+
+export interface MigrationStatus extends Partial<RvfNotApplicable> {
   stage: MigrationStage;
   stageName: string;
   metrics: MigrationMetrics;
@@ -183,13 +200,13 @@ export class RvfMigrationCoordinator {
     const metrics = this.adapter.getMetrics();
     const engineStatus = this.adapter.status();
     const history = this.validator.getHistory();
-    const gateEvaluation = this.gate.evaluate(
-      this.currentStage,
-      this.validator,
-      metrics,
-    );
+    const notInUse = getRvfPatternStoreDisabledReason();
+    const gateEvaluation = notInUse
+      ? this.notApplicableGate(notInUse)
+      : this.gate.evaluate(this.currentStage, this.validator, metrics);
 
     return {
+      ...(notInUse ? { status: 'not-applicable' as const, rvfInUse: false as const, reason: notInUse } : {}),
       stage: this.currentStage,
       stageName: STAGE_NAMES[this.currentStage],
       metrics,
@@ -212,7 +229,11 @@ export class RvfMigrationCoordinator {
    * Run a consistency check between SQLite and RVF.
    * Returns the check result with divergence details.
    */
-  runConsistencyCheck(): ConsistencyCheckResult {
+  runConsistencyCheck(): ConsistencyCheckResult | NotApplicableCheckResult {
+    const notInUse = getRvfPatternStoreDisabledReason();
+    if (notInUse) {
+      return { status: 'not-applicable', rvfInUse: false, reason: notInUse, timestamp: Date.now() };
+    }
     return this.validator.runCheck();
   }
 
@@ -220,6 +241,8 @@ export class RvfMigrationCoordinator {
    * Evaluate whether promotion to the next stage is allowed.
    */
   evaluateGate(): StageGateResult {
+    const notInUse = getRvfPatternStoreDisabledReason();
+    if (notInUse) return this.notApplicableGate(notInUse);
     return this.gate.evaluate(
       this.currentStage,
       this.validator,
@@ -230,6 +253,11 @@ export class RvfMigrationCoordinator {
   /**
    * Attempt to promote to the next migration stage.
    *
+   * #1703: while RVF is not in use the stage is never changed, even with
+   * force: every later stage reads from or depends on the RVF index, which
+   * nothing writes in that mode, so a promotion would route reads to an empty
+   * index. The result says why (status 'not-applicable' and the reason).
+   *
    * @param force - Skip gate checks (records forced promotion in witness chain)
    * @returns Promotion result with new stage
    */
@@ -238,8 +266,20 @@ export class RvfMigrationCoordinator {
     previousStage: MigrationStage;
     newStage: MigrationStage;
     result: StageGateResult;
-  } {
+  } & Partial<RvfNotApplicable> {
     const previousStage = this.currentStage;
+    const notInUse = getRvfPatternStoreDisabledReason();
+    if (notInUse) {
+      return {
+        promoted: false,
+        previousStage,
+        newStage: previousStage,
+        result: this.notApplicableGate(notInUse),
+        status: 'not-applicable',
+        rvfInUse: false,
+        reason: notInUse,
+      };
+    }
     const { promoted, newStage, result } = this.gate.promote(
       this.currentStage,
       this.validator,
@@ -257,6 +297,17 @@ export class RvfMigrationCoordinator {
     }
 
     return { promoted, previousStage, newStage, result };
+  }
+
+  /** #1703: the gate result while RVF is not in use: nothing to evaluate. */
+  private notApplicableGate(reason: string): StageGateResult {
+    return {
+      canPromote: false,
+      currentStage: this.currentStage,
+      targetStage: Math.min(this.currentStage + 1, 4) as MigrationStage,
+      checks: [],
+      summary: `Not applicable: RVF is not in use (${reason}); stage promotion is disabled until the RVF pattern store is enabled`,
+    };
   }
 
   /**
