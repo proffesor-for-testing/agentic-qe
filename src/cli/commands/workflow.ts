@@ -14,9 +14,24 @@ import {
   describeCronSchedule,
 } from '../utils/workflow-parser.js';
 import { parseJsonOption } from '../helpers/safe-json.js';
+import {
+  measurementSummaryLines,
+  summarizeStepMeasurements,
+  type WorkflowMeasurementSummary,
+} from '../../coordination/step-measurement.js';
 import { requireInitializedProject } from '../helpers/require-initialized.js';
 import { createScheduleEntry } from '../scheduler/index.js';
 import { CLIContext, formatDuration, ScheduledWorkflow } from '../handlers/interfaces.js';
+
+/** #1708: a run whose measuring stages did not all measure is not a clean success. */
+function isFullyMeasured(summary: WorkflowMeasurementSummary): boolean {
+  return summary.status === 'measured' || summary.status === 'none';
+}
+
+function printMeasurement(summary: WorkflowMeasurementSummary): void {
+  const color = isFullyMeasured(summary) ? chalk.gray : chalk.yellow;
+  for (const line of measurementSummaryLines(summary)) console.log(color(`   ${line}`));
+}
 
 function collectWorkflowVars(val: string, acc: Record<string, string>): Record<string, string> {
   const idx = val.indexOf('=');
@@ -140,11 +155,19 @@ export function createWorkflowCommand(
           }
 
           const finalStatus = context.workflowOrchestrator!.getWorkflowStatus(executionId);
+          const measurement = summarizeStepMeasurements(finalStatus?.stepResults);
           if (finalStatus) {
             console.log('');
             const duration = finalStatus.duration || (Date.now() - startTime);
 
-            if (finalStatus.status === 'completed') {
+            if (finalStatus.status === 'completed' && !isFullyMeasured(measurement)) {
+              // #1708: completed, but a stage measured nothing (or only part)
+              console.log(chalk.yellow(
+                `Workflow completed, but ${measurement.notMeasuredSteps} stage(s) were not fully measured (${measurement.status})`
+              ));
+              console.log(chalk.gray(`   Duration: ${formatDuration(duration)}`));
+              console.log(chalk.gray(`   Completed: ${finalStatus.completedSteps.length} stages`));
+            } else if (finalStatus.status === 'completed') {
               console.log(chalk.green(`Workflow completed successfully`));
               console.log(chalk.gray(`   Duration: ${formatDuration(duration)}`));
               console.log(chalk.gray(`   Completed: ${finalStatus.completedSteps.length} stages`));
@@ -158,9 +181,10 @@ export function createWorkflowCommand(
             } else {
               console.log(chalk.yellow(`Workflow ${finalStatus.status}`));
             }
+            printMeasurement(measurement);
           }
           console.log('');
-          await cleanupAndExit(finalStatus?.status === 'completed' ? 0 : 1);
+          await cleanupAndExit(finalStatus?.status === 'completed' && isFullyMeasured(measurement) ? 0 : 1);
           return;
         } else {
           console.log(chalk.green('Workflow execution started'));
@@ -509,6 +533,13 @@ export function createWorkflowCommand(
 
         if (status.error) {
           console.log(chalk.red(`\n  Error: ${status.error}`));
+        }
+
+        // #1708: same measurement summary as MCP pipeline_status
+        const measurement = summarizeStepMeasurements(status.stepResults);
+        if (measurement.status !== 'none') {
+          console.log('');
+          printMeasurement(measurement);
         }
 
         for (const receipt of status.parallelCompositionReceipts ?? []) {

@@ -17,6 +17,7 @@ import type {
   ParallelCompositionReceipt, WorkflowListItem, WorkflowStatus,
 } from '../../coordination/workflow-types.js';
 import { toErrorMessage } from '../../shared/error-utils.js';
+import { summarizeStepMeasurements, type WorkflowMeasurementSummary } from '../../coordination/step-measurement.js';
 
 // ============================================================================
 // Types
@@ -61,6 +62,11 @@ export interface PipelineStatusResult {
   failedSteps: string[];
   skippedSteps: string[];
   parallelCompositionReceipts: ParallelCompositionReceipt[];
+  /**
+   * #1708: what each measuring step measured (status, not-measured count,
+   * message, reasons). A pipeline can complete with nothing measured.
+   */
+  measurement: WorkflowMeasurementSummary;
 }
 
 export type PipelineListParams = Record<string, never>;
@@ -227,7 +233,10 @@ export async function handlePipelineRun(
   }
 }
 
-/** Return composition evidence without exposing raw step outputs. */
+/**
+ * Return composition evidence without exposing raw step outputs. Only the
+ * measurement fields of each step's output are summarized (#1708).
+ */
 export async function handlePipelineStatus(
   params: PipelineStatusParams,
 ): Promise<ToolResult<PipelineStatusResult>> {
@@ -251,6 +260,7 @@ export async function handlePipelineStatus(
       failedSteps: status.failedSteps,
       skippedSteps: status.skippedSteps,
       parallelCompositionReceipts: status.parallelCompositionReceipts ?? [],
+      measurement: summarizeStepMeasurements(status.stepResults),
     },
   };
 }

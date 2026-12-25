@@ -63,6 +63,40 @@ describe('pipeline_status composition evidence', () => {
     expect(result.data).not.toHaveProperty('stepResults');
   });
 
+  it('#1708: shows a step that measured nothing, without its other output fields', async () => {
+    state.execution = {
+      executionId: 'exec-1', workflowId: 'pipeline-1', status: 'completed', progress: 100,
+      completedSteps: ['visual'], failedSteps: [], skippedSteps: [], parallelCompositionReceipts: [],
+      stepResults: new Map([['visual', { stepId: 'visual', status: 'completed', output: {
+        status: 'not-measured', notMeasured: 1, message: 'Visual tests NOT MEASURED for 1 of 1',
+        results: [{ url: 'https://a', notMeasuredReason: 'Screenshot not captured', token: 'do not echo' }],
+      } }]]),
+    };
+
+    const result = await handlePipelineStatus({ executionId: 'exec-1' });
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.data?.status).toBe('completed');
+    expect(result.data?.measurement).toEqual({
+      status: 'not-measured',
+      notMeasuredSteps: 1,
+      steps: [{
+        stepId: 'visual', status: 'not-measured', notMeasured: 1,
+        message: 'Visual tests NOT MEASURED for 1 of 1', reasons: ['Screenshot not captured'],
+      }],
+    });
+    expect(JSON.stringify(result.data)).not.toContain('do not echo');
+  });
+
+  it("#1708: reports measurement 'none' when no step reported a measurement status", async () => {
+    state.execution = {
+      executionId: 'exec-1', workflowId: 'pipeline-1', status: 'completed', progress: 100,
+      completedSteps: [], failedSteps: [], skippedSteps: [], parallelCompositionReceipts: [],
+    };
+    const result = await handlePipelineStatus({ executionId: 'exec-1' });
+    expect(result.success && result.data?.measurement.status).toBe('none');
+  });
+
   it('reports missing executions and unavailable fleet explicitly', async () => {
     expect((await handlePipelineStatus({ executionId: 'missing' })).success).toBe(false);
     state.initialized = false;
