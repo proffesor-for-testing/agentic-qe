@@ -59,6 +59,15 @@ describe('handleMigrationPromote force validation (#1680)', () => {
     expect(promote).toHaveBeenCalledWith(expected);
   });
 
+  // #1703: the not-applicable status and its reason reach the MCP result.
+  it('passes a not-applicable status and reason through to data', async () => {
+    promote.mockReturnValue({ ...blockedResult, status: 'not-applicable', rvfInUse: false, reason: 'RVF off' });
+
+    const res = await handleMigrationPromote({ force: true });
+
+    expect(res.data).toMatchObject({ promoted: false, newStage: 2, status: 'not-applicable', rvfInUse: false, reason: 'RVF off' });
+  });
+
   it('accepts a call with no params object', async () => {
     const res = await handleMigrationPromote();
 

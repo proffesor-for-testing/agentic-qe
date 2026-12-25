@@ -8,7 +8,9 @@ import { Command } from 'commander';
 import chalk from 'chalk';
 import type { CLIContext } from '../handlers/interfaces.js';
 import { filterTestFilesForFramework, walkSourceFiles } from '../utils/file-discovery.js';
-import { type OutputFormat, writeOutput, toJSON, toJUnit, testRunToMarkdown, type TestRunSummary } from '../utils/ci-output.js';
+import { type OutputFormat, toJSON, toJUnit, testRunToMarkdown, type TestRunSummary } from '../utils/ci-output.js';
+import { documentOnlyStdout } from '../utils/document-stdout.js';
+import { testGenerationNoSourcesDocument, testRunNoTestsDocument } from '../utils/no-data-documents.js';
 import { writeTestRunEvidence } from '../../domains/quality-assessment/quality-evidence.js';
 import { validateBehaviorExamples } from '../../domains/test-generation/services/behavior-example-validation.js';
 import { describeGateRejection, partitionByQualityGate } from '../../domains/test-generation/gates/gate-verdict.js';
@@ -42,7 +44,18 @@ export function createTestCommand(
     .option('--duration <ms>', 'Duration in ms for load action', '30000')
     .option('--real', 'Use real agents instead of mock (load action, requires fleet_init)')
     .action(async (action: string, target: string, options) => {
-      if (!await ensureInitialized()) return;
+      // #1704: with a document format, stdout carries exactly one document;
+      // progress lines go to stderr until it is written.
+      const docFormat = options.format as OutputFormat;
+      const out = documentOnlyStdout(docFormat !== 'text');
+      const failJson = (error: string, extra: Record<string, unknown> = {}): void => {
+        if (docFormat === 'json' && !out.emitted) out.emit(toJSON({ success: false, error, ...extra }), options.output);
+      };
+      if (!await ensureInitialized()) {
+        failJson('AQE could not initialize; run `aqe init` in this project');
+        out.restore();
+        return;
+      }
 
       try {
         if (action === 'generate') {
@@ -54,6 +67,8 @@ export function createTestCommand(
 
           if (!testGenAPI) {
             console.log(chalk.red('Test generation domain not available'));
+            failJson('Test generation domain not available');
+            process.exitCode = 1;
             return;
           }
 
@@ -64,7 +79,15 @@ export function createTestCommand(
           const sourceFiles = walkSourceFiles(targetPath, { includeTests: false });
 
           if (sourceFiles.length === 0) {
-            console.log(chalk.yellow('No source files found'));
+            // #1704: the same honest no-data document as `aqe coverage -F json`.
+            const noData = testGenerationNoSourcesDocument(targetPath);
+            if (docFormat === 'json') {
+              out.emit(toJSON(noData), options.output);
+            } else if (docFormat === 'markdown') {
+              out.emit(`# Test Generation Report\n\n- **Tests Generated**: 0\n- **Warning**: ${noData.warning}\n`, options.output);
+            } else {
+              console.log(chalk.yellow('No source files found'));
+            }
             return;
           }
 
@@ -98,11 +121,12 @@ export function createTestCommand(
               const details = rejected.map(test => `${test.sourceFile}: ${describeGateRejection(test)}`);
               console.error(chalk.red(`Generation rejected ${rejected.length} invalid or unvalidated test artifact(s):`));
               for (const detail of details) console.error(chalk.red(`  - ${detail}`));
+              failJson(`Generation rejected ${rejected.length} invalid or unvalidated test artifact(s)`, { rejected: details });
               await cleanupAndExit(1);
             }
 
             if (format === 'json') {
-              writeOutput(toJSON(generated), options.output);
+              out.emit(toJSON(generated), options.output);
             } else if (format === 'markdown') {
               const md = `# Test Generation Report\n\n` +
                 `- **Tests Generated**: ${generated.tests.length}\n` +
@@ -110,7 +134,7 @@ export function createTestCommand(
                 `- **Patterns Used**: ${generated.patternsUsed.join(', ') || 'none'}\n\n` +
                 `## Tests\n\n` +
                 generated.tests.map(t => `- **${t.name}** (${t.assertions} assertions) — \`${t.sourceFile}\``).join('\n') + '\n';
-              writeOutput(md, options.output);
+              out.emit(md, options.output);
             } else {
               // Default text output
               console.log(chalk.green(`Generated ${generated.tests.length} tests\n`));
@@ -169,6 +193,7 @@ export function createTestCommand(
             // A rejected generation (including fixtures the domain refuses,
             // e.g. an unknown export) must not exit 0 (#795).
             console.error(chalk.red(`Failed: ${result.error?.message || 'Unknown error'}`));
+            failJson(result.error?.message || 'Unknown error');
             await cleanupAndExit(1);
           }
 
@@ -181,6 +206,8 @@ export function createTestCommand(
 
           if (!testExecAPI) {
             console.log(chalk.red('Test execution domain not available'));
+            failJson('Test execution domain not available');
+            process.exitCode = 1;
             return;
           }
 
@@ -190,6 +217,7 @@ export function createTestCommand(
             const checked = await requireRunProjectRoot('test execute', options.projectRoot);
             if (!checked.success) {
               console.error(chalk.red(`Failed: ${checked.error.message}`));
+              failJson(checked.error.message);
               return cleanupAndExit(1);
             }
             projectRoot = checked.value;
@@ -203,13 +231,15 @@ export function createTestCommand(
           let testFiles = filterTestFilesForFramework(discoveredTestFiles, options.framework);
 
           if (testFiles.length === 0) {
-            console.log(chalk.yellow('No test files found'));
+            if (docFormat === 'json') out.emit(toJSON(testRunNoTestsDocument(targetPath)), options.output);
+            else console.log(chalk.yellow('No test files found'));
             return;
           }
           if (projectRoot) {
             const confined = await requireTestRunTargets('test execute', testFiles, projectRoot);
             if (!confined.success) {
               console.error(chalk.red(`Failed: ${confined.error.message}`));
+              failJson(confined.error.message);
               return cleanupAndExit(1);
             }
             testFiles = confined.value.testFiles;
@@ -245,11 +275,11 @@ export function createTestCommand(
             }, { source: 'aqe test execute' });
 
             if (format === 'json') {
-              writeOutput(toJSON(run), options.output);
+              out.emit(toJSON(run), options.output);
             } else if (format === 'junit') {
-              writeOutput(toJUnit(run), options.output);
+              out.emit(toJUnit(run), options.output);
             } else if (format === 'markdown') {
-              writeOutput(testRunToMarkdown(run), options.output);
+              out.emit(testRunToMarkdown(run), options.output);
             } else {
               // Default text output
               console.log(chalk.green(`Test run complete`));
@@ -297,7 +327,7 @@ export function createTestCommand(
           if (result.success && result.data) {
             const data = result.data;
             if (format === 'json') {
-              writeOutput(toJSON(data), options.output);
+              out.emit(toJSON(data), options.output);
             } else {
               console.log(chalk.green(` Schedule complete\n`));
               console.log(`  Phases: ${chalk.white(data.phases.length)}`);
@@ -312,7 +342,7 @@ export function createTestCommand(
           } else {
             // #1681: a schedule where no phase ran is a failure in every format.
             if (format === 'json') {
-              writeOutput(toJSON({ success: false, error: result.error || 'Unknown error' }), options.output);
+              out.emit(toJSON({ success: false, error: result.error || 'Unknown error' }), options.output);
             } else {
               console.log(chalk.red(`Failed: ${result.error || 'Unknown error'}`));
             }
@@ -342,7 +372,7 @@ export function createTestCommand(
           if (result.success && result.data) {
             const data = result.data;
             if (format === 'json') {
-              writeOutput(toJSON(data), options.output);
+              out.emit(toJSON(data), options.output);
             } else {
               const statusColor = data.passed ? chalk.green : chalk.red;
               console.log(statusColor(` Load test ${data.passed ? 'PASSED' : 'FAILED'}\n`));
@@ -368,12 +398,15 @@ export function createTestCommand(
           await cleanupAndExit(1);
         }
 
-        console.log('');
+        if (!out.emitted) console.log('');
         await cleanupAndExit(0);
 
       } catch (error) {
         console.error(chalk.red('\nFailed:'), error);
+        failJson(error instanceof Error ? error.message : String(error));
         await cleanupAndExit(1);
+      } finally {
+        out.restore();
       }
     });
 

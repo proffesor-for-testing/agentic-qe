@@ -74,7 +74,7 @@ import {
 import { observedTrajectorySql, isLegacyHookDerivedPattern } from './hook-outcome-provenance.js';
 import { reconcileRvfWithSqlite, type RvfReconcileTarget } from './rvf-reconcile.js';
 import { getSharedRvfAdapter } from '../integrations/ruvector/shared-rvf-adapter.js';
-import { isRVFPatternStoreEnabled } from '../integrations/ruvector/feature-flags.js';
+import { isRvfPatternStoreInUse } from '../integrations/ruvector/rvf-pattern-store-mode.js';
 
 // ============================================================================
 // Configuration
@@ -550,14 +550,13 @@ export class RealQEReasoningBank {
    * project's unified memory.db (the database the index mirrors). A private
    * database (useUnified: false, e.g. tests) must never feed the project's
    * index. AQE_RVF_MODE=sqlite-only, the in-memory backend and a disabled RVF
-   * pattern store all leave RVF untouched.
+   * pattern store all leave RVF untouched (one rule, shared with the migration
+   * tools: isRvfPatternStoreInUse, #1703).
    */
   private resolveRvfIndex(): RvfReconcileTarget | null {
     if (this.qeConfig.sqlite?.useUnified === false) return null;
-    if (process.env.AQE_RVF_MODE === 'sqlite-only') return null;
-    if (process.env.AQE_MEMORY_BACKEND === 'memory') return null;
     try {
-      if (!isRVFPatternStoreEnabled()) return null;
+      if (!isRvfPatternStoreInUse()) return null;
       const adapter = getSharedRvfAdapter();
       const has = adapter?.has?.bind(adapter);
       if (!adapter || !has) return null;
