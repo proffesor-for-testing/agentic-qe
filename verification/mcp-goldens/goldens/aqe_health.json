@@ -20,7 +20,7 @@
           "success": true,
           "data": {
             "status": "healthy",
-            "version": "3.17.0",
+            "version": "3.17.1",
             "loadedDomains": 14,
             "memory": {
               "connected": true,
