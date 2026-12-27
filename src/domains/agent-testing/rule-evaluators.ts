@@ -4,6 +4,7 @@
  * @module domains/agent-testing/rule-evaluators
  */
 
+import { matchesTiedToolOrder } from './tied-tool-order.js';
 import { stableStringify } from './fault-bridge.js';
 import { compileRegex, RuleInconclusiveError } from './rule-validation.js';
 import type {
@@ -177,8 +178,18 @@ export function evalToolOrder(
   severity: AssertionSeverity,
 ): TrajectoryAssertionFailure[] {
   if (rule.sequence.length === 0) return [];
-  const toolCalls = trajectory.steps.filter((s) => s.kind === 'tool_call' && s.toolName).map((s) => s.toolName!);
+  const calls = trajectory.steps.filter((s) => s.kind === 'tool_call' && s.toolName);
   const mode = rule.mode ?? 'subsequence';
+  if (calls.some((call) => call.startOrderGroup !== undefined)) {
+    if (matchesTiedToolOrder(calls, rule)) return [];
+    return [{
+      ruleId: rule.id,
+      ruleKind: rule.kind,
+      severity,
+      detail: `No possible tool order satisfies ${mode} [${rule.sequence.join(' -> ')}]`,
+    }];
+  }
+  const toolCalls = calls.map((s) => s.toolName!);
 
   if (mode === 'strict') {
     for (let i = 0; i <= toolCalls.length - rule.sequence.length; i++) {

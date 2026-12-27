@@ -30,10 +30,14 @@ export type AgentStepStatus = 'ok' | 'error' | 'timeout' | 'denied' | 'cancelled
 export interface AgentTrajectoryStep {
   /** Zero-based position in the trajectory. */
   readonly index: number;
+  /** Original Unix ms shared by tied OTel steps with no known order. Their indices are for display only. */
+  readonly startOrderGroup?: number;
   /** Step classification aligned with OTel GenAI & AgentFaultDiagnosis spans. */
   readonly kind: AgentStepKind;
   /** Relative offset from trial start in milliseconds. */
   readonly timestampMs: number;
+  /** Original OTel start when the normalized offset cannot reproduce it on export. */
+  readonly otelStartTimeUnixMs?: number;
   /** Duration of this step in milliseconds. */
   readonly durationMs?: number;
   /** Role for message steps (`user`, `assistant`, `system`). */

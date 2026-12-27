@@ -85,15 +85,19 @@ export function toOtelGenAiSpans(trajectory: AgentTrialTrajectory): OtelGenAiSpa
     attributes: rootAttrs,
   };
 
+  const hasOrder = trajectory.steps.every((step) => step.startOrderGroup === undefined);
   const childSpans: OtelGenAiSpan[] = trajectory.steps.map((step) => {
     const op = stepToOperationName(step);
-    const start = baseMs + step.timestampMs;
+    const start = step.otelStartTimeUnixMs ?? baseMs + step.timestampMs;
     const end = start + (step.durationMs ?? 0);
     const attrs: Record<string, string | number | boolean> = {
       'gen_ai.operation.name': op,
       'aqe.step.kind': step.kind,
       ...(step.otelAttributes ?? {}),
     };
+    // Never promote a display order or a carried-over index to evidence on replay.
+    if (hasOrder) attrs['aqe.step.index'] = step.index;
+    else delete attrs['aqe.step.index'];
     if (step.toolName) attrs['gen_ai.tool.name'] = step.toolName;
     if (step.rawToolInput) attrs['gen_ai.tool.call.arguments'] = step.rawToolInput;
     else if (step.toolArgs) attrs['gen_ai.tool.call.arguments'] = JSON.stringify(step.toolArgs);
@@ -173,6 +177,22 @@ function parseToolArgs(raw: unknown): { toolArgs?: Record<string, unknown>; rawT
   return { rawToolInput: raw };
 }
 
+/** Only a complete zero-based permutation consistent with start times can resolve ties. */
+function inStepOrder(spans: readonly OtelGenAiSpan[]): OtelGenAiSpan[] | undefined {
+  const ordered: OtelGenAiSpan[] = [];
+  for (const span of spans) {
+    const i = span.attributes['aqe.step.index'];
+    if (typeof i !== 'number' || !Number.isInteger(i) || i < 0 || i >= spans.length || ordered[i]) return undefined;
+    ordered[i] = span;
+  }
+  let previousStart = -Infinity;
+  for (const span of ordered) {
+    if (span.startTimeUnixMs < previousStart) return undefined;
+    previousStart = span.startTimeUnixMs;
+  }
+  return ordered;
+}
+
 /**
  * Ingests OpenTelemetry GenAI spans for exactly ONE trial into a normalized
  * AgentTrialTrajectory so production or external-framework traces can be
@@ -183,19 +203,29 @@ function parseToolArgs(raw: unknown): { toolArgs?: Record<string, unknown>; rawT
  * concatenated, a foreign child, a second root, an orphan — throws
  * `OtelTrialImportError` before any step is mapped (#1719). Batches must be
  * split into one call per trial by the caller.
+ *
+ * For tied starts, aqe.step.index must cover all non-root spans (including
+ * nested spans) exactly once from 0 to n-1 in nondecreasing start time.
+ * Otherwise the whole trial falls back to timestamps, marking ties for
+ * tool-order. Start order alone says nothing about completion dependencies.
  */
 export function fromOtelGenAiSpans(
   spans: readonly OtelGenAiSpan[],
   metadata: FromOtelSpansMetadata,
 ): AgentTrialTrajectory {
   const { root, descendants } = validateSingleOtelTrial(spans, metadata);
-  // Tie-break equal start times by span ID so shuffled input maps identically.
-  const children = [...descendants].sort(
+  const indexed = inStepOrder(descendants);
+  // Span IDs stabilize display only, even when the input is shuffled.
+  const children = indexed ?? [...descendants].sort(
     (a, b) => a.startTimeUnixMs - b.startTimeUnixMs || (a.spanId < b.spanId ? -1 : a.spanId > b.spanId ? 1 : 0),
   );
 
   const baseMs = root.startTimeUnixMs;
   const steps: AgentTrajectoryStep[] = children.map((span, index) => {
+    const start = span.startTimeUnixMs;
+    const timestampMs = Math.max(0, start - baseMs);
+    const tied =
+      !indexed && (children[index - 1]?.startTimeUnixMs === start || children[index + 1]?.startTimeUnixMs === start);
     const kind = inferStepKind(span);
     const toolName =
       typeof span.attributes['gen_ai.tool.name'] === 'string'
@@ -214,9 +244,12 @@ export function fromOtelGenAiSpans(
 
     return {
       index,
+      ...(tied ? { startOrderGroup: start } : {}),
       kind,
-      timestampMs: Math.max(0, span.startTimeUnixMs - baseMs),
-      durationMs: Math.max(0, span.endTimeUnixMs - span.startTimeUnixMs),
+      timestampMs,
+      // ISO root times lose fractional ms and pre-root offsets are clamped to zero.
+      ...(Math.trunc(baseMs) + timestampMs !== start ? { otelStartTimeUnixMs: start } : {}),
+      durationMs: Math.max(0, span.endTimeUnixMs - start),
       ...(role ? { role } : {}),
       ...(typeof span.attributes['gen_ai.agent.name'] === 'string'
         ? { componentId: span.attributes['gen_ai.agent.name'] }
