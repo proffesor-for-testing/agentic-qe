@@ -28,6 +28,8 @@ export {
   type BudgetRule,
   type CustomAssertionOutcome,
   type CustomAssertionRule,
+  type FinalOutputEvidence,
+  type FinalOutputSource,
   type EnvironmentStateRule,
   type FaultFreeRule,
   type ForbiddenPatternRule,
@@ -51,6 +53,7 @@ export {
 } from './types.js';
 
 export { RuleInconclusiveError, validateAssertionRules } from './rule-validation.js';
+export { requireFinalOutput, resolveImportedFinalOutput } from './final-output-evidence.js';
 
 export {
   AgentAdapterRegistry,
