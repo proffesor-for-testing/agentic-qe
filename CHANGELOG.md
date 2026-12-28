@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (may affect scripts)
+
+- **`aqe_health` storage fields** ([#1728]). On a fresh MCP server, HNSW,
+  RVF and pattern counts are real instead of zeros. `rvf` is always
+  present, with a `mode` such as `not-initialized` or `sqlite-only`.
+  `loadedPatterns` counts stored patterns and can be `null`. A value that
+  cannot be read safely is `null`, and the new `unknown` field gives the
+  reason. Health never opens or creates `memory.db` or `brain.rvf`.
+- **`ViewportCaptureResult.screenshot` is optional** ([#1722]). A failed
+  capture has no screenshot, instead of the path of a file that was never
+  written. TypeScript code that reads `capture.screenshot` must check that
+  it is present.
+- **The Vibium fallback client does no browser work** ([#1722]). When the
+  Vibium MCP server is unavailable, navigation, element lookups, clicks,
+  typing and text reads return `VibiumUnavailableError` instead of
+  succeeding with made-up pages and elements.
+
+### Fixed
+
+- **Agent-testing trace import** ([#1731]). A user or system message is
+  never recorded as the agent's final reply. When an imported trace has no
+  agent reply, rules that check the reply are inconclusive instead of
+  passing or failing.
+- **Dependency bot** (PR [#1737]). The scheduled updater checks every
+  changed version against the ranges its dependents and `package.json`
+  declare. It rejects out-of-range and major-version moves instead of
+  calling them in-range, as happened in PR #1732.
+- **hono stays on 4.x.** The root override is `^4.13.26`, which keeps the
+  security fix without the 5.x major version. The lockfile moves from
+  4.13.16 to 4.13.28.
+
+[#1722]: https://github.com/proffesor-for-testing/agentic-qe/issues/1722
+[#1728]: https://github.com/proffesor-for-testing/agentic-qe/issues/1728
+[#1731]: https://github.com/proffesor-for-testing/agentic-qe/issues/1731
+[#1737]: https://github.com/proffesor-for-testing/agentic-qe/pull/1737
+
 ## [3.17.1] - 2026-12-25
 
 More results AQE never measured are gone. The responsive tester,
