@@ -352,9 +352,13 @@ export function toRunRecordV1(
       ...(s.rawToolInput ? { detail: s.rawToolInput.slice(0, 200) } : {}),
     }));
 
+  // No attributable reply (#1731): record the prompt only rather than an
+  // assistant message the agent never produced.
   const messages: Array<{ role: 'user' | 'assistant'; content: string }> = [
     { role: 'user', content: context.prompt },
-    { role: 'assistant', content: trajectory.finalOutput },
+    ...(trajectory.finalOutputEvidence?.source === 'absent'
+      ? []
+      : [{ role: 'assistant' as const, content: trajectory.finalOutput }]),
   ];
 
   const skillContentHash = `sha256:${createHash('sha256').update(context.targetContentForHash).digest('hex')}`;

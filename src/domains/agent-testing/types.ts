@@ -116,6 +116,22 @@ export interface AgentExecutionUsage {
  */
 export type AgentTrialStatus = 'completed' | 'error' | 'timeout' | 'infra-error';
 
+/**
+ * Where `finalOutput` came from (#1731). `explicit`: supplied by the caller or
+ * adapter. `assistant-turn`: the terminal message step, attributed to the
+ * assistant. `absent`: no attributable reply; `finalOutput` is `''` and
+ * response-dependent checks must abstain.
+ */
+export type FinalOutputSource = 'explicit' | 'assistant-turn' | 'absent';
+
+export interface FinalOutputEvidence {
+  readonly source: FinalOutputSource;
+  /** Index of the step the reply was taken from (`assistant-turn` only). */
+  readonly stepIndex?: number;
+  /** Why no reply could be attributed (`absent` only). */
+  readonly reason?: string;
+}
+
 export interface AgentTrialTrajectory {
   readonly schemaVersion: typeof AGENT_TRAJECTORY_SCHEMA_VERSION;
   readonly trialId: string;
@@ -127,6 +143,8 @@ export interface AgentTrialTrajectory {
   readonly status: AgentTrialStatus;
   readonly steps: readonly AgentTrajectoryStep[];
   readonly finalOutput: string;
+  /** Provenance of `finalOutput`. Undefined means adapter-supplied. */
+  readonly finalOutputEvidence?: FinalOutputEvidence;
   readonly environment?: AgentEnvironmentSnapshot;
   readonly usage: AgentExecutionUsage;
   readonly error?: string;
