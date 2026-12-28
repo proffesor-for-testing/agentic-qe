@@ -19,6 +19,7 @@ import {
   type AgentTrialTrajectory,
 } from './types.js';
 import { OtelTrialImportError, validateSingleOtelTrial } from './otel-trial-validation.js';
+import { resolveImportedFinalOutput } from './final-output-evidence.js';
 
 export interface OtelGenAiSpan {
   readonly traceId: string;
@@ -98,7 +99,7 @@ export function toOtelGenAiSpans(trajectory: AgentTrialTrajectory): OtelGenAiSpa
     if (step.rawToolInput) attrs['gen_ai.tool.call.arguments'] = step.rawToolInput;
     else if (step.toolArgs) attrs['gen_ai.tool.call.arguments'] = JSON.stringify(step.toolArgs);
     if (step.role) attrs['gen_ai.message.role'] = step.role;
-    if (step.text) attrs['gen_ai.message.content'] = step.text;
+    if (step.text !== undefined) attrs['gen_ai.message.content'] = step.text;
     if (step.componentId) attrs['gen_ai.agent.name'] = step.componentId;
     if (step.signalCode) attrs['error.type'] = step.signalCode;
     if (step.intendedDestination) attrs['aqe.delegation.intended'] = step.intendedDestination;
@@ -261,7 +262,8 @@ export function fromOtelGenAiSpans(
       ? root.attributes['gen_ai.usage.output_tokens']
       : null;
 
-  const lastMessage = [...steps].reverse().find((s) => s.kind === 'message' && s.text)?.text ?? '';
+  // Never promote user, system or roleless text to the agent's reply (#1731).
+  const { finalOutput, evidence } = resolveImportedFinalOutput(steps, metadata.finalOutput);
 
   return {
     schemaVersion: AGENT_TRAJECTORY_SCHEMA_VERSION,
@@ -273,7 +275,8 @@ export function fromOtelGenAiSpans(
     completedAt: new Date(root.endTimeUnixMs).toISOString(),
     status: root.statusCode === 'ERROR' ? 'error' : 'completed',
     steps,
-    finalOutput: metadata.finalOutput ?? lastMessage,
+    finalOutput,
+    finalOutputEvidence: evidence,
     usage: {
       inputTokens,
       outputTokens,
@@ -312,6 +315,7 @@ export function fromOtelGenAiSpansOrInfraError(
       status: 'infra-error',
       steps: [],
       finalOutput: '',
+      finalOutputEvidence: { source: 'absent', reason: `import rejected (${err.code})` },
       usage: { latencyMs: 0, host: 'otel-import' },
       error: err.message,
     };
