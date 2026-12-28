@@ -33,14 +33,27 @@
 //      UPGRADE, DOWNGRADE, ADDED, REMOVED or REPLACED (semver comparison via the
 //      `semver` package; aliases, git/file/tarball sources and integrity-only
 //      changes are REPLACED, never ordered).
+//   3b. Prove "in-range" instead of assuming it (PR #1732: a root override
+//      `"hono": ">=4.13.5"` let `npm audit fix` move hono 4.13.16 -> 5.0.6
+//      although its only dependents declare ^4). Every changed version is
+//      checked against the ranges declared by the lock packages that resolve
+//      to it and by package.json, for semver-major / 0.x-minor crossings, and
+//      for engines.node changes (scripts/dependency-range-check.mjs).
 //   4. Decide a disposition:
 //        REJECTED         command failed or was signalled, a lockfile or audit
-//                         could not be read, or an optional platform dep was
-//                         pruned. The pre-update lock bytes are restored.
+//                         could not be read, an optional platform dep was
+//                         pruned, a changed version violates a declared range,
+//                         or (security mode) a version crosses a major. The
+//                         pre-update lock bytes are restored and no PR is
+//                         opened: npm already picked the version, so no
+//                         in-range alternative can be produced without a
+//                         human changing the override or range.
 //        NO_CHANGE        command succeeded and the lockfile did not move.
-//        REVIEW_REQUIRED  any DOWNGRADE, REMOVED or REPLACED transition, or the
-//                         lockfile moved without a version transition.
-//        ADMITTED         only UPGRADE and ADDED transitions.
+//        REVIEW_REQUIRED  any DOWNGRADE, REMOVED or REPLACED transition, the
+//                         lockfile moved without a version transition, a range
+//                         could not be checked, an engines.node change excludes
+//                         a CI Node version, or (--all) a major crossing.
+//        ADMITTED         only UPGRADE and ADDED transitions, all in range.
 //
 // Writes reports/dependency-update.{json,md} for every disposition, and
 // `disposition=<X>` to $GITHUB_OUTPUT when set. Exits 1 on REJECTED, else 0.
@@ -48,10 +61,11 @@
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import semver from 'semver';
 import { runRepoAudit } from './dependency-audit.mjs';
+import { checkRanges, inRangeStatement, rangeFindings, renderRangeSections, workflowNodeVersions } from './dependency-range-check.mjs';
 
 const ROOT = resolve(process.cwd());
 const LOCK = join(ROOT, 'package-lock.json');
@@ -239,12 +253,15 @@ export function decideDisposition({ mode, command, lockChanged, transitions, aud
   if (auditBefore !== undefined && !auditUsable(auditBefore)) reasons.push('pre-update npm audit output could not be read');
   if (auditAfter !== undefined && !auditUsable(auditAfter)) reasons.push('post-update npm audit output could not be read');
   if (droppedOptionals?.length) reasons.push(`optional platform deps pruned: ${droppedOptionals.join(', ')}`);
+  const range = lockChanged ? rangeFindings(transitions, mode) : { reject: [], review: [] };
+  reasons.push(...range.reject);
   if (reasons.length) return { disposition: 'REJECTED', reasons };
 
   if (!lockChanged) return { disposition: 'NO_CHANGE', reasons: [] };
   const counts = countKinds(transitions);
   const review = REVIEW_KINDS.filter((k) => counts[k] > 0).map((k) => `${counts[k]} ${k}`);
-  if (review.length) return { disposition: 'REVIEW_REQUIRED', reasons: [`lockfile has ${review.join(', ')}`] };
+  const reviewReasons = [...(review.length ? [`lockfile has ${review.join(', ')}`] : []), ...range.review];
+  if (reviewReasons.length) return { disposition: 'REVIEW_REQUIRED', reasons: reviewReasons };
   if (transitions.length === 0) return { disposition: 'REVIEW_REQUIRED', reasons: ['lockfile changed without any version transition'] };
   return { disposition: 'ADMITTED', reasons: [] };
 }
@@ -267,8 +284,8 @@ export function renderMarkdown(report) {
   md.push(`# Automated in-range dependency update (${mode})`);
   md.push('');
   if (disposition === 'REVIEW_REQUIRED') {
-    md.push(`> **REVIEW REQUIRED** — this update is not upgrades only: ${reasons.join('; ')}. ` +
-      'A downgrade, removal or replacement can be legitimate resolver output, but a human must confirm it before merging.');
+    md.push(`> **REVIEW REQUIRED** — a human must confirm this update before merging: ${reasons.join('; ')}. ` +
+      'A downgrade, removal, replacement or engines change can be legitimate resolver output.');
   } else if (disposition === 'REJECTED') {
     md.push(`> **REJECTED** — nothing is proposed: ${reasons.join('; ')}.`);
   }
@@ -316,9 +333,11 @@ export function renderMarkdown(report) {
       md.push(`| ${t.kind} | ${codeCell(t.name)} | ${codeCell(t.path)} | ${cell(t.from)} | ${cell(t.to)} | ${t.scope} | ${t.direct ? 'yes' : 'no'} |`);
     }
   }
+  md.push(...renderRangeSections(transitions, cell, codeCell));
   md.push('');
-  md.push('> In-range only (no major bumps). Generated by `scripts/dependency-update.mjs` per ADR-115. ' +
-    'Which advisory a transition fixes is not inferred.');
+  md.push(`> ${inRangeStatement(report.rangeCheck)}`);
+  md.push('>');
+  md.push('> Generated by `scripts/dependency-update.mjs` per ADR-115. Which advisory a transition fixes is not inferred.');
   // #1344: this report is the PR body, so it carries the section that
   // scripts/check-pr-body.cjs requires (issue #401).
   md.push('');
@@ -329,6 +348,8 @@ export function renderMarkdown(report) {
   md.push('- The update command or npm audit fails: the updater rejects the run and proposes nothing (#1403, same test file).');
   md.push('- `npm audit fix` exits 1 only because advisories remain: the fixes are proposed and the remaining advisories are listed above (same test file).');
   md.push('- A downgrade, removal or replacement is proposed: the run is REVIEW_REQUIRED and listed above (#1403, same test file).');
+  md.push('- A changed version violates a range its dependents or package.json declare, or crosses a major version: the updater rejects the run (#1732 follow-up, tests/unit/scripts/dependency-range-check.test.ts).');
+  md.push('- A changed engines.node excludes a Node version CI uses: the run is REVIEW_REQUIRED and listed above (same test file).');
   md.push('');
   md.push('### Required check (issue #401)');
   md.push('');
@@ -339,6 +360,14 @@ export function renderMarkdown(report) {
 function summariseAudit(a) {
   const t = a?.totals ?? {};
   return { usable: auditUsable(a), critical: t.critical ?? null, high: t.high ?? null, moderate: t.moderate ?? null, low: t.low ?? null };
+}
+
+/** Node specs the repo's GitHub workflows run on (empty when there is no .github/workflows). */
+function ciNodeVersions() {
+  const dir = join(ROOT, '.github', 'workflows');
+  if (!existsSync(dir)) return [];
+  const files = readdirSync(dir).filter((f) => /\.ya?ml$/.test(f));
+  return workflowNodeVersions(files.map((f) => readFileSync(join(dir, f), 'utf8')));
 }
 
 const sha256 = (text) => (text === null ? null : createHash('sha256').update(text).digest('hex'));
@@ -362,6 +391,7 @@ function main() {
   let auditAfter;
   let transitions = [];
   let dropped = [];
+  let rangeCheck = null;
 
   // Only run the update when the starting point is readable.
   if (!errors.length && auditUsable(auditBefore)) {
@@ -376,6 +406,9 @@ function main() {
     if (afterText !== null) {
       try {
         transitions = classifyTransitions(beforeText, afterText);
+        const checked = checkRanges(parseLock(beforeText), parseLock(afterText), transitions, { rootPkg: pkg, ciNodeVersions: ciNodeVersions() });
+        transitions = checked.transitions;
+        rangeCheck = checked.summary;
         const afterOptionals = presentOptionals(lockVersions(afterText), guard);
         dropped = [...beforeOptionals].filter((n) => !afterOptionals.has(n));
       } catch (e) { errors.push(e.message); }
@@ -407,6 +440,7 @@ function main() {
     lock: { beforeSha256: sha256(beforeText), afterSha256: sha256(afterText), changed: lockChanged, restored: disposition === 'REJECTED' && lockChanged },
     transitions,
     counts: countKinds(transitions),
+    rangeCheck,
     audit: {
       before: summariseAudit(auditBefore),
       after: summariseAudit(auditAfter),
@@ -424,6 +458,7 @@ function main() {
   const summary = KINDS.map((k) => `${k.toLowerCase()} ${report.counts[k]}`).join(', ');
   if (disposition === 'REJECTED') {
     console.error(`[deps:update] REJECTED: ${reasons.join('; ')}`);
+    if (process.env.GITHUB_ACTIONS) console.log(`::error title=Dependency update rejected::${reasons.join('; ')}`);
     if (command.stdoutTail) console.error(`[deps:update] npm stdout (tail):\n${command.stdoutTail}`);
     if (command.stderrTail) console.error(`[deps:update] npm stderr (tail):\n${command.stderrTail}`);
     if (report.lock.restored) console.error('[deps:update] restored the pre-update package-lock.json bytes.');

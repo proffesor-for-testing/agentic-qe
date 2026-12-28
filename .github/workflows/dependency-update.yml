@@ -10,8 +10,10 @@
 # no optional platform dep is dropped before proposing anything.
 #
 # Default mode is security-targeted (`npm audit fix --package-lock-only`):
-# only vulnerable packages move, in-range, no major bumps — small reviewable
-# PRs. A human can run `scripts/dependency-update.mjs --all` for a broader
+# only vulnerable packages move — small reviewable PRs. npm does not guarantee
+# "in-range" (a root override can widen a dependent's range, PR #1732), so the
+# updater checks every changed version against the ranges its dependents and
+# package.json declare and REJECTS out-of-range or major moves: no PR. A human can run `scripts/dependency-update.mjs --all` for a broader
 # lockfile-maintenance sweep when desired.
 #
 # Uses the gh CLI (no third-party PR action) — supply-chain hygiene applies to

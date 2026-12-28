@@ -28,15 +28,23 @@
               "namespaces": 0
             },
             "hnsw": {
-              "enabled": false,
+              "enabled": true,
               "vectorCount": 0
+            },
+            "rvf": {
+              "mode": "not-initialized",
+              "initialized": false,
+              "vectorCount": 0,
+              "divergences": null,
+              "promotionSafe": null,
+              "reason": "the RVF dual-writer has not started in this process yet; brain.rvf does not exist yet"
             },
             "ghostPatterns": {
               "total": 2,
               "withoutEmbeddings": 0,
               "sampleGhostIds": []
             },
-            "loadedPatterns": 0,
+            "loadedPatterns": 2,
             "uptimeMs": "<duration>",
             "timestamp": "<time>"
           },

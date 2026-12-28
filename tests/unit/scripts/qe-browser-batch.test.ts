@@ -34,6 +34,26 @@ describe('qe-browser batch CLI', () => {
     expect(result.envelope.output.batch).toBeUndefined();
   });
 
+  // #1625: each check element is validated with assert.js's rules before
+  // the first step runs, so the click is never dispatched.
+  it.each([
+    { name: 'an unknown kind', check: { kind: 'bogus' }, reason: 'unknown check kind: bogus' },
+    { name: 'a null entry', check: null, reason: 'check must be an object' },
+    { name: 'a missing required field', check: { kind: 'value_equals', selector: '#e' }, reason: 'value_equals: missing "value"' },
+  ])('rejects $name in an assert step before any engine call', ({ check, reason }) => {
+    for (const flags of [[], ['--continue-on-failure']]) {
+      const steps = [click, { action: 'assert', checks: [{ kind: 'no_console_errors' }, check] }];
+      const result = runRecordedCli('batch.js', ['--steps', JSON.stringify(steps), ...flags], { click: clickResponse });
+
+      expect(result.exitCode).toBe(1);
+      expect(result.engineCalls).toEqual([]);
+      expect(result.envelope.output.error).toBe(
+        `1 step(s) failed pre-validation: step 1 (assert): checks[1]: ${reason}`
+      );
+      expect(result.envelope.output.batch).toBeUndefined();
+    }
+  });
+
   it.each([true, false])('preserves child assertion observations with ok=%s', (ok) => {
     const checks = [{ kind: 'attribute_equals', selector: '#state', attribute: 'data-state', value: 'applied' }];
     const steps = [click, { action: 'assert', checks }];

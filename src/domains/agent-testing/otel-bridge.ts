@@ -214,7 +214,7 @@ export function fromOtelGenAiSpans(
   spans: readonly OtelGenAiSpan[],
   metadata: FromOtelSpansMetadata,
 ): AgentTrialTrajectory {
-  const { root, descendants } = validateSingleOtelTrial(spans, metadata);
+  const { root, descendants, status } = validateSingleOtelTrial(spans, metadata);
   const indexed = inStepOrder(descendants);
   // Span IDs stabilize display only, even when the input is shuffled.
   const children = indexed ?? [...descendants].sort(
@@ -306,7 +306,8 @@ export function fromOtelGenAiSpans(
     targetId,
     startedAt: new Date(root.startTimeUnixMs).toISOString(),
     completedAt: new Date(root.endTimeUnixMs).toISOString(),
-    status: root.statusCode === 'ERROR' ? 'error' : 'completed',
+    status,
+    ...(status === 'infra-error' ? { error: 'Imported trial root reported aqe.eval.status "infra-error"' } : {}),
     steps,
     finalOutput,
     finalOutputEvidence: evidence,

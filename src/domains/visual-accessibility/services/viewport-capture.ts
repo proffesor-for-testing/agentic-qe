@@ -62,8 +62,11 @@ export interface ViewportPreset {
 export interface ViewportCaptureResult {
   /** The viewport configuration used */
   readonly viewport: Viewport;
-  /** The captured screenshot */
-  readonly screenshot: Screenshot;
+  /**
+   * The captured screenshot. Absent when the capture failed (#1722): a failed
+   * capture used to carry the path of a file that was never written.
+   */
+  readonly screenshot?: Screenshot;
   /** Capture timestamp */
   readonly timestamp: Date;
   /** Time taken to capture in milliseconds */
@@ -541,7 +544,6 @@ export class ViewportCaptureService implements IViewportCaptureService {
             : 'Unknown error';
           captures.push({
             viewport,
-            screenshot: this.createPlaceholderScreenshot(url, viewport),
             timestamp: new Date(),
             captureTimeMs: 0,
             success: false,
@@ -716,7 +718,6 @@ export class ViewportCaptureService implements IViewportCaptureService {
       const captureTimeMs = Date.now() - startTime;
       return ok({
         viewport,
-        screenshot: this.createPlaceholderScreenshot(url, viewport),
         timestamp: new Date(),
         captureTimeMs,
         success: false,
@@ -902,7 +903,6 @@ export class ViewportCaptureService implements IViewportCaptureService {
       const captureTimeMs = Date.now() - startTime;
       return ok({
         viewport,
-        screenshot: this.createPlaceholderScreenshot(url, viewport),
         timestamp: new Date(),
         captureTimeMs,
         success: false,
@@ -999,7 +999,6 @@ export class ViewportCaptureService implements IViewportCaptureService {
       const captureTimeMs = Date.now() - startTime;
       return ok({
         viewport,
-        screenshot: this.createPlaceholderScreenshot(url, viewport),
         timestamp: new Date(),
         captureTimeMs,
         success: false,
@@ -1021,7 +1020,6 @@ export class ViewportCaptureService implements IViewportCaptureService {
   ): Result<ViewportCaptureResult, Error> {
     return ok({
       viewport,
-      screenshot: this.createPlaceholderScreenshot(url, viewport),
       timestamp: new Date(),
       captureTimeMs: Date.now() - startTime,
       success: false,
@@ -1033,21 +1031,17 @@ export class ViewportCaptureService implements IViewportCaptureService {
   }
 
   /**
-   * Create screenshot object
+   * Create a screenshot object for an image that was written to `filePath`.
+   * #1722: there is no made-up path fallback; only a captured image has a path.
    */
   private createScreenshot(
     url: string,
     viewport: Viewport,
-    filePath: string | undefined,
+    filePath: string,
     fullPage: boolean,
     loadTime: number
   ): Screenshot {
     const id = uuidv4();
-    const urlHash = this.hashUrl(url);
-    const viewportKey = `${viewport.width}x${viewport.height}`;
-    const path =
-      filePath ??
-      `${this.config.screenshotDirectory}/${urlHash}_${viewportKey}_${id}.${this.config.imageFormat}`;
 
     const metadata: ScreenshotMetadata = {
       browser: 'chromium',
@@ -1061,16 +1055,9 @@ export class ViewportCaptureService implements IViewportCaptureService {
       url,
       viewport,
       timestamp: new Date(),
-      path: FilePath.create(path),
+      path: FilePath.create(filePath),
       metadata,
     };
-  }
-
-  /**
-   * Create placeholder screenshot for failed captures
-   */
-  private createPlaceholderScreenshot(url: string, viewport: Viewport): Screenshot {
-    return this.createScreenshot(url, viewport, undefined, false, 0);
   }
 
   /** #1708: why a breakpoint analysis has no breakpoints, shifts or score. */
@@ -1124,19 +1111,6 @@ export class ViewportCaptureService implements IViewportCaptureService {
       analysis,
       { namespace: VISUAL_ACCESSIBILITY_NAMESPACE, ttl: 86400 * 30 } // 30 days
     );
-  }
-
-  /**
-   * Hash URL for deterministic key generation
-   */
-  private hashUrl(url: string): string {
-    let hash = 0;
-    for (let i = 0; i < url.length; i++) {
-      const char = url.charCodeAt(i);
-      hash = (hash << 5) - hash + char;
-      hash = hash & hash;
-    }
-    return Math.abs(hash).toString(36);
   }
 
   /**

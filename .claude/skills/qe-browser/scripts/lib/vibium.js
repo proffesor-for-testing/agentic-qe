@@ -11,6 +11,7 @@
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+const { validateCheckList } = require('./checks');
 
 const SKILL_NAME = 'qe-browser';
 const SKILL_VERSION = '1.0.0';
@@ -312,11 +313,8 @@ function readInlineOrFile(value) {
   return value;
 }
 
-function validateCheckList(checks, arrayError) {
-  if (!Array.isArray(checks)) return arrayError;
-  if (checks.length === 0) return 'checks must contain at least one assertion';
-  return null;
-}
+// validateCheckList lives in ./checks.js (shared with assert.js runCheck
+// and batch.js pre-validation, #1625); re-exported here for compatibility.
 
 // Exit code contract (F1):
 //   0 — success: every assertion passed / operation completed cleanly

@@ -762,30 +762,7 @@ export class SQLitePatternStore {
    */
   getGhostPatternCount(): { total: number; withoutEmbeddings: number; sampleGhostIds: string[] } {
     if (!this.db) throw new Error('Database not initialized');
-
-    const total = (this.db.prepare(
-      `SELECT COUNT(*) as c FROM qe_patterns WHERE id NOT LIKE 'bench-%'`
-    ).get() as { c: number }).c;
-
-    const ghostCount = (this.db.prepare(`
-      SELECT COUNT(*) as c FROM qe_patterns p
-      WHERE p.id NOT LIKE 'bench-%'
-        AND p.id NOT IN (SELECT pattern_id FROM qe_pattern_embeddings)
-    `).get() as { c: number }).c;
-
-    // Sample up to 10 ghost IDs for diagnostics
-    const sampleGhosts = this.db.prepare(`
-      SELECT p.id FROM qe_patterns p
-      WHERE p.id NOT LIKE 'bench-%'
-        AND p.id NOT IN (SELECT pattern_id FROM qe_pattern_embeddings)
-      LIMIT 10
-    `).all() as Array<{ id: string }>;
-
-    return {
-      total,
-      withoutEmbeddings: ghostCount,
-      sampleGhostIds: sampleGhosts.map(g => g.id),
-    };
+    return countPatternEmbeddingCoverage(this.db);
   }
 
   /**
@@ -1658,4 +1635,37 @@ export function ensurePatternReuseSchema(db: DatabaseType): void {
         CREATE INDEX IF NOT EXISTS idx_pattern_reuse_pattern ON qe_pattern_reuse(pattern_id);
         CREATE INDEX IF NOT EXISTS idx_pattern_reuse_created ON qe_pattern_reuse(created_at);
       `);
+}
+
+/**
+ * Pattern totals and embedding coverage, read with plain SELECTs on an
+ * already-open connection (benchmark ids excluded). Shared by
+ * SQLitePatternStore and aqe_health, which must not open a store (#1728).
+ */
+export function countPatternEmbeddingCoverage(
+  db: DatabaseType,
+): { total: number; withoutEmbeddings: number; sampleGhostIds: string[] } {
+  const total = (db.prepare(
+    `SELECT COUNT(*) as c FROM qe_patterns WHERE id NOT LIKE 'bench-%'`
+  ).get() as { c: number }).c;
+
+  const ghostCount = (db.prepare(`
+    SELECT COUNT(*) as c FROM qe_patterns p
+    WHERE p.id NOT LIKE 'bench-%'
+      AND p.id NOT IN (SELECT pattern_id FROM qe_pattern_embeddings)
+  `).get() as { c: number }).c;
+
+  // Sample up to 10 ghost IDs for diagnostics
+  const sampleGhosts = db.prepare(`
+    SELECT p.id FROM qe_patterns p
+    WHERE p.id NOT LIKE 'bench-%'
+      AND p.id NOT IN (SELECT pattern_id FROM qe_pattern_embeddings)
+    LIMIT 10
+  `).all() as Array<{ id: string }>;
+
+  return {
+    total,
+    withoutEmbeddings: ghostCount,
+    sampleGhostIds: sampleGhosts.map(g => g.id),
+  };
 }

@@ -1,13 +1,15 @@
 /**
  * Agentic QE v3 - Vibium Fallback Implementations
  *
- * Provides fallback implementations when Vibium MCP server is unavailable.
- * These implementations return stub/mock responses with `usedFallback: true`
- * indicator, allowing applications to continue functioning without browser automation.
+ * Provides a fallback client when the Vibium MCP server is unavailable, so
+ * callers get a typed "no browser" answer instead of a crash.
  *
- * Measurements are never stubbed (#1708): screenshot(), compareScreenshots(),
- * checkAccessibility() and evaluate() return a VibiumUnavailableError, so no
- * fake capture, match or accessibility pass is reported.
+ * Nothing that needs a browser is stubbed (#1708, #1722): navigation, element
+ * lookups and interactions, text/attribute reads, screenshot(),
+ * compareScreenshots(), checkAccessibility() and evaluate() all return a
+ * VibiumUnavailableError, so no fake page load, element, click, capture, match
+ * or accessibility pass is reported. Only the session lifecycle (launch/quit)
+ * succeeds, with a session whose status is 'unavailable'.
  *
  * @module integrations/vibium/fallback
  */
@@ -37,28 +39,29 @@ import { DEFAULT_VIBIUM_CONFIG } from './types';
 import type { Result } from '../../shared/types';
 import { VibiumUnavailableError, VibiumError } from './errors';
 
+/** Why a fallback operation was not performed (#1722). */
+const NO_BROWSER = 'no browser is available in fallback mode.';
+
 // ============================================================================
 // Fallback Client Implementation
 // ============================================================================
 
 /**
- * Fallback VibiumClient that returns mock/stub responses
+ * Fallback VibiumClient used when the Vibium MCP server is unavailable.
  *
- * Used when Vibium MCP server is unavailable. All methods return
- * stub data with warnings logged to console.
+ * launch() returns a session with status 'unavailable'; every operation that
+ * needs a browser returns a VibiumUnavailableError (#1722).
  *
  * @example
  * ```typescript
  * const fallbackClient = new FallbackVibiumClient();
  * await fallbackClient.initialize();
  *
- * // Returns stub data, not real browser
  * const sessionResult = await fallbackClient.launch();
- * console.log(sessionResult.success); // true (stub)
+ * console.log(sessionResult.success && sessionResult.value.status); // 'unavailable'
  *
- * // All operations return stubs
  * const navResult = await fallbackClient.navigate({ url: 'https://example.com' });
- * console.log(navResult.success); // true (stub)
+ * console.log(navResult.success); // false (VibiumUnavailableError)
  * ```
  */
 export class FallbackVibiumClient implements VibiumClient {
@@ -136,166 +139,95 @@ export class FallbackVibiumClient implements VibiumClient {
   // Navigation
   // ========================================================================
 
+  /**
+   * #1722: no page is loaded. This used to report success with statusCode 200
+   * and the title "Fallback Page".
+   */
   async navigate(
     options: NavigateOptions
   ): Promise<Result<NavigateResult, VibiumError>> {
-    this.logWarning(`navigate(${options.url}) - returning stub result`);
-
-    const result: NavigateResult = {
-      url: options.url,
-      statusCode: 200,
-      title: 'Fallback Page',
-      durationMs: 10,
-      success: true,
-    };
-
-    if (this.stubSession) {
-      this.stubSession.currentUrl = options.url;
-    }
-
-    return {
-      success: true,
-      value: result,
-    };
+    this.logWarning(`navigate(${options.url}) - not performed in fallback mode`);
+    return this.unavailable(`Navigation to ${options.url} not performed: ${NO_BROWSER}`);
   }
 
+  /** #1722: there is no page; this used to report a loaded "Fallback Page". */
   async getPageInfo(): Promise<Result<PageInfo, VibiumError>> {
-    this.logWarning('getPageInfo() - returning stub result');
-
-    const pageInfo: PageInfo = {
-      url: this.stubSession?.currentUrl ?? 'about:blank',
-      title: 'Fallback Page',
-      viewport: this.config.viewport,
-      loadState: 'loaded',
-    };
-
-    return {
-      success: true,
-      value: pageInfo,
-    };
+    this.logWarning('getPageInfo() - not available in fallback mode');
+    return this.unavailable(`Page info not available: ${NO_BROWSER}`);
   }
 
   async goBack(): Promise<Result<void, VibiumError>> {
-    this.logWarning('goBack() - no-op in fallback mode');
-    return { success: true, value: undefined };
+    this.logWarning('goBack() - not performed in fallback mode');
+    return this.unavailable(`Back navigation not performed: ${NO_BROWSER}`);
   }
 
   async goForward(): Promise<Result<void, VibiumError>> {
-    this.logWarning('goForward() - no-op in fallback mode');
-    return { success: true, value: undefined };
+    this.logWarning('goForward() - not performed in fallback mode');
+    return this.unavailable(`Forward navigation not performed: ${NO_BROWSER}`);
   }
 
   async reload(): Promise<Result<void, VibiumError>> {
-    this.logWarning('reload() - no-op in fallback mode');
-    return { success: true, value: undefined };
+    this.logWarning('reload() - not performed in fallback mode');
+    return this.unavailable(`Reload not performed: ${NO_BROWSER}`);
   }
 
   // ========================================================================
   // Element Interaction
   // ========================================================================
 
+  /** #1722: no element was found; this used to return a made-up visible div. */
   async findElement(
     options: FindOptions
   ): Promise<Result<ElementInfo, VibiumError>> {
-    this.logWarning(`findElement(${options.selector}) - returning stub element`);
-
-    const elementInfo: ElementInfo = {
-      selector: options.selector,
-      tagName: 'div',
-      textContent: 'Fallback Element',
-      attributes: { id: 'fallback-element' },
-      visible: true,
-      enabled: true,
-    };
-
-    return {
-      success: true,
-      value: elementInfo,
-    };
+    this.logWarning(`findElement(${options.selector}) - not performed in fallback mode`);
+    return this.unavailable(`Element ${options.selector} not looked up: ${NO_BROWSER}`);
   }
 
+  /**
+   * #1722: no lookup ran. An empty list would read as "no such elements",
+   * so this is an error, not an empty success.
+   */
   async findElements(
     options: FindOptions
   ): Promise<Result<ElementInfo[], VibiumError>> {
-    this.logWarning(`findElements(${options.selector}) - returning stub elements`);
-
-    const elements: ElementInfo[] = [
-      {
-        selector: options.selector,
-        tagName: 'div',
-        textContent: 'Fallback Element 1',
-        attributes: { id: 'fallback-element-1' },
-        visible: true,
-        enabled: true,
-      },
-    ];
-
-    return {
-      success: true,
-      value: elements,
-    };
+    this.logWarning(`findElements(${options.selector}) - not performed in fallback mode`);
+    return this.unavailable(`Elements ${options.selector} not looked up: ${NO_BROWSER}`);
   }
 
+  /** #1722: nothing was clicked; this used to report a successful click. */
   async click(options: ClickOptions): Promise<Result<InteractionResult, VibiumError>> {
-    this.logWarning(`click(${options.selector}) - stub interaction`);
-
-    const result: InteractionResult = {
-      success: true,
-      durationMs: 5,
-    };
-
-    return {
-      success: true,
-      value: result,
-    };
+    this.logWarning(`click(${options.selector}) - not performed in fallback mode`);
+    return this.unavailable(`Click on ${options.selector} not performed: ${NO_BROWSER}`);
   }
 
+  /** #1722: nothing was typed; this used to report a successful interaction. */
   async type(options: TypeOptions): Promise<Result<InteractionResult, VibiumError>> {
-    this.logWarning(`type(${options.selector}) - stub interaction`);
-
-    const result: InteractionResult = {
-      success: true,
-      durationMs: 5,
-    };
-
-    return {
-      success: true,
-      value: result,
-    };
+    this.logWarning(`type(${options.selector}) - not performed in fallback mode`);
+    return this.unavailable(`Typing into ${options.selector} not performed: ${NO_BROWSER}`);
   }
 
+  /** #1722: no text was read; this used to return "Fallback Text". */
   async getText(selector: string): Promise<Result<string, VibiumError>> {
-    this.logWarning(`getText(${selector}) - returning stub text`);
-    return { success: true, value: 'Fallback Text' };
+    this.logWarning(`getText(${selector}) - not read in fallback mode`);
+    return this.unavailable(`Text of ${selector} not read: ${NO_BROWSER}`);
   }
 
+  /** #1722: no attribute was read; this used to return "fallback-value". */
   async getAttribute(
     selector: string,
     attribute: string
   ): Promise<Result<string, VibiumError>> {
-    this.logWarning(`getAttribute(${selector}, ${attribute}) - returning stub value`);
-    return { success: true, value: 'fallback-value' };
+    this.logWarning(`getAttribute(${selector}, ${attribute}) - not read in fallback mode`);
+    return this.unavailable(`Attribute ${attribute} of ${selector} not read: ${NO_BROWSER}`);
   }
 
+  /** #1722: nothing was waited for; this used to return a made-up visible element. */
   async waitForElement(
     selector: string,
-    options?: { timeout?: number; state?: 'attached' | 'visible' }
+    _options?: { timeout?: number; state?: 'attached' | 'visible' }
   ): Promise<Result<ElementInfo, VibiumError>> {
-    this.logWarning(`waitForElement(${selector}) - returning stub element`);
-
-    const elementInfo: ElementInfo = {
-      selector,
-      tagName: 'div',
-      textContent: 'Fallback Element',
-      attributes: {},
-      visible: true,
-      enabled: true,
-    };
-
-    return {
-      success: true,
-      value: elementInfo,
-    };
+    this.logWarning(`waitForElement(${selector}) - not performed in fallback mode`);
+    return this.unavailable(`Wait for ${selector} not performed: ${NO_BROWSER}`);
   }
 
   // ========================================================================
@@ -412,7 +344,8 @@ export class FallbackVibiumClient implements VibiumClient {
 /**
  * Create a fallback Vibium client
  *
- * Returns a client that provides stub responses when Vibium is unavailable.
+ * Returns a client that answers "no browser" (VibiumUnavailableError) for every
+ * operation that needs one.
  *
  * @param config - Optional client configuration
  * @returns Fallback VibiumClient instance
@@ -422,9 +355,9 @@ export class FallbackVibiumClient implements VibiumClient {
  * const fallbackClient = createFallbackVibiumClient({ headless: true });
  * await fallbackClient.initialize();
  *
- * // All methods work but return stub data
  * const session = await fallbackClient.launch();
  * console.log(session.value.status); // 'unavailable'
+ * // navigate(), click(), screenshot() etc. return VibiumUnavailableError
  * ```
  */
 export function createFallbackVibiumClient(
