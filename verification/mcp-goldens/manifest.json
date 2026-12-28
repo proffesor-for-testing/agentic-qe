@@ -343,7 +343,14 @@
               {
                 "path": "data.loadedPatterns",
                 "op": "eq",
-                "value": 0
+                "value": 2,
+                "why": "the two built-in seed patterns from defaults.setup; #1728 counts the SQLite pattern store (as ghostPatterns.total does), not KV pattern:* keys"
+              },
+              {
+                "path": "data.rvf.vectorCount",
+                "op": "eq",
+                "value": 0,
+                "why": "#1728: rvf is always reported; brain.rvf does not exist in an empty project, so it holds no vectors"
               }
             ]
           }

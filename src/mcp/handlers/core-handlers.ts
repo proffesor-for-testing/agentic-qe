@@ -40,6 +40,12 @@ import type { RequirementsValidationExtendedAPI } from '../../domains/requiremen
 import type { VisualAccessibilityAPI } from '../../domains/visual-accessibility/index.js';
 import { toErrorMessage } from '../../shared/error-utils.js';
 import { runDeferredStoreStartup } from '../store-startup.js';
+import {
+  readStorageHealth,
+  type HnswHealth,
+  type PatternCoverage,
+  type RvfHealth,
+} from './health-storage-state.js';
 
 // ============================================================================
 // Fleet State
@@ -625,17 +631,22 @@ export async function disposeFleet(): Promise<void> {
 /**
  * Handle aqe_health tool call.
  * Returns server status, loaded domains, memory stats, HNSW index status,
- * and loaded pattern count for OpenCode health checks.
+ * RVF state and loaded pattern count for OpenCode health checks.
+ *
+ * Storage fields (#1728) are read from state that is already open; a value
+ * that cannot be read without side effects is null and explained in
+ * `unknown`. Health never creates or writes a store.
  */
 export async function handleAQEHealth(): Promise<ToolResult<{
   status: string;
   version: string;
   loadedDomains: number;
   memory: { connected: boolean; totalEntries: number; namespaces: number };
-  hnsw: { enabled: boolean; vectorCount: number };
-  rvf?: { mode: string; vectorCount: number; divergences: number; promotionSafe: boolean };
-  ghostPatterns?: { total: number; withoutEmbeddings: number; sampleGhostIds: string[] };
-  loadedPatterns: number;
+  hnsw: HnswHealth;
+  rvf: RvfHealth;
+  ghostPatterns?: PatternCoverage;
+  loadedPatterns: number | null;
+  unknown?: Record<string, string>;
   uptimeMs: number;
   timestamp: string;
 }>> {
@@ -649,8 +660,6 @@ export async function handleAQEHealth(): Promise<ToolResult<{
 
     // Collect memory stats
     const memoryStats = { connected: false, totalEntries: 0, namespaces: 0 };
-    const hnswStats = { enabled: false, vectorCount: 0 };
-    let patternCount = 0;
 
     if (isInit && state.kernel) {
       const mem = state.kernel.memory;
@@ -673,58 +682,14 @@ export async function handleAQEHealth(): Promise<ToolResult<{
       } catch {
         // Memory stats unavailable but connection may still work
       }
-
-      // Check HNSW status
-      try {
-        const hnswEnabled = process.env.AQE_V3_HNSW_ENABLED === 'true';
-        hnswStats.enabled = hnswEnabled;
-        const memAny = mem as unknown as Record<string, unknown>;
-        if (hnswEnabled && typeof memAny.vectorCount === 'function') {
-          hnswStats.vectorCount = await (memAny.vectorCount as () => Promise<number>)();
-        }
-      } catch {
-        // HNSW stats unavailable
-      }
-
-      // Get loaded pattern count from learning namespace
-      try {
-        const keys = await mem.search('pattern:*', 1000);
-        patternCount = keys.length;
-      } catch {
-        // Pattern count unavailable
-      }
     }
 
     const domainCount = isInit && state.kernel
       ? (state.kernel.getLoadedDomains?.() ?? QE_USER_DOMAINS).length
       : 0;
 
-    // RVF dual-writer status (optional)
-    let rvfStatus: { mode: string; vectorCount: number; divergences: number; promotionSafe: boolean } | null = null;
-    try {
-      const { getSharedRvfDualWriterSync } = await import('../../integrations/ruvector/shared-rvf-dual-writer.js');
-      const dw = getSharedRvfDualWriterSync();
-      if (dw) {
-        const dwStatus = dw.status();
-        const divergence = dw.getDivergenceReport();
-        rvfStatus = {
-          mode: dwStatus.mode,
-          vectorCount: dwStatus.rvf?.totalVectors ?? 0,
-          divergences: divergence.divergences,
-          promotionSafe: dw.isPromotionSafe(),
-        };
-      }
-    } catch { /* RVF status unavailable */ }
-
-    // Ghost pattern check: patterns in DB without embeddings
-    let ghostStats: { total: number; withoutEmbeddings: number; sampleGhostIds: string[] } | null = null;
-    try {
-      const { SQLitePatternStore } = await import('../../learning/sqlite-persistence.js');
-      const store = new SQLitePatternStore();
-      await store.initialize();
-      ghostStats = store.getGhostPatternCount();
-      store.close();
-    } catch { /* Ghost check unavailable */ }
+    // HNSW, RVF and pattern counts (#1728): real values or null + reason.
+    const storage = await readStorageHealth(isInit ? state.kernel : null);
 
     const healthStatus = isInit ? 'healthy' : 'unhealthy';
 
@@ -735,10 +700,11 @@ export async function handleAQEHealth(): Promise<ToolResult<{
         version: typeof __CLI_VERSION__ !== 'undefined' ? __CLI_VERSION__ : '3.7.2',
         loadedDomains: domainCount,
         memory: memoryStats,
-        hnsw: hnswStats,
-        rvf: rvfStatus ?? undefined,
-        ghostPatterns: ghostStats ?? undefined,
-        loadedPatterns: patternCount,
+        hnsw: storage.hnsw,
+        rvf: storage.rvf,
+        ghostPatterns: storage.ghostPatterns ?? undefined,
+        loadedPatterns: storage.loadedPatterns,
+        ...(storage.unknown ? { unknown: storage.unknown } : {}),
         uptimeMs: uptime,
         timestamp: new Date().toISOString(),
       },
