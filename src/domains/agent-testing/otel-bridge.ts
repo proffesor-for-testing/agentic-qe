@@ -189,7 +189,7 @@ export function fromOtelGenAiSpans(
   spans: readonly OtelGenAiSpan[],
   metadata: FromOtelSpansMetadata,
 ): AgentTrialTrajectory {
-  const { root, descendants } = validateSingleOtelTrial(spans, metadata);
+  const { root, descendants, status } = validateSingleOtelTrial(spans, metadata);
   // Tie-break equal start times by span ID so shuffled input maps identically.
   const children = [...descendants].sort(
     (a, b) => a.startTimeUnixMs - b.startTimeUnixMs || (a.spanId < b.spanId ? -1 : a.spanId > b.spanId ? 1 : 0),
@@ -273,7 +273,8 @@ export function fromOtelGenAiSpans(
     targetId,
     startedAt: new Date(root.startTimeUnixMs).toISOString(),
     completedAt: new Date(root.endTimeUnixMs).toISOString(),
-    status: root.statusCode === 'ERROR' ? 'error' : 'completed',
+    status,
+    ...(status === 'infra-error' ? { error: 'Imported trial root reported aqe.eval.status "infra-error"' } : {}),
     steps,
     finalOutput,
     finalOutputEvidence: evidence,

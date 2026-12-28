@@ -18,6 +18,7 @@
  */
 
 import type { OtelGenAiSpan } from './otel-bridge.js';
+import type { AgentTrialStatus } from './types.js';
 
 export type OtelTrialImportErrorCode =
   | 'empty'
@@ -28,7 +29,8 @@ export type OtelTrialImportErrorCode =
   | 'multiple-roots'
   | 'orphan-span'
   | 'unreachable-span'
-  | 'metadata-mismatch';
+  | 'metadata-mismatch'
+  | 'invalid-status';
 
 /**
  * Raised when spans do not describe exactly one trial. This is an import
@@ -58,6 +60,8 @@ export interface ValidatedOtelTrial {
   readonly root: OtelGenAiSpan;
   /** Every non-root span, all reachable from `root`. */
   readonly descendants: readonly OtelGenAiSpan[];
+  /** Terminal trial status, resolved from the root span only (#1733). */
+  readonly status: AgentTrialStatus;
 }
 
 const MAX_LISTED_IDS = 5;
@@ -189,6 +193,50 @@ function assertMetadataMatchesRoot(root: OtelGenAiSpan, expected: SingleTrialExp
   }
 }
 
+const AQE_TRIAL_STATUSES: readonly AgentTrialStatus[] = ['completed', 'error', 'timeout', 'infra-error'];
+
+/**
+ * Resolves the trial's terminal status from the root span (#1733). The OTel
+ * span code alone cannot say who is responsible for a failure, so an AQE
+ * export also carries `aqe.eval.status`; when present it is authoritative, so
+ * an `infra-error` (HTTP 429, upstream 5xx) or `timeout` survives the round
+ * trip instead of collapsing to an agent `error`.
+ *
+ * - Attribute absent (generic OTel producers): legacy mapping, `ERROR` is
+ *   `error` and anything else (`OK`, `UNSET`) is `completed`.
+ * - `completed` must pair with `OK` or `UNSET` (OTel's default when the
+ *   producer set no status). `error`, `timeout` and `infra-error` must pair
+ *   with `ERROR`: an `UNSET` or `OK` root cannot vouch for a failure.
+ * - A non-string or unknown value, or a pairing that contradicts the span
+ *   code, is an `invalid-status` import error. The safe decoder turns it into
+ *   an inconclusive `infra-error`, so it is never scored for or against the
+ *   agent. Child spans are never consulted.
+ */
+function resolveRootStatus(root: OtelGenAiSpan): AgentTrialStatus {
+  const code = root.statusCode;
+  if (!Object.prototype.hasOwnProperty.call(root.attributes, 'aqe.eval.status')) {
+    return code === 'ERROR' ? 'error' : 'completed';
+  }
+  const raw = root.attributes['aqe.eval.status'];
+  const status = AQE_TRIAL_STATUSES.find((s) => s === raw);
+  if (status === undefined) {
+    throw new OtelTrialImportError(
+      'invalid-status',
+      typeof raw === 'string' ? 'root aqe.eval.status is not a known trial status' : 'root aqe.eval.status is not a string',
+      [root.spanId],
+    );
+  }
+  const consistent = status === 'completed' ? code === 'OK' || code === 'UNSET' : code === 'ERROR';
+  if (!consistent) {
+    throw new OtelTrialImportError(
+      'invalid-status',
+      `root aqe.eval.status "${status}" contradicts span status code ${String(code)}`,
+      [root.spanId],
+    );
+  }
+  return status;
+}
+
 /**
  * Validates that `spans` describe exactly one trial and returns its root and
  * descendants. Input order does not matter. Throws `OtelTrialImportError`.
@@ -205,5 +253,5 @@ export function validateSingleOtelTrial(
   const root = selectRoot(spans, byId, expected.rootSpanId);
   const descendants = collectDescendants(spans, byId, root);
   assertMetadataMatchesRoot(root, expected);
-  return { root, descendants };
+  return { root, descendants, status: resolveRootStatus(root) };
 }
