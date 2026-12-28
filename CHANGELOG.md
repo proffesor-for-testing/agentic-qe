@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.17.2] - 2026-12-28
+
+More honest answers when something was not measured. `aqe_health` on a
+fresh MCP server shows the real storage state, the Vibium fallback no
+longer pretends to drive a browser, and imported agent traces keep who
+spoke and who was at fault. `requirements_validate` reads requirement
+documents in a directory, and qe-browser rejects a bad assertion before
+it runs any step.
+
 ### Changed (may affect scripts)
 
 - **`aqe_health` storage fields** ([#1728]). On a fresh MCP server, HNSW,
@@ -23,13 +32,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Vibium MCP server is unavailable, navigation, element lookups, clicks,
   typing and text reads return `VibiumUnavailableError` instead of
   succeeding with made-up pages and elements.
+- **qe-browser rejects broken assertion checks** ([#1625]). A check with
+  an unknown kind, a missing or wrongly typed field, or an `element_count`
+  operator other than `==`, `>=`, `<=`, `>` or `<` is now an error. Before,
+  such a check ran as a meaningless script.
 
 ### Fixed
 
-- **Agent-testing trace import** ([#1731]). A user or system message is
-  never recorded as the agent's final reply. When an imported trace has no
-  agent reply, rules that check the reply are inconclusive instead of
-  passing or failing.
+- **Agent-testing trace import** ([#1731], [#1733]). A user or system
+  message is never recorded as the agent's final reply; when an imported
+  trace has no agent reply, rules that check the reply are inconclusive.
+  An HTTP 429, upstream 5xx or timeout stays an infrastructure abstention
+  after an OpenTelemetry export and reimport, instead of counting against
+  the agent.
+- **`requirements_validate` on a directory** ([#1697]). It finds `.md`,
+  `.feature`, `.gherkin`, `.txt` and `.rst` requirement documents, including
+  Gherkin features under `tests/`. Before, a directory always reported 0.
+- **qe-browser batch** ([#1625]). Every assertion in a batch is checked
+  before the first step runs, so a bad check no longer fails after earlier
+  clicks and typing have already happened.
 - **Dependency bot** (PR [#1737]). The scheduled updater checks every
   changed version against the ranges its dependents and `package.json`
   declare. It rejects out-of-range and major-version moves instead of
@@ -38,9 +59,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   security fix without the 5.x major version. The lockfile moves from
   4.13.16 to 4.13.28.
 
+[#1625]: https://github.com/proffesor-for-testing/agentic-qe/issues/1625
+[#1697]: https://github.com/proffesor-for-testing/agentic-qe/issues/1697
 [#1722]: https://github.com/proffesor-for-testing/agentic-qe/issues/1722
 [#1728]: https://github.com/proffesor-for-testing/agentic-qe/issues/1728
 [#1731]: https://github.com/proffesor-for-testing/agentic-qe/issues/1731
+[#1733]: https://github.com/proffesor-for-testing/agentic-qe/issues/1733
 [#1737]: https://github.com/proffesor-for-testing/agentic-qe/pull/1737
 
 ## [3.17.1] - 2026-12-25

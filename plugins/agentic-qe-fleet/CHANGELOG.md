@@ -2,6 +2,10 @@
 
 Newest first. One `## <version> — <date>` heading per version, then `feat:`, `fix:`, `breaking:` and `chore:` bullets. Since 3.15.0 the plugin version tracks the `agentic-qe` npm package version (see [ADR-0001](docs/adrs/0001-agentic-qe-fleet-contract.md)). Built from git history.
 
+## 3.17.2 — 2026-12-28
+
+- chore: MCP server pin and mod version move to `agentic-qe@3.17.2` (real `aqe_health` storage state on a fresh server, no fake Vibium fallback results, honest agent-trace import, `requirements_validate` reads directories, qe-browser checks assertions up front; see the root CHANGELOG).
+
 ## 3.17.1 — 2026-12-25
 
 - chore: MCP server pin and mod version move to `agentic-qe@3.17.1` (MCP tools check their inputs, no invented responsive or Vibium results, honest trace import and eval exit codes; see the root CHANGELOG).
