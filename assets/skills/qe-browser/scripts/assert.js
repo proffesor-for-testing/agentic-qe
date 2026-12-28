@@ -23,6 +23,7 @@ const {
   isVibiumUnavailable,
   rethrowIfUnavailable,
 } = require('./lib/vibium');
+const { CHECK_KINDS, validateCheck } = require('./lib/checks');
 
 // Hard cap on regex pattern length to prevent pathological ReDoS input
 // (e.g. `(a+)+$` against a long string). 1024 chars is plenty for any
@@ -78,24 +79,7 @@ function safeRegex(pattern) {
   }
 }
 
-const CHECK_KINDS = new Set([
-  'url_contains',
-  'url_equals',
-  'text_visible',
-  'text_hidden',
-  'selector_visible',
-  'selector_hidden',
-  'value_equals',
-  'attribute_equals',
-  'no_console_errors',
-  'no_failed_requests',
-  'response_status',
-  'request_url_seen',
-  'console_message_matches',
-  'element_count',
-  'title_matches',
-  'page_source_contains',
-]);
+// Kinds and their required fields are defined once in lib/checks.js.
 
 function buildEvalScript(check) {
   const q = (v) => JSON.stringify(v);
@@ -272,15 +256,12 @@ function runNetworkCheck(kind, check) {
 }
 
 function runCheck(check) {
-  if (!check || typeof check !== 'object') {
-    return { kind: 'invalid', passed: false, message: 'check must be an object' };
-  }
-  if (!CHECK_KINDS.has(check.kind)) {
-    return {
-      kind: check.kind,
-      passed: false,
-      message: `unknown check kind: ${check.kind}`,
-    };
+  // Same validator batch.js uses for pre-validation (#1625): an invalid
+  // check fails here without any vibium call.
+  const invalid = validateCheck(check);
+  if (invalid) {
+    const isObject = Boolean(check) && typeof check === 'object' && !Array.isArray(check);
+    return { kind: isObject ? check.kind : 'invalid', passed: false, message: invalid };
   }
 
   let result;
@@ -334,7 +315,10 @@ function main() {
   } catch (err) {
     return fail('assert', `invalid --checks JSON: ${err.message}`);
   }
-  const listError = validateCheckList(checks, '--checks must be a JSON array');
+  // Standalone assert reports invalid checks per result (via runCheck) so
+  // valid checks in the same list still produce observations; only the
+  // list shape is rejected up front here.
+  const listError = validateCheckList(checks, '--checks must be a JSON array', { elements: false });
   if (listError) return fail('assert', listError);
 
   const startedAt = Date.now();
