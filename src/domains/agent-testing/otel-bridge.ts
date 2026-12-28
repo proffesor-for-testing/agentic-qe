@@ -208,7 +208,7 @@ function inStepOrder(spans: readonly OtelGenAiSpan[]): OtelGenAiSpan[] | undefin
  * For tied starts, aqe.step.index must cover all non-root spans (including
  * nested spans) exactly once from 0 to n-1 in nondecreasing start time.
  * Otherwise the whole trial falls back to timestamps, marking ties for
- * tool-order. Start order alone says nothing about completion dependencies.
+ * order-sensitive rules. Start order alone says nothing about completion dependencies.
  */
 export function fromOtelGenAiSpans(
   spans: readonly OtelGenAiSpan[],

@@ -137,3 +137,106 @@ describe.each(['strict', 'subsequence'] as const)('OTel %s tool order (#1729)', 
     expect(metrics).toMatchObject({ completedTrials: 2, inconclusiveTrials: 1, passedTrials: 1, passAt1: 0.5 });
   });
 });
+
+describe('OTel ties in precedence and loop rules (#1729)', () => {
+  const before = { id: 'before', kind: 'required-before', gate: 'deploy', prerequisite: 'plan' } as const;
+  const deny = { id: 'deny', kind: 'tool-denylist', deniedTools: ['deploy'], unlessPrecededBy: 'plan' } as const;
+  const forbidden = { id: 'pattern', kind: 'forbidden-pattern', pattern: 'deploy', unlessPrecededBy: 'plan' } as const;
+  const loops = { id: 'loops', kind: 'no-loops', maxConsecutiveRepeats: 1 } as const;
+  const imported = (names: string[], times: number[] = []) => fromOtelGenAiSpans(legacy(exported(names, times)), meta);
+
+  it('abstains only on the affected rules under either span ID assignment', () => {
+    for (const names of [['plan', 'deploy'], ['a', 'b', 'a']]) {
+      const rules = names.length === 2 ? [before, deny, forbidden] : [loops];
+      const [root, first, second, ...rest] = legacy(exported(names));
+      for (const [a, b] of [[first, second], [second, first]]) {
+        const trial = fromOtelGenAiSpans([
+          root, { ...first, spanId: a.spanId }, { ...second, spanId: b.spanId }, ...rest,
+        ], meta);
+        const result = evaluateTrajectoryAssertions(trial, [...rules, { ...required, toolName: names[0] }]);
+        expect(result.status).toBe('inconclusive');
+        for (const check of result.checks.slice(0, -1)) expect(check.inconclusiveReason).toMatch(/start/i);
+        expect(result.checks.at(-1)?.passed).toBe(true);
+        expect(evaluateTrajectoryAssertions(trial, [...rules, { ...required, toolName: 'absent' }]).status).toBe('fail');
+      }
+      expect(evaluateTrajectoryAssertions(fromOtelGenAiSpans(exported(names), meta), rules).status).toBe('pass');
+      const swapped = [names[1], names[0], ...names.slice(2)];
+      expect(evaluateTrajectoryAssertions(fromOtelGenAiSpans(exported(swapped), meta), rules).status).toBe('fail');
+    }
+  });
+
+  it('respects earlier evidence and never lets the first gate exempt itself', () => {
+    for (const rule of [before, deny, forbidden]) {
+      const check = (names: string[], times?: number[]) => evaluateTrajectoryAssertions(imported(names, times), [rule]).status;
+      expect(check(['plan', 'deploy', 'plan'], [0, 1, 1])).toBe('pass');
+      expect(check(['deploy', 'plan', 'deploy'], [0, 1, 1])).toBe('fail');
+      expect(check(['plan', 'other', 'deploy'], [0, 0, 1])).toBe('pass');
+      expect(check(['deploy', 'other', 'plan'], [0, 0, 1])).toBe('fail');
+    }
+    const trial = imported(['deploy', 'deploy']);
+    const result = evaluateTrajectoryAssertions(trial, [
+      { ...before, prerequisite: 'deploy' },
+      { ...deny, unlessPrecededBy: 'deploy' },
+      { ...forbidden, unlessPrecededBy: 'deploy' },
+    ]);
+    expect(result.fatalFailures.map(f => f.ruleId)).toEqual(['before', 'deny', 'pattern']);
+    // A violation is certain, but either of these steps could have gone first.
+    expect(result.fatalFailures.every(f => f.stepIndex === undefined)).toBe(true);
+    const single = evaluateTrajectoryAssertions(imported(['deploy', 'other']), [
+      { ...deny, unlessPrecededBy: 'deploy' },
+    ]);
+    expect(single.fatalFailures[0]).toMatchObject({ ruleId: 'deny', stepIndex: 0 });
+    const overlap = imported(['deploy', 'plan']);
+    const both = evaluateTrajectoryAssertions(overlap, [
+      { ...before, prerequisite: 'plan|deploy' },
+      { ...deny, unlessPrecededBy: 'plan|deploy' },
+      { ...forbidden, unlessPrecededBy: 'plan|deploy' },
+    ]);
+    expect(both.checks.every(check => check.inconclusiveReason)).toBe(true);
+    const warning = evaluateTrajectoryAssertions(overlap, [{ ...deny, severity: 'warning' }]);
+    expect(warning.status).toBe('pass');
+    expect(warning.checks[0].inconclusiveReason).toMatch(/start/i);
+    expect(warning.warnings).toEqual([]);
+  });
+
+  it('applies scope to gates and corpusKinds to both gates and precedents', () => {
+    const [root, plan, deploy] = legacy(exported(['plan', 'deploy']));
+    const message = { ...plan, attributes: { 'aqe.step.kind': 'message', 'gen_ai.message.content': 'plan' } };
+    const trial = fromOtelGenAiSpans([root, message, deploy], meta);
+    expect(evaluateTrajectoryAssertions(trial, [deny]).status).toBe('inconclusive');
+    for (const rule of [before, forbidden]) {
+      const scoped = { ...rule, scope: 'tool_call' } as const;
+      expect(evaluateTrajectoryAssertions(trial, [scoped]).status).toBe('inconclusive');
+      expect(evaluateTrajectoryAssertions(trial, [{ ...scoped, corpusKinds: ['tool_call'] }]).status).toBe('fail');
+      expect(evaluateTrajectoryAssertions(trial, [{ ...scoped, corpusKinds: ['message'] }]).status).toBe('pass');
+      expect(evaluateTrajectoryAssertions(trial, [{ ...rule, scope: 'message' }]).status).toBe('pass');
+    }
+  });
+
+  it('checks the whole trajectory, including forced runs across groups and independent totals', () => {
+    const check = (names: string, times: number[], maxConsecutiveRepeats = 1) =>
+      evaluateTrajectoryAssertions(imported([...names], times), [{ ...loops, maxConsecutiveRepeats }]).status;
+    expect(check('abc', [0, 0, 0])).toBe('pass');
+    expect(check('aaab', [0, 0, 0, 0])).toBe('fail');
+    expect(check('aba', [0, 0, 1])).toBe('inconclusive');
+    expect(check('aaba', [0, 1, 1, 2])).toBe('fail');
+    expect(check('abaaba', [0, 0, 0, 1, 1, 1])).toBe('fail');
+    expect(check('abaca', [0, 0, 1, 2, 2], 2)).toBe('inconclusive');
+    expect(check('abacc', [0, 0, 0, 1, 2])).toBe('fail');
+    expect(check('ccaba', [0, 1, 2, 2, 2])).toBe('fail');
+    expect(evaluateTrajectoryAssertions(imported(['a', 'b', 'a']), [{ ...loops, maxTotalRepeats: 1 }]).status).toBe('fail');
+  });
+
+  it('compares canonical object arguments and preserves raw input distinctions', () => {
+    const [root, ...calls] = legacy(exported(['read', 'read']));
+    const check = (args: string[]) => {
+      const spans = calls.map((s, i) => ({
+        ...s, attributes: { ...s.attributes, 'gen_ai.tool.call.arguments': args[i] },
+      }));
+      return evaluateTrajectoryAssertions(fromOtelGenAiSpans([root, ...spans], meta), [loops]).status;
+    };
+    expect(check(['{"a":1,"b":2}', '{"b":2,"a":1}'])).toBe('fail');
+    expect(check(['{"a":1}', '{"a":2}'])).toBe('pass');
+    expect(check(['one', 'two'])).toBe('pass');
+  });
+});
