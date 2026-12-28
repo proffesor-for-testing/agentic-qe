@@ -369,11 +369,9 @@ describe('ViewportCaptureService', () => {
 
       expect(capture1.success && capture1.value.success).toBe(false);
       if (capture1.success && capture2.success) {
-        const comparison = await service.compareScreenshots(
-          capture1.value.screenshot.id,
-          capture2.value.screenshot.id
-        );
-        expect(comparison.success).toBe(false);
+        // #1722: a failed capture has no screenshot, so there is nothing to compare
+        expect(capture1.value.screenshot).toBeUndefined();
+        expect(capture2.value.screenshot).toBeUndefined();
       }
     });
 
@@ -401,7 +399,9 @@ describe('ViewportCaptureService', () => {
 
       expect(captureResult.success).toBe(true);
       if (captureResult.success) {
-        expect(await service.getScreenshot(captureResult.value.screenshot.id)).toBeNull();
+        // #1722: no screenshot (and so no invented path) for a capture that failed
+        expect(captureResult.value.success).toBe(false);
+        expect(captureResult.value.screenshot).toBeUndefined();
       }
     });
 
