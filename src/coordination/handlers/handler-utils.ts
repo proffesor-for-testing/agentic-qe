@@ -533,6 +533,12 @@ export async function discoverSourceFiles(
      * read through a reader that contains symlinks to the project root.
      */
     completeScope?: boolean;
+    /**
+     * #1697: list files with exactly these extensions (e.g. requirement docs
+     * such as '.md', '.feature') instead of source-code files. Overrides
+     * `languages` and `completeScope`; ignored directories and maxFiles apply.
+     */
+    extensions?: string[];
   } = {}
 ): Promise<string[]> {
   const files: string[] = [];
@@ -572,6 +578,7 @@ export async function discoverSourceFiles(
     }
   }
   if (completeScope && (!languages || languages.length === 0)) extensions.push('.vue', '.svelte');
+  if (options.extensions) extensions = [...options.extensions];
 
   async function walkDir(dir: string): Promise<void> {
     try {

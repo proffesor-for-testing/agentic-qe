@@ -31,13 +31,16 @@ export function registerRequirementsHandlers(ctx: TaskHandlerContext): void {
         if (!confined.success) return confined;
         targetPath = confined.value;
       }
-      // Look for requirements files (markdown, feature files, etc.)
-      const reqFiles = await discoverSourceFiles(targetPath, {
-        includeTests: false,
-        languages: [],
-      });
-      // Scan for requirement-like files
+      // Look for requirements files (markdown, feature files, etc.).
+      // #1697: walk requirement-document extensions, not source-code ones; a
+      // directory of .md/.feature files reported 0. Files under tests/ are
+      // kept: Gherkin features commonly live there.
       const reqPatterns = ['.md', '.feature', '.gherkin', '.txt', '.rst'];
+      const reqFiles = await discoverSourceFiles(targetPath, {
+        includeTests: true,
+        extensions: reqPatterns,
+      });
+      // A single file path is returned as is: keep only requirement documents.
       const requirementFiles: string[] = [];
       for (const f of reqFiles) {
         if (reqPatterns.some(ext => f.endsWith(ext))) {
