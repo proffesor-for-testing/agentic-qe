@@ -126,6 +126,7 @@ node .claude/skills/qe-browser/scripts/assert.js --checks '[
 
 ## Notes and limitations
 
+- **Checks are validated before they run.** Each check must be an object with a known `kind` and that kind's fields from the examples above (`op` is optional for `element_count`). `assert.js` reports an invalid check as a failed result without calling Vibium; `batch.js` rejects the whole plan before its first step, even with `--continue-on-failure`.
 - **Console/network buffers are session-scoped in Vibium.** If they're empty, the check passes by default with a `note` field in the result. This is conservative. If you need hard guarantees, use `vibium console --json` and `vibium network --json` yourself before calling `assert`.
 - **Regex patterns are JS-style** (not POSIX). Escape backslashes in JSON: `\\d+`, `\\s+`.
 - **All selectors go through `document.querySelector` / `querySelectorAll`.** No XPath (use Vibium's native `vibium find xpath` for that).

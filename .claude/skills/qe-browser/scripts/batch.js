@@ -103,6 +103,8 @@ function validateStep(step, index) {
       if (!step.path) return `step ${index} (${a}): missing "path"`;
       break;
     case 'assert': {
+      // Validates every check element with the rules assert.js applies
+      // (#1625), so a bad check is rejected before any step is dispatched.
       const listError = validateCheckList(step.checks, '"checks" must be an array');
       if (listError) return `step ${index} (assert): ${listError}`;
       break;
