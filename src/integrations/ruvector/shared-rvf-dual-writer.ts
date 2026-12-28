@@ -16,6 +16,8 @@
 // Type-only import for RvfDualWriter (erased at runtime).
 import type { RvfDualWriter } from './rvf-dual-writer.js';
 import type { RvfMigrationAdapter } from '../../persistence/rvf-migration-adapter.js';
+import { join as joinPath } from 'node:path';
+import { findProjectRoot } from '../../kernel/project-root.js';
 
 // ============================================================================
 // Singleton State
@@ -75,7 +77,7 @@ export async function getSharedRvfDualWriter(): Promise<RvfDualWriter | null> {
       }
 
       // Get DB handle from unified memory
-      const { getUnifiedMemory, findProjectRoot } = await import('../../kernel/unified-memory.js');
+      const { getUnifiedMemory } = await import('../../kernel/unified-memory.js');
       const unifiedMemory = getUnifiedMemory();
       const db = unifiedMemory.getDatabase();
 
@@ -83,10 +85,8 @@ export async function getSharedRvfDualWriter(): Promise<RvfDualWriter | null> {
         return null;
       }
 
-      // Issue #516: anchor brain.rvf to the project root rather than a
-      // cwd-relative path, so a subfolder cwd doesn't scatter a stray store.
-      const { join: joinPath } = await import('node:path');
-      const rvfPath = joinPath(process.env.AQE_PROJECT_ROOT ?? findProjectRoot(), '.agentic-qe', 'brain.rvf');
+      // Issue #516: anchor brain.rvf to the project root (see resolveBrainRvfPath).
+      const rvfPath = resolveBrainRvfPath();
 
       // Create dual-writer (dynamic import to avoid bundling .node files)
       const { RvfDualWriter: DualWriterClass } = await import('./rvf-dual-writer.js');
@@ -157,6 +157,29 @@ export async function getSharedRvfDualWriter(): Promise<RvfDualWriter | null> {
  */
 export function getSharedRvfDualWriterSync(): RvfDualWriter | null {
   return sharedDualWriter;
+}
+
+/** Lifecycle of the shared writer, read without starting initialization. */
+export type SharedRvfDualWriterInitState = 'not-initialized' | 'initializing' | 'ready' | 'unavailable';
+
+/**
+ * Where the shared writer is in its lazy lifecycle, without triggering it.
+ * Health reporters use this to tell "not started yet" apart from "tried and
+ * degraded to SQLite-only" (#1728); getSharedRvfDualWriterSync() returns
+ * null for both.
+ */
+export function getSharedRvfDualWriterInitState(): SharedRvfDualWriterInitState {
+  if (initPromise) return 'initializing';
+  if (sharedDualWriter) return 'ready';
+  return initAttempted ? 'unavailable' : 'not-initialized';
+}
+
+/**
+ * Path of the project's brain.rvf. Issue #516: anchored to the project root
+ * rather than the cwd, so a subfolder cwd does not scatter a stray store.
+ */
+export function resolveBrainRvfPath(): string {
+  return joinPath(process.env.AQE_PROJECT_ROOT ?? findProjectRoot(), '.agentic-qe', 'brain.rvf');
 }
 
 /**
