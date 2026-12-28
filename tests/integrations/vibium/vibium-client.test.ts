@@ -796,24 +796,23 @@ describe('FallbackVibiumClient', () => {
       }
     });
 
-    it('should return stub navigation result', async () => {
+    it('should not report a page load in fallback mode (#1722)', async () => {
       await client.launch();
       const result = await client.navigate({ url: 'https://example.com' });
 
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(result.value.url).toBe('https://example.com');
-        expect(result.value.title).toBe('Fallback Page');
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error).toBeInstanceOf(VibiumUnavailableError);
       }
     });
 
-    it('should return stub element info', async () => {
+    it('should not report a found element in fallback mode (#1722)', async () => {
       await client.launch();
       const result = await client.findElement({ selector: '#test' });
 
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(result.value.textContent).toBe('Fallback Element');
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error).toBeInstanceOf(VibiumUnavailableError);
       }
     });
 
@@ -888,12 +887,12 @@ describe('FallbackVibiumClient', () => {
       expect(session).toBeNull();
     });
 
-    it('should update session URL on navigate', async () => {
+    it('should not record a URL that was never loaded (#1722)', async () => {
       await client.launch();
       await client.navigate({ url: 'https://test.com' });
 
       const session = await client.getSession();
-      expect(session?.currentUrl).toBe('https://test.com');
+      expect(session?.currentUrl).toBeUndefined();
     });
   });
 
