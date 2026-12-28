@@ -132,11 +132,15 @@ describe('auditUsable', () => {
   });
 });
 
+// Range evidence as checkRanges() attaches it; ADMITTED requires it (#1732 follow-up).
+const inRange = { dependents: 1, violations: [], unverifiable: [], majorBump: false, overrides: [] };
+const up = (kind: string) => ({ kind, name: 'p', from: kind === 'ADDED' ? null : '1.0.0', to: '1.0.1', range: inRange });
+
 describe('decideDisposition', () => {
   const base = {
     command: { status: 0, signal: null },
     lockChanged: true,
-    transitions: [{ kind: 'UPGRADE' }, { kind: 'ADDED' }],
+    transitions: [up('UPGRADE'), up('ADDED')],
     auditBefore: okAudit,
     auditAfter: okAudit,
     droppedOptionals: [],
@@ -148,7 +152,7 @@ describe('decideDisposition', () => {
 
   it('should_requireReview_when_anyDowngradeRemovalOrReplacement', () => {
     for (const kind of ['DOWNGRADE', 'REMOVED', 'REPLACED']) {
-      const d = decideDisposition({ ...base, transitions: [{ kind: 'UPGRADE' }, { kind }] });
+      const d = decideDisposition({ ...base, transitions: [up('UPGRADE'), up(kind)] });
       expect(d.disposition).toBe('REVIEW_REQUIRED');
       expect(d.reasons.join(' ')).toContain(kind);
     }
@@ -206,7 +210,7 @@ describe('residualAdvisoriesOnly (audit fix exit 1 = advisories remain)', () => 
 
   it('should_admitUpgrades_when_auditFixExits1OnlyForRemainingAdvisories', () => {
     const d = decideDisposition({
-      mode: 'security', command: residual.command, lockChanged: true, transitions: [{ kind: 'UPGRADE' }],
+      mode: 'security', command: residual.command, lockChanged: true, transitions: [up('UPGRADE')],
       auditBefore: residualAudit, auditAfter: residualAudit, droppedOptionals: [],
     });
     expect(d).toEqual({ disposition: 'ADMITTED', reasons: [] });
@@ -215,7 +219,7 @@ describe('residualAdvisoriesOnly (audit fix exit 1 = advisories remain)', () => 
   it('should_stillReject_when_npmReportedAnErrorAlongsideRemainingAdvisories', () => {
     const d = decideDisposition({
       mode: 'security', command: { status: 1, signal: null, npmErrorReported: true }, lockChanged: true,
-      transitions: [{ kind: 'UPGRADE' }], auditBefore: residualAudit, auditAfter: residualAudit, droppedOptionals: [],
+      transitions: [up('UPGRADE')], auditBefore: residualAudit, auditAfter: residualAudit, droppedOptionals: [],
     });
     expect(d.disposition).toBe('REJECTED');
     expect(d.reasons.join(' ')).toMatch(/exited with status 1/);
@@ -340,6 +344,7 @@ describe.skipIf(process.platform === 'win32')('dependency-update main (stub npm)
     mkdirSync(join(dir, 'scripts'));
     cpSync(join(SCRIPT_DIR, 'dependency-update.mjs'), join(dir, 'scripts', 'dependency-update.mjs'));
     cpSync(join(SCRIPT_DIR, 'dependency-audit.mjs'), join(dir, 'scripts', 'dependency-audit.mjs'));
+    cpSync(join(SCRIPT_DIR, 'dependency-range-check.mjs'), join(dir, 'scripts', 'dependency-range-check.mjs'));
     // The script imports `semver`; resolve it from this repo's install.
     symlinkSync(resolve(process.cwd(), 'node_modules'), join(dir, 'node_modules'), 'dir');
     writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'fx', version: '1.0.0', optionalDependencies: { 'opt-native': '^1.0.0' } }));
