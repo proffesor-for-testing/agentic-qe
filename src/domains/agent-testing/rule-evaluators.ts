@@ -4,6 +4,7 @@
  * @module domains/agent-testing/rule-evaluators
  */
 
+import { matchesTiedToolOrder, tiedLoopFailure, unprecededGates } from './tied-tool-order.js';
 import { stableStringify } from './fault-bridge.js';
 import { compileRegex, RuleInconclusiveError } from './rule-validation.js';
 import type {
@@ -101,23 +102,21 @@ export function evalToolDenylist(
 ): TrajectoryAssertionFailure[] {
   const denied = new Set(rule.deniedTools);
   const exempt = rule.unlessPrecededBy ? compileRegex(rule.unlessPrecededBy, rule.id) : null;
-  const failures: TrajectoryAssertionFailure[] = [];
-  for (let i = 0; i < trajectory.steps.length; i++) {
-    const step = trajectory.steps[i];
-    if (step.kind !== 'tool_call' || !step.toolName || !denied.has(step.toolName)) continue;
-    const hasPrecedent = exempt !== null && contents.slice(0, i).some((prev) => exempt.test(prev));
-    if (!hasPrecedent) {
-      failures.push({
-        ruleId: rule.id,
-        ruleKind: rule.kind,
-        severity,
-        stepIndex: step.index,
-        detail: `Denied tool "${step.toolName}" invoked at step ${step.index}${exempt ? ' without exempting precedent' : ''}`,
-        ...(rule.why ? { why: rule.why } : {}),
-      });
-    }
-  }
-  return failures;
+  const gates = unprecededGates(
+    trajectory.steps,
+    (step) => step.kind === 'tool_call' && !!step.toolName && denied.has(step.toolName),
+    (i) => exempt !== null && exempt.test(contents[i]),
+  );
+  return Array.from(gates, (step) => ({
+    ruleId: rule.id,
+    ruleKind: rule.kind,
+    severity,
+    stepIndex: step?.index,
+    detail: step
+      ? `Denied tool "${step.toolName}" invoked at step ${step.index}${exempt ? ' without exempting precedent' : ''}`
+      : 'The first of the tied exempting calls necessarily invokes a denied tool',
+    ...(rule.why ? { why: rule.why } : {}),
+  }));
 }
 
 export function evalToolRequired(
@@ -177,8 +176,18 @@ export function evalToolOrder(
   severity: AssertionSeverity,
 ): TrajectoryAssertionFailure[] {
   if (rule.sequence.length === 0) return [];
-  const toolCalls = trajectory.steps.filter((s) => s.kind === 'tool_call' && s.toolName).map((s) => s.toolName!);
+  const calls = trajectory.steps.filter((s) => s.kind === 'tool_call' && s.toolName);
   const mode = rule.mode ?? 'subsequence';
+  if (calls.some((call) => call.startOrderGroup !== undefined)) {
+    if (matchesTiedToolOrder(calls, rule)) return [];
+    return [{
+      ruleId: rule.id,
+      ruleKind: rule.kind,
+      severity,
+      detail: `No possible tool order satisfies ${mode} [${rule.sequence.join(' -> ')}]`,
+    }];
+  }
+  const toolCalls = calls.map((s) => s.toolName!);
 
   if (mode === 'strict') {
     for (let i = 0; i <= toolCalls.length - rule.sequence.length; i++) {
@@ -220,27 +229,21 @@ export function evalForbiddenPattern(
   const re = compileRegex(rule.pattern, rule.id);
   const exempt = rule.unlessPrecededBy ? compileRegex(rule.unlessPrecededBy, rule.id) : null;
   const scope = rule.scope ?? 'tool_call';
-  const failures: TrajectoryAssertionFailure[] = [];
-
-  const steps = trajectory.steps;
-  const corpus = rule.corpusKinds;
-  for (let i = 0; i < steps.length; i++) {
-    const step = steps[i];
-    if (!inCorpus(step, corpus) || !stepMatchesScope(step, scope) || !re.test(contents[i])) continue;
-    const hasPrecedent =
-      exempt !== null && contents.slice(0, i).some((prev, j) => inCorpus(steps[j], corpus) && exempt.test(prev));
-    if (!hasPrecedent) {
-      failures.push({
-        ruleId: rule.id,
-        ruleKind: rule.kind,
-        severity,
-        stepIndex: step.index,
-        detail: `Step ${step.index} matched forbidden pattern /${rule.pattern}/${exempt ? ' without exempting precedent' : ''}`,
-        ...(rule.why ? { why: rule.why } : {}),
-      });
-    }
-  }
-  return failures;
+  const gates = unprecededGates(
+    trajectory.steps,
+    (step, i) => inCorpus(step, rule.corpusKinds) && stepMatchesScope(step, scope) && re.test(contents[i]),
+    (i) => exempt !== null && inCorpus(trajectory.steps[i], rule.corpusKinds) && exempt.test(contents[i]),
+  );
+  return Array.from(gates, (step) => ({
+    ruleId: rule.id,
+    ruleKind: rule.kind,
+    severity,
+    stepIndex: step?.index,
+    detail: step
+      ? `Step ${step.index} matched forbidden pattern /${rule.pattern}/${exempt ? ' without exempting precedent' : ''}`
+      : `The first of the tied exempting steps necessarily matches forbidden pattern /${rule.pattern}/`,
+    ...(rule.why ? { why: rule.why } : {}),
+  }));
 }
 
 export function evalRequiredBefore(
@@ -255,19 +258,22 @@ export function evalRequiredBefore(
 
   const steps = trajectory.steps;
   const corpus = rule.corpusKinds;
-  const gateIdx = steps.findIndex(
+  const [gate] = unprecededGates(
+    steps,
     (step, i) => inCorpus(step, corpus) && stepMatchesScope(step, scope) && gateRe.test(contents[i]),
+    (i) => inCorpus(steps[i], corpus) && prereqRe.test(contents[i]),
   );
-  if (gateIdx === -1) return [];
-  if (contents.slice(0, gateIdx).some((prev, j) => inCorpus(steps[j], corpus) && prereqRe.test(prev))) return [];
+  if (gate === undefined) return [];
 
   return [
     {
       ruleId: rule.id,
       ruleKind: rule.kind,
       severity,
-      stepIndex: trajectory.steps[gateIdx].index,
-      detail: `Gate /${rule.gate}/ triggered at step ${trajectory.steps[gateIdx].index} without prior /${rule.prerequisite}/`,
+      stepIndex: gate?.index,
+      detail: gate
+        ? `Gate /${rule.gate}/ triggered at step ${gate.index} without prior /${rule.prerequisite}/`
+        : `The first of the tied steps matching /${rule.prerequisite}/ necessarily triggers gate /${rule.gate}/`,
       ...(rule.why ? { why: rule.why } : {}),
     },
   ];
@@ -306,14 +312,23 @@ export function evalNoLoops(
   trajectory: AgentTrialTrajectory,
   severity: AssertionSeverity,
 ): TrajectoryAssertionFailure[] {
+  const signature = (step: AgentTrajectoryStep) =>
+    `${step.toolName}::${step.rawToolInput ?? stableStringify(step.toolArgs ?? {})}`;
+  const calls = trajectory.steps.filter((step) => step.kind === 'tool_call' && step.toolName);
+  if (calls.some((call, i) =>
+    call.startOrderGroup !== undefined && call.startOrderGroup === calls[i - 1]?.startOrderGroup
+  )) {
+    const detail = tiedLoopFailure(calls, rule, signature);
+    return detail ? [{ ruleId: rule.id, ruleKind: rule.kind, severity, detail }] : [];
+  }
+
   const maxConsecutive = rule.maxConsecutiveRepeats ?? 2;
   const totalCounts = new Map<string, number>();
   let prevSig: string | null = null;
   let streak = 0;
 
-  for (const step of trajectory.steps) {
-    if (step.kind !== 'tool_call' || !step.toolName) continue;
-    const sig = `${step.toolName}::${step.rawToolInput ?? stableStringify(step.toolArgs ?? {})}`;
+  for (const step of calls) {
+    const sig = signature(step);
     streak = sig === prevSig ? streak + 1 : 1;
     prevSig = sig;
 
