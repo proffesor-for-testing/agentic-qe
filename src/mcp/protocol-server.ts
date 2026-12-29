@@ -1051,7 +1051,7 @@ export class MCPProtocolServer {
     this.registerTool({
       definition: {
         name: 'agent_metrics',
-        description: 'Get CPU, memory, and task performance metrics for agents. Example: agent_metrics({ agentId: "agent-1" })',
+        description: 'Get task metrics for an agent, plus the MCP server process CPU and memory (processResourceStats; not measured per agent). Example: agent_metrics({ agentId: "agent-1" })',
         category: 'agent',
         isConcurrencySafe: true,
         isCacheable: false,

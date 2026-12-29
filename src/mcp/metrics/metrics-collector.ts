@@ -214,9 +214,10 @@ class MetricsCollectorImpl {
   }
 
   /**
-   * Get resource stats for an agent or overall
+   * CPU and heap usage of this (MCP server) process. Agents run in-process,
+   * so this is not a per-agent measurement (#1695).
    */
-  getResourceStats(agentId?: string): { cpu: number; memory: number } {
+  getProcessResourceStats(): { cpu: number; memory: number } {
     return {
       cpu: this.getCpuUsagePercent(),
       memory: this.getMemoryUsagePercent(),
