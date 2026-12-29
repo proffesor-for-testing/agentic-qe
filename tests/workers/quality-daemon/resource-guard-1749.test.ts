@@ -144,6 +144,13 @@ describe('QualityDaemon throttling (#1749)', () => {
     expect(d.getStatus()).toMatchObject({ throttled: true, throttledTicks: 3, throttleReason: 'load 1.00/cpu > 0.7', ciHealth: 100 });
   });
 
+  it('memory and CPU both constrained: memory wins, so the CI poll is skipped too', async () => {
+    const d = await runTicks(host(4, 16));
+    expect(d.ciMonitor.check).not.toHaveBeenCalled();
+    expect(d.coverageDelta.buildSnapshot).not.toHaveBeenCalled();
+    expect(d.getStatus().throttleReason).toMatch(/^memory /);
+  });
+
   it('not constrained: runs both the CI poll and the coverage check', async () => {
     const d = await runTicks(host(50));
     expect(d.ciMonitor.check).toHaveBeenCalled();
