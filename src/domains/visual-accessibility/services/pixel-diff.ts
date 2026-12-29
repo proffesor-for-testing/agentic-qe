@@ -160,6 +160,12 @@ function decode(engine: PixelDiffEngine, bytes: Buffer, label: string): DecodedP
   }
 }
 
+/** Width and height from a PNG's IHDR chunk, or null when the bytes do not start with one. */
+function pngHeaderSize(bytes: Buffer): { width: number; height: number } | null {
+  if (bytes.length < 24 || bytes.toString('latin1', 12, 16) !== 'IHDR') return null;
+  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
+}
+
 /** Is this output pixel one pixelmatch drew as a counted diff (red or blue)? */
 function isDiffPixel(out: Uint8Array, pos: number): boolean {
   return out[pos + 1] === 0 && out[pos + 3] === 255 &&
@@ -263,6 +269,14 @@ export async function diffPngImages(
   const engine = await loadPixelDiffEngine();
   if (!engine) {
     return notMeasured('no pixel-diff backend is available (optional packages pixelmatch and pngjs are not installed)', false);
+  }
+
+  // Check the declared size before decoding, so a huge image is never inflated.
+  for (const [label, bytes] of [['baseline', baseline], ['current', current]] as const) {
+    const size = pngHeaderSize(bytes);
+    if (size && size.width * size.height > MAX_DIFF_PIXELS) {
+      return notMeasured(`the ${label} image is ${size.width}x${size.height}, over the ${MAX_DIFF_PIXELS}-pixel diff limit`);
+    }
   }
 
   const a = decode(engine, baseline, 'Baseline');

@@ -9,13 +9,14 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  MAX_DIFF_PIXELS,
   diffPngImages,
   findChangedRegions,
 } from '../../../../src/domains/visual-accessibility/services/pixel-diff';
 import { compareCapturedImages } from '../../../../src/domains/visual-accessibility/services/visual-capture-evidence';
 import type { Screenshot } from '../../../../src/domains/visual-accessibility/interfaces';
 import { FilePath } from '../../../../src/shared/value-objects';
-import { pngChunk, rgbPng, tinyPng } from './image-fixtures';
+import { PNG_SIGNATURE, pngChunk, pngHeader, rgbPng, tinyPng } from './image-fixtures';
 
 type Rgb = [number, number, number];
 const BLACK: Rgb = [0, 0, 0];
@@ -92,6 +93,17 @@ describe('diffPngImages (#1710)', () => {
       engineAvailable: true,
       reason: expect.stringMatching(/10x10 .* 10x12; images of different sizes are not compared/),
     });
+  });
+
+  it('does not decode or measure images over the pixel limit', async () => {
+    // Only the IHDR is read: a 5000x5000 header is rejected before any pixel is inflated.
+    const huge = Buffer.concat([PNG_SIGNATURE, pngChunk('IHDR', pngHeader(5000, 5000))]);
+    expect(5000 * 5000).toBeGreaterThan(MAX_DIFF_PIXELS);
+
+    const result = await diffPngImages(rgbPng(2, 2), huge);
+
+    expect(result.measured).toBe(false);
+    if (!result.measured) expect(result.reason).toMatch(/current image is 5000x5000, over the 16777216-pixel diff limit/);
   });
 
   it('does not measure a PNG that does not decode', async () => {
