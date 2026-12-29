@@ -288,11 +288,13 @@ export class AgentBrowserCommandExecutor {
   /**
    * Take screenshot
    */
-  async screenshot(path?: string, fullPage?: boolean): Promise<CommandResult<string>> {
+  async screenshot(path?: string, fullPage?: boolean, selector?: string): Promise<CommandResult<string>> {
     const args: string[] = [];
-    if (path) args.push(path);
     if (fullPage) args.push('--full');
     if (!path) args.push('--json'); // Return base64 if no path
+    // #1710: `screenshot [selector] [path]`; positionals after `--` so neither is read as a flag
+    const positionals = [...(selector ? [selector] : []), ...(path ? [path] : [])];
+    if (positionals.length > 0) args.push('--', ...positionals);
     return this.execute<string>('screenshot', args);
   }
 

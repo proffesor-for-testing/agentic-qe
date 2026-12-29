@@ -27,6 +27,7 @@ import {
   Screenshot,
   CaptureOptions,
   AuditOptions,
+  VisualTestRunOptions,
 } from './interfaces.js';
 import {
   VisualAccessibilityCoordinator,
@@ -65,7 +66,7 @@ export interface VisualAccessibilityPluginConfig {
  */
 export interface VisualAccessibilityAPI {
   // Coordinator methods
-  runVisualTests(urls: string[], viewports: Viewport[]): Promise<Result<VisualTestReport, Error>>;
+  runVisualTests(urls: string[], viewports: Viewport[], options?: VisualTestRunOptions): Promise<Result<VisualTestReport, Error>>;
   runAccessibilityAudit(urls: string[], level: 'A' | 'AA' | 'AAA'): Promise<Result<AccessibilityAuditReport, Error>>;
   approveVisualChanges(diffIds: string[], reason: string): Promise<Result<void, Error>>;
   generateRemediationPlan(violations: AccessibilityViolation[]): Promise<Result<RemediationPlan, Error>>;
@@ -190,7 +191,8 @@ export class VisualAccessibilityPlugin extends BaseDomainPlugin {
         }
         return this.coordinator.runVisualTests(
           urls,
-          viewports || [{ width: 1920, height: 1080, deviceScaleFactor: 1, isMobile: false, hasTouch: false }]
+          viewports || [{ width: 1920, height: 1080, deviceScaleFactor: 1, isMobile: false, hasTouch: false }],
+          explicitVisualRun(payload) // #1710: a submitted visual task is an explicit run
         );
       }],
 
@@ -348,12 +350,13 @@ export class VisualAccessibilityPlugin extends BaseDomainPlugin {
 
   private async runVisualTests(
     urls: string[],
-    viewports: Viewport[]
+    viewports: Viewport[],
+    options?: VisualTestRunOptions
   ): Promise<Result<VisualTestReport, Error>> {
     this.ensureInitialized();
 
     try {
-      const result = await this.coordinator!.runVisualTests(urls, viewports);
+      const result = await this.coordinator!.runVisualTests(urls, viewports, options);
 
       if (result.success) {
         this.trackSuccessfulTest('visual', result.value.totalTests);
@@ -678,8 +681,8 @@ export class VisualAccessibilityPlugin extends BaseDomainPlugin {
           // Extract viewports from input, using defaults if not specified
           const viewports = this.extractViewports(input);
 
-          // Run visual tests
-          const result = await this.coordinator!.runVisualTests(urls, viewports);
+          // Run visual tests. #1710: a visual step in a workflow is an explicit run
+          const result = await this.coordinator!.runVisualTests(urls, viewports, explicitVisualRun(input));
 
           if (result.success) {
             return ok({
@@ -842,4 +845,26 @@ export function createVisualAccessibilityPlugin(
   llmRouter?: HybridRouter
 ): VisualAccessibilityPlugin {
   return new VisualAccessibilityPlugin(eventBus, memory, agentCoordinator, config, llmRouter);
+}
+
+/** A boolean, or "true"/"false" as pipeline YAML gives it; otherwise undefined. */
+function inputBoolean(raw: unknown): boolean | undefined {
+  if (typeof raw === 'boolean') return raw;
+  const text = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  return text === 'true' ? true : text === 'false' ? false : undefined;
+}
+
+/**
+ * #1710: options of an explicit visual run from a workflow step or task input.
+ * `launchBrowser: false` turns browser launch off; `fullPage: true` captures
+ * the whole page.
+ */
+export function explicitVisualRun(input: Record<string, unknown>): VisualTestRunOptions {
+  const launchBrowser = inputBoolean(input.launchBrowser);
+  const fullPage = inputBoolean(input.fullPage);
+  return {
+    explicit: true,
+    ...(launchBrowser !== undefined ? { launchBrowser } : {}),
+    ...(fullPage !== undefined ? { fullPage } : {}),
+  };
 }

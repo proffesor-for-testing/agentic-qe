@@ -37,9 +37,12 @@ describe('VisualAccessibilityPlugin', () => {
     memory = new MockMemoryBackend();
     agentCoordinator = new MockAgentCoordinator();
     plugin = new VisualAccessibilityPlugin(eventBus, memory, agentCoordinator);
+    // #1710: a run-visual-tests task is an explicit run and launches a browser by default; unit tests never do
+    vi.stubEnv('AQE_VISUAL_LAUNCH_BROWSER', 'false');
   });
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
     if (plugin.isReady()) {
       await plugin.dispose();
     }

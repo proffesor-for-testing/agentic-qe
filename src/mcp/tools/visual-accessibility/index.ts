@@ -17,8 +17,9 @@ import { auditUrlProblem } from '../../../domains/visual-accessibility/services/
 import { notRunEvidence, resolveAuditProfile, unreportedEvidence } from '../../../domains/visual-accessibility/services/audit-profile';
 import { buildAuditOutcome } from '../../../domains/visual-accessibility/services/audit-outcome';
 import type {
-  AuditOutcome, AuditRuleProfile, AuditScanEvidence,
+  AuditOutcome, AuditRuleProfile, AuditScanEvidence, ScreenshotMetadata,
 } from '../../../domains/visual-accessibility/interfaces';
+import type { VisualCaptureRun } from '../../../domains/visual-accessibility/services/visual-capture-session';
 import { isCallerInputError, toErrorMessage } from '../../../shared/error-utils.js';
 import { imageEvidenceReason } from '../../../domains/visual-accessibility/services/visual-capture-evidence.js';
 import type { VisualDiffEvidence } from '../../../domains/visual-accessibility/interfaces.js';
@@ -31,10 +32,13 @@ export interface VisualCompareParams {
   urls: string[];
   viewports?: Viewport[];
   baselineDir?: string;
+  /** #1710: acceptable changed pixels in percent, 0-100 (the diffPercentage scale). */
   threshold?: number;
   fullPage?: boolean;
   hideSelectors?: string[];
   waitForSelector?: string;
+  /** #1710: launch an agent-browser session to capture (default true; AQE_VISUAL_LAUNCH_BROWSER=false turns it off) */
+  launchBrowser?: boolean;
   [key: string]: unknown;
 }
 
@@ -69,6 +73,14 @@ export interface VisualComparison {
   regions?: DiffRegion[];
   /** #1710: engine, version and settings that measured the diff. */
   evidence?: VisualDiffEvidence;
+  /** #1710: evidence of the captured image: which backend took it and its real size. */
+  capture?: CaptureEvidence;
+}
+
+export interface CaptureEvidence {
+  backend: string;
+  imageWidth?: number;
+  imageHeight?: number;
 }
 
 export interface DiffRegion {
@@ -234,8 +246,12 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
       baselineDir = '.visual-baselines',
       threshold = 0.1,
       fullPage = true,
+      waitForSelector,
+      launchBrowser,
     } = params;
 
+    // #1710: an explicit visual run; one browser session for all captures, always closed
+    let captureRun: VisualCaptureRun | undefined;
     try {
       this.emitStream(context, {
         status: 'capturing',
@@ -250,6 +266,7 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
       this.markAsRealData();
 
       const service = await this.getService(context);
+      captureRun = await service.openCaptureRun({ explicit: true, launchBrowser });
       const comparisons: VisualComparison[] = [];
       const newBaselines: string[] = [];
 
@@ -270,9 +287,10 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
           };
 
           // Capture screenshot using real service
-          const captureResult = await service.captureScreenshot(url, {
+          const captureResult = await captureRun.captureScreenshot(url, {
             viewport: domainViewport,
             fullPage,
+            ...(waitForSelector ? { waitForSelector } : {}),
           });
 
           // #1681: only a screenshot image that exists is evidence. A failed
@@ -297,6 +315,7 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
           }
 
           const screenshot = captureResult.value;
+          const capture = captureEvidence(screenshot.metadata);
 
           // Check for existing baseline
           const existingBaseline = await service.getBaseline(url, domainViewport);
@@ -326,6 +345,7 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
               diffPercentage: 0,
               diffPixels: 0,
               screenshotPath: screenshot.path.value,
+              ...(capture ? { capture } : {}),
             });
           } else {
             // Compare against baseline using real service
@@ -368,6 +388,7 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
                 significance: r.significance,
               })),
               evidence: diff.evidence,
+              ...(capture ? { capture } : {}),
             });
           }
         }
@@ -406,8 +427,16 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
         success: false,
         error: `Visual comparison failed: ${toErrorMessage(error)}`,
       };
+    } finally {
+      await captureRun?.close();
     }
   }
+}
+
+/** #1710: which backend captured an image and the size read from the file. */
+function captureEvidence(metadata: ScreenshotMetadata): CaptureEvidence | undefined {
+  if (!metadata.captureBackend) return undefined;
+  return { backend: metadata.captureBackend, imageWidth: metadata.imageWidth, imageHeight: metadata.imageHeight };
 }
 
 // ============================================================================
@@ -739,9 +768,10 @@ const VISUAL_COMPARE_SCHEMA: MCPToolSchema = {
     },
     threshold: {
       type: 'number',
-      description: 'Acceptable diff percentage (0-1)',
+      // #1710: same scale as diffPercentage: percent of changed pixels, 0-100 (0.1 = 0.1%)
+      description: 'Acceptable share of changed pixels, in percent (0-100; 0.1 means 0.1%)',
       minimum: 0,
-      maximum: 1,
+      maximum: 100,
       default: 0.1,
     },
     fullPage: {
@@ -757,6 +787,12 @@ const VISUAL_COMPARE_SCHEMA: MCPToolSchema = {
     waitForSelector: {
       type: 'string',
       description: 'Wait for selector before capture',
+    },
+    launchBrowser: {
+      type: 'boolean',
+      description: 'Launch an agent-browser session to capture screenshots (npx may download agent-browser on first use). ' +
+        'false, or AQE_VISUAL_LAUNCH_BROWSER=false, captures nothing and reports not-measured.',
+      default: true,
     },
   },
   required: ['urls'],

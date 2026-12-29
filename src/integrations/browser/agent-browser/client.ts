@@ -588,10 +588,10 @@ export class AgentBrowserClient implements IAgentBrowserClient {
    * Capture a screenshot
    */
   async screenshot(
-    options?: { path?: string; fullPage?: boolean }
+    options?: { path?: string; fullPage?: boolean; selector?: string }
   ): Promise<Result<BrowserScreenshotResult, BrowserError>> {
     try {
-      const result = await this.executor.screenshot(options?.path, options?.fullPage);
+      const result = await this.executor.screenshot(options?.path, options?.fullPage, options?.selector);
 
       if (!result.success) {
         return err(new BrowserError(result.error ?? 'Screenshot failed', 'SCREENSHOT_FAILED', 'agent-browser'));
