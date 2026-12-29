@@ -32,6 +32,7 @@ export interface VisualCompareParams {
   urls: string[];
   viewports?: Viewport[];
   baselineDir?: string;
+  /** #1710: acceptable changed pixels in percent, 0-100 (the diffPercentage scale). */
   threshold?: number;
   fullPage?: boolean;
   hideSelectors?: string[];
@@ -767,9 +768,10 @@ const VISUAL_COMPARE_SCHEMA: MCPToolSchema = {
     },
     threshold: {
       type: 'number',
-      description: 'Acceptable diff percentage (0-1)',
+      // #1710: same scale as diffPercentage: percent of changed pixels, 0-100 (0.1 = 0.1%)
+      description: 'Acceptable share of changed pixels, in percent (0-100; 0.1 means 0.1%)',
       minimum: 0,
-      maximum: 1,
+      maximum: 100,
       default: 0.1,
     },
     fullPage: {

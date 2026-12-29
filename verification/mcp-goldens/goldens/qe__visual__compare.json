@@ -42,7 +42,7 @@
         },
         "threshold": {
           "type": "number",
-          "description": "Acceptable diff percentage (0-1)",
+          "description": "Acceptable share of changed pixels, in percent (0-100; 0.1 means 0.1%)",
           "default": 0.1
         },
         "fullPage": {

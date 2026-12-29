@@ -790,6 +790,39 @@ describe('VisualCompareTool', () => {
     expect(service.close).toHaveBeenCalledTimes(1);
   });
 
+  it.each([[-0.5], [100.5], [Number.NaN]])('rejects threshold %s outside 0-100 at the boundary (#1710)', async (threshold) => {
+    const service = fakeService('unused.png');
+
+    const result = await tool.invoke({ urls: ['https://example.com'], threshold });
+
+    expect(result.success).toBe(false);
+    expect(service.openCaptureRun).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [1, 'passed'],
+    [0.1, 'failed'],
+    [50, 'passed'],
+  ])('compares threshold %s (percent) with diffPercentage on the same 0-100 scale (#1710)', async (threshold, status) => {
+    const dir = mkdtempSync(join(tmpdir(), 'aqe-1710-thr-'));
+    const shot = join(dir, 'shot.png');
+    writeFileSync(shot, tinyPng());
+    try {
+      const service = fakeService(shot);
+      service.getBaseline.mockResolvedValue({ id: 'b1', path: { value: shot } });
+      service.compare.mockResolvedValue({ success: true, value: {
+        baselineId: 'b1', comparisonId: 's1', diffPercentage: 0.5, diffPixels: 5, regions: [], status: 'changed',
+      } });
+
+      const result = await tool.invoke({ urls: ['https://example.com'], threshold });
+
+      expect(result.success).toBe(true);
+      expect(result.data?.comparisons[0]).toMatchObject({ status, diffPercentage: 0.5 });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('closes the capture run when a capture throws (#1710)', async () => {
     const service = fakeService('unused.png');
     service.captureScreenshot.mockRejectedValue(new Error('browser crashed'));
