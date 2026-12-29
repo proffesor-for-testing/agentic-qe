@@ -753,7 +753,7 @@ export class VisualRegressionService implements IVisualRegressionService {
       }
 
       // #1696: no deterministic stand-in; only real images are compared
-      const local = await compareCapturedImages(baseline, current);
+      const local = await compareCapturedImages(baseline, current, { diffThresholdPercent: effectiveThreshold });
       if (local.success) await this.storeDiff(local.value);
       return local;
     } catch (error) {

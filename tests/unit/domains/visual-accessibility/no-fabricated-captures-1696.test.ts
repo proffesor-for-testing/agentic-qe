@@ -22,7 +22,7 @@ import {
   resetTestContext,
   type CoordinatorTestContext,
 } from '../coordinator-test-utils';
-import { tinyPng } from './image-fixtures';
+import { rgbPng, tinyPng } from './image-fixtures';
 
 const desktop: Viewport = { width: 1280, height: 720, deviceScaleFactor: 1, isMobile: false, hasTouch: false };
 const mobile: Viewport = { width: 375, height: 667, deviceScaleFactor: 2, isMobile: true, hasTouch: true };
@@ -175,8 +175,8 @@ describe('#1696 visual coordinator workflows report no fabricated captures', () 
       expect(result.success && result.value.results[0].diff?.status).toBe('identical');
     });
 
-    it('reports a recapture with different bytes as not measured, not a regression', async () => {
-      captureWritesImage((_url, call) => tinyPng(call, 0, 0));
+    it('reports a recapture of a different size as not measured, not a regression (#1710)', async () => {
+      captureWritesImage((_url, call) => rgbPng(call, 1));
       await coordinator.runVisualTests(['https://example.com/'], [desktop]);
 
       const result = await coordinator.runVisualTests(['https://example.com/'], [desktop]);
@@ -186,7 +186,7 @@ describe('#1696 visual coordinator workflows report no fabricated captures', () 
       expect(result.value.failed).toBe(0);
       expect(result.value.notMeasured).toBe(1);
       expect(result.value.results[0].status).toBe('not-measured');
-      expect(result.value.results[0].notMeasuredReason).toMatch(/no pixel-diff backend/);
+      expect(result.value.results[0].notMeasuredReason).toMatch(/images of different sizes are not compared/);
     });
 
     it('reports a partial run when only some captures produced images', async () => {
@@ -247,7 +247,7 @@ describe('#1696 visual coordinator workflows report no fabricated captures', () 
     });
 
     it('returns the compare error instead of a pass when the diff cannot be measured', async () => {
-      captureWritesImage((_url, call) => tinyPng(call, 0, 0));
+      captureWritesImage((_url, call) => rgbPng(call, 1));
       await tester().captureScreenshot('https://example.com/', { viewport: desktop });
       await tester().captureScreenshot('https://example.com/', { viewport: desktop });
 

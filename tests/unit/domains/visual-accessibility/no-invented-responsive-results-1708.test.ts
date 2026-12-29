@@ -31,7 +31,7 @@ import {
   createMockTaskRequest,
   createMockCallback,
 } from '../plugin-test-utils';
-import { tinyPng } from './image-fixtures';
+import { rgbPng, tinyJpeg, tinyPng } from './image-fixtures';
 
 const mobile: Viewport = { width: 375, height: 667, deviceScaleFactor: 2, isMobile: true, hasTouch: true };
 const desktop: Viewport = { width: 1920, height: 1080, deviceScaleFactor: 1, isMobile: false, hasTouch: false };
@@ -252,7 +252,7 @@ describe('#1708 Vibium compare and fallback', () => {
     vi.restoreAllMocks();
   });
 
-  const compare = (a: string, b: string) => new VibiumClientImpl({}).compareScreenshots(a, b);
+  const compare = (a: string, b: string, threshold?: number) => new VibiumClientImpl({}).compareScreenshots(a, b, threshold);
 
   it('byte-identical valid images match at 0%', async () => {
     const result = await compare(write('a.png', tinyPng(1, 2, 3)), write('b.png', tinyPng(1, 2, 3)));
@@ -262,13 +262,34 @@ describe('#1708 Vibium compare and fallback', () => {
     expect(result.value).toMatchObject({ matches: true, differencePercent: 0, diffRegions: [] });
   });
 
-  it('differing valid images are not measured, never differencePercent 100', async () => {
-    const result = await compare(write('a.png', tinyPng(0, 0, 0)), write('b.png', tinyPng(255, 255, 255)));
+  it('#1710: differing PNGs are measured pixel by pixel, not reported as 100%', async () => {
+    const changed = (x: number, y: number): [number, number, number] => (x < 2 && y < 2 ? [255, 255, 255] : [0, 0, 0]);
+    const result = await compare(write('a.png', rgbPng(10, 10)), write('b.png', rgbPng(10, 10, changed)), 0.01);
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.value).toMatchObject({
+      matches: false,
+      differencePercent: 4,
+      diffRegions: [{ x: 0, y: 0, width: 2, height: 2 }],
+    });
+  });
+
+  it('#1710: valid images of different sizes are not measured, never differencePercent 100', async () => {
+    const result = await compare(write('a.png', rgbPng(10, 10)), write('b.png', rgbPng(10, 11)));
 
     expect(result.success).toBe(false);
     if (result.success) return;
     expect(result.error.code).toBe('VISUAL_DIFF_NOT_MEASURED');
-    expect(result.error.message).toMatch(/differ, but no pixel-diff backend/);
+    expect(result.error.message).toMatch(/images of different sizes are not compared/);
+  });
+
+  it('#1710: differing JPEGs are not measured (pixel diff is PNG only)', async () => {
+    const result = await compare(write('a.jpg', tinyJpeg(1)), write('b.jpg', tinyJpeg(2)));
+
+    expect(result.success).toBe(false);
+    if (result.success) return;
+    expect(result.error.message).toMatch(/only PNG images are diffed/);
   });
 
   it('identical non-image files are not a match', async () => {
@@ -286,7 +307,7 @@ describe('#1708 Vibium compare and fallback', () => {
     expect(result.success).toBe(false);
   });
 
-  it('VisualTesterService.compareWithBrowser does not turn a byte difference into a 100% failed diff', async () => {
+  it('VisualTesterService.compareWithBrowser does not turn an unmeasurable difference into a 100% failed diff', async () => {
     const memory = new MockMemoryBackend();
     const service = new VisualTesterService({ memory });
     const vibium = {
@@ -301,7 +322,7 @@ describe('#1708 Vibium compare and fallback', () => {
     const baseline = shot('base', write('base.png', tinyPng(0, 0, 0)));
     await memory.set('visual-accessibility:screenshot:base', baseline, { namespace: 'visual-accessibility' });
 
-    const result = await service.compareWithBrowser(shot('cur', write('cur.png', tinyPng(9, 9, 9))), 'base');
+    const result = await service.compareWithBrowser(shot('cur', write('cur.png', rgbPng(2, 1))), 'base');
 
     expect(result.success).toBe(false);
     if (result.success) return;

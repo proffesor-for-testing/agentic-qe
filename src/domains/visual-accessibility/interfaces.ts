@@ -51,6 +51,26 @@ export interface VisualDiff {
   readonly diffImagePath?: FilePath;
   readonly regions: DiffRegion[];
   readonly status: DiffStatus;
+  /** #1710: what measured this diff (engine, version, settings). */
+  readonly evidence?: VisualDiffEvidence;
+}
+
+/** #1710: how a visual diff was measured. */
+export interface VisualDiffEvidence {
+  /** 'pixelmatch' for a pixel diff; 'byte-compare' when identical bytes were matched without decoding. */
+  readonly engine: 'pixelmatch' | 'byte-compare';
+  readonly engineVersion?: string;
+  readonly decoder?: 'pngjs';
+  readonly decoderVersion?: string;
+  /** pixelmatch colour threshold (0-1). */
+  readonly threshold?: number;
+  /** True when anti-aliased pixels were counted as differences. */
+  readonly includeAA?: boolean;
+  readonly width?: number;
+  readonly height?: number;
+  readonly totalPixels?: number;
+  /** True when more changed regions were found than are listed. */
+  readonly regionsTruncated?: boolean;
 }
 
 export interface DiffRegion {

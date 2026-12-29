@@ -240,6 +240,8 @@
     "@ruvector/gnn-linux-x64-musl": "npm:@ruvector/gnn-linux-x64-gnu@0.1.25",
     "@ruvector/tiny-dancer-linux-arm64-gnu": "^0.1.17",
     "hnswlib-node": "^3.0.0",
+    "pixelmatch": "^8.0.0",
+    "pngjs": "^7.0.0",
     "rvlite": "^0.2.4"
   },
   "resolutions": {

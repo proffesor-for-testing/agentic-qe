@@ -58,3 +58,30 @@ export function tinyJpeg(quant = 1): Buffer {
     0xff, 0xd9,
   ]);
 }
+
+/**
+ * #1710: a complete width x height RGB PNG; `paint(x, y)` gives each pixel's
+ * colour (default: black). Decodable by pngjs, so pixel diffs can be measured.
+ */
+export function rgbPng(
+  width: number,
+  height: number,
+  paint: (x: number, y: number) => [number, number, number] = () => [0, 0, 0]
+): Buffer {
+  const raw = Buffer.alloc((width * 3 + 1) * height);
+  for (let y = 0; y < height; y++) {
+    const row = y * (width * 3 + 1); // filter byte 0 (none) leads each row
+    for (let x = 0; x < width; x++) {
+      const [r, g, b] = paint(x, y);
+      raw[row + 1 + x * 3] = r;
+      raw[row + 2 + x * 3] = g;
+      raw[row + 3 + x * 3] = b;
+    }
+  }
+  return Buffer.concat([
+    PNG_SIGNATURE,
+    pngChunk('IHDR', pngHeader(width, height)),
+    pngChunk('IDAT', deflateSync(raw)),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ]);
+}

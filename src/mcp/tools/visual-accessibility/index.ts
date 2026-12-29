@@ -21,6 +21,7 @@ import type {
 } from '../../../domains/visual-accessibility/interfaces';
 import { isCallerInputError, toErrorMessage } from '../../../shared/error-utils.js';
 import { imageEvidenceReason } from '../../../domains/visual-accessibility/services/visual-capture-evidence.js';
+import type { VisualDiffEvidence } from '../../../domains/visual-accessibility/interfaces.js';
 
 // ============================================================================
 // Visual Compare Types
@@ -66,6 +67,8 @@ export interface VisualComparison {
   diffImagePath?: string;
   baselinePath?: string;
   regions?: DiffRegion[];
+  /** #1710: engine, version and settings that measured the diff. */
+  evidence?: VisualDiffEvidence;
 }
 
 export interface DiffRegion {
@@ -364,6 +367,7 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
                 changeType: r.changeType,
                 significance: r.significance,
               })),
+              evidence: diff.evidence,
             });
           }
         }

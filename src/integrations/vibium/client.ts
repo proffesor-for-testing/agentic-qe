@@ -46,6 +46,7 @@ import {
 import { toError } from '../../shared/error-utils.js';
 import { toJsLiteral } from '../../shared/security/js-literal.js';
 import { validateImageBytes } from '../../domains/visual-accessibility/services/image-artifact-validation.js';
+import { diffPngImages } from '../../domains/visual-accessibility/services/pixel-diff.js';
 import {
   isBrowserModeEnabled,
   isScreenshotCaptureEnabled,
@@ -707,17 +708,19 @@ export class VibiumClientImpl implements VibiumClient {
   }
 
   /**
-   * Compare two screenshot files byte for byte.
+   * Compare two screenshot files.
    *
-   * #1708: there is no pixel-diff backend here. Two valid PNG/JPEG files with
-   * identical bytes match (0%). Invalid images, or images whose bytes differ,
-   * return VibiumComparisonNotMeasuredError; any byte difference used to be
-   * reported as `differencePercent: 100`, a size of change nobody measured.
+   * #1708/#1710: two valid PNG/JPEG files with identical bytes match (0%).
+   * Differing PNGs are diffed pixel by pixel when the optional pixelmatch/
+   * pngjs packages are installed; `threshold` is the fraction (0-1) of changed
+   * pixels that still matches. Invalid images, JPEGs that differ, images of
+   * different sizes, or differing bytes with no pixel-diff backend return
+   * VibiumComparisonNotMeasuredError, never a guessed percentage.
    */
   async compareScreenshots(
     baseline: string,
     current: string,
-    _threshold: number = 0.01
+    threshold: number = 0.01
   ): Promise<Result<VisualComparisonResult, VibiumError>> {
     let baselineBuffer: Buffer;
     let currentBuffer: Buffer;
@@ -729,34 +732,42 @@ export class VibiumClientImpl implements VibiumClient {
       return { success: false, error: vibiumError };
     }
 
+    const notMeasured = (message: string): Result<VisualComparisonResult, VibiumError> =>
+      ({ success: false, error: new VibiumComparisonNotMeasuredError(`Visual diff not measured: ${message}`) });
+    const formats: string[] = [];
     for (const [label, path, bytes] of [
       ['Baseline', baseline, baselineBuffer],
       ['Current', current, currentBuffer],
     ] as const) {
       const image = validateImageBytes(bytes);
-      if (!image.valid) {
-        return {
-          success: false,
-          error: new VibiumComparisonNotMeasuredError(
-            `Visual diff not measured: ${label} image ${path} is not a valid image: ${image.reason}`
-          ),
-        };
-      }
+      if (!image.valid) return notMeasured(`${label} image ${path} is not a valid image: ${image.reason}`);
+      formats.push(image.format);
     }
 
-    if (!baselineBuffer.equals(currentBuffer)) {
+    if (baselineBuffer.equals(currentBuffer)) {
       return {
-        success: false,
-        error: new VibiumComparisonNotMeasuredError(
-          `Visual diff not measured: ${baseline} and ${current} differ, ` +
-          'but no pixel-diff backend is available to measure how much.'
-        ),
+        success: true,
+        value: { matches: true, differencePercent: 0, diffRegions: [], comparedAt: new Date() },
       };
     }
-
+    const differ = `${baseline} and ${current} differ`;
+    if (formats.some((f) => f !== 'png')) {
+      return notMeasured(`${differ}, but only PNG images are diffed pixel by pixel.`);
+    }
+    const pixel = await diffPngImages(baselineBuffer, currentBuffer);
+    if (!pixel.measured) {
+      return notMeasured(pixel.engineAvailable
+        ? `${differ}, and the pixel diff could not measure them: ${pixel.reason}.`
+        : `${differ}, but no pixel-diff backend is available to measure how much.`);
+    }
     return {
       success: true,
-      value: { matches: true, differencePercent: 0, diffRegions: [], comparedAt: new Date() },
+      value: {
+        matches: pixel.diffPercentage <= threshold * 100,
+        differencePercent: pixel.diffPercentage,
+        diffRegions: pixel.regions.map(({ x, y, width, height }) => ({ x, y, width, height })),
+        comparedAt: new Date(),
+      },
     };
   }
 

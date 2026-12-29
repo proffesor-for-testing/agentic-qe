@@ -8,7 +8,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { tinyPng } from './image-fixtures';
+import { rgbPng, tinyPng } from './image-fixtures';
 import { ok, err } from '../../../../src/shared/types/index.js';
 import { FilePath } from '../../../../src/shared/value-objects/index.js';
 import type { MemoryBackend } from '../../../../src/kernel/interfaces.js';
@@ -446,6 +446,36 @@ describe('viewport-capture', () => {
         expect(result.value.threshold).toBe(0.05);
         expect(result.value.matches).toBe(true);
         expect(result.value.differencePercent).toBe(0);
+      }
+    });
+
+    it('should report the measured pixel difference, not a match, for PNGs that differ (#1710)', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'aqe-vc-1710-'));
+      const shot = (id: string, bytes: Buffer): Screenshot => {
+        const path = join(dir, `${id}.png`);
+        writeFileSync(path, bytes);
+        return {
+          id,
+          url: 'https://example.com',
+          viewport: { width: 10, height: 10, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
+          timestamp: new Date(),
+          path: FilePath.create(path),
+          metadata: { browser: 'chromium', os: 'linux', fullPage: false, loadTime: 1000 },
+        };
+      };
+      (mockMemory.get as ReturnType<typeof vi.fn>)
+        .mockResolvedValueOnce(shot('screenshot-1', rgbPng(10, 10)))
+        .mockResolvedValueOnce(shot('screenshot-2', rgbPng(10, 10, (x, y) => (x < 5 && y < 4 ? [255, 255, 255] : [0, 0, 0]))));
+
+      const service = createViewportCaptureService(mockMemory, mockVibiumClient, { preferAgentBrowser: false });
+      const result = await service.compareScreenshots('screenshot-1', 'screenshot-2', 0.05);
+      rmSync(dir, { recursive: true, force: true });
+
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.value.differencePercent).toBe(20);
+        expect(result.value.similarity).toBeCloseTo(0.8);
+        expect(result.value.matches).toBe(false);
       }
     });
   });
