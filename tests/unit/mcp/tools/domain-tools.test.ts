@@ -790,20 +790,26 @@ describe('VisualCompareTool', () => {
     expect(service.close).toHaveBeenCalledTimes(1);
   });
 
-  it.each([[-0.5], [100.5], [Number.NaN]])('rejects threshold %s outside 0-100 at the boundary (#1710)', async (threshold) => {
+  it.each([[-0.5], [100.5], [Number.NaN], [Number.POSITIVE_INFINITY], ['5']])('rejects threshold %s (outside 0-100 or not a number) at the boundary (#1710)', async (threshold) => {
     const service = fakeService('unused.png');
 
     const result = await tool.invoke({ urls: ['https://example.com'], threshold });
 
     expect(result.success).toBe(false);
+    expect(result.error).toMatch(/^Validation failed: .*threshold/);
     expect(service.openCaptureRun).not.toHaveBeenCalled();
   });
 
   it.each([
-    [1, 'passed'],
-    [0.1, 'failed'],
-    [50, 'passed'],
-  ])('compares threshold %s (percent) with diffPercentage on the same 0-100 scale (#1710)', async (threshold, status) => {
+    [1, 0.5, 'passed'],
+    [0.1, 0.5, 'failed'],
+    [50, 0.5, 'passed'],
+    [0.5, 0.5, 'passed'], // exactly at the threshold
+    [0.5, 0.49, 'passed'], // just under
+    [0.5, 0.51, 'failed'], // just over
+    [5, 4.99, 'passed'], // 5 means 5%, not 0.05%
+    [5, 5.01, 'failed'],
+  ])('compares threshold %s (percent) with diffPercentage %s on the same 0-100 scale (#1710)', async (threshold, diffPercentage, status) => {
     const dir = mkdtempSync(join(tmpdir(), 'aqe-1710-thr-'));
     const shot = join(dir, 'shot.png');
     writeFileSync(shot, tinyPng());
@@ -811,13 +817,13 @@ describe('VisualCompareTool', () => {
       const service = fakeService(shot);
       service.getBaseline.mockResolvedValue({ id: 'b1', path: { value: shot } });
       service.compare.mockResolvedValue({ success: true, value: {
-        baselineId: 'b1', comparisonId: 's1', diffPercentage: 0.5, diffPixels: 5, regions: [], status: 'changed',
+        baselineId: 'b1', comparisonId: 's1', diffPercentage, diffPixels: 5, regions: [], status: 'changed',
       } });
 
       const result = await tool.invoke({ urls: ['https://example.com'], threshold });
 
       expect(result.success).toBe(true);
-      expect(result.data?.comparisons[0]).toMatchObject({ status, diffPercentage: 0.5 });
+      expect(result.data?.comparisons[0]).toMatchObject({ status, diffPercentage });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
