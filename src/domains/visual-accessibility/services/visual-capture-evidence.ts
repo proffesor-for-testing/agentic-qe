@@ -15,7 +15,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ok, err, type Result } from '../../../shared/types/index.js';
-import type { Screenshot, VisualDiff } from '../interfaces.js';
+import type { DiffRegion, DiffStatus, Screenshot, VisualDiff } from '../interfaces.js';
+import { FilePath } from '../../../shared/value-objects/index.js';
+import { diffPngImages } from './pixel-diff.js';
 import { MAX_IMAGE_BYTES, validateImageBytes, type ValidImage } from './image-artifact-validation.js';
 
 /** A screenshot was requested but no image was taken. */
@@ -115,15 +117,53 @@ export function visualReportStatus(
   return 'not-measured';
 }
 
+/** #1710: options for {@link compareCapturedImages}. */
+export interface CompareCapturedImagesOptions {
+  /** Changed-pixel percentage (0-100) still 'acceptable'. Default 0.1. */
+  readonly diffThresholdPercent?: number;
+  /** pixelmatch colour threshold (0-1). Default 0.1. */
+  readonly pixelThreshold?: number;
+  /** Count anti-aliased pixels as differences. Default false (anti-alias detection on). */
+  readonly includeAA?: boolean;
+  /** When set, write the diff image (PNG) into this directory and report its path. */
+  readonly diffImageDir?: string;
+}
+
+/** #1710: status of a measured diff; mirrors the browser-comparison mapping. */
+export function diffStatusFor(diffPixels: number, diffPercentage: number, thresholdPercent: number): DiffStatus {
+  if (diffPixels === 0) return 'identical';
+  if (diffPercentage <= thresholdPercent) return 'acceptable';
+  if (diffPercentage <= 5) return 'changed';
+  return 'failed';
+}
+
+function significanceFor(regionPixels: number, totalPixels: number): DiffRegion['significance'] {
+  const share = (regionPixels / totalPixels) * 100;
+  return share > 1 ? 'high' : share > 0.1 ? 'medium' : 'low';
+}
+
+async function writeDiffImage(dir: string, image: Buffer): Promise<FilePath> {
+  await mkdir(dir, { recursive: true });
+  const file = join(dir, `diff-${randomUUID()}.png`);
+  const partial = `${file}.partial`;
+  await writeFile(partial, image);
+  await rename(partial, file);
+  return FilePath.create(file);
+}
+
 /**
- * #1696/#1713: compare two captured images on disk. Both files are read once
- * and validated as PNG/JPEG; byte-identical valid images are 'identical'. A
- * missing, unreadable or invalid image, or differing bytes, are not measured,
- * never a guessed percentage, pixel count or region.
+ * #1696/#1713/#1710: compare two captured images on disk. Both files are read
+ * once and validated as PNG/JPEG; byte-identical valid images are 'identical'.
+ * When the optional pixelmatch/pngjs packages are installed, differing PNGs
+ * are diffed pixel by pixel: changed pixels, percentage and regions are
+ * measured. A missing, unreadable or invalid image, images of different
+ * sizes, JPEGs that differ, or differing bytes with no pixel-diff backend are
+ * not measured, never a guessed percentage, pixel count or region.
  */
 export async function compareCapturedImages(
   baseline: Screenshot,
-  comparison: Screenshot
+  comparison: Screenshot,
+  options: CompareCapturedImagesOptions = {}
 ): Promise<Result<VisualDiff, Error>> {
   const [a, b] = await Promise.all([
     readImageEvidence(baseline.path?.value, `Baseline ${baseline.id}`),
@@ -145,13 +185,52 @@ export async function compareCapturedImages(
       diffPixels: 0,
       regions: [],
       status: 'identical',
+      evidence: { engine: 'byte-compare' },
     });
   }
 
-  return err(new VisualDiffNotMeasuredError(
-    `Visual diff not measured: ${baseline.path.value} and ${comparison.path.value} differ, ` +
-    'but no pixel-diff backend is available to measure how much.'
-  ));
+  const differ = `Visual diff not measured: ${baseline.path.value} and ${comparison.path.value} differ`;
+  if (a.image.format !== 'png' || b.image.format !== 'png') {
+    return err(new VisualDiffNotMeasuredError(
+      `${differ}, but only PNG images are diffed pixel by pixel (got ${a.image.format} and ${b.image.format}).`
+    ));
+  }
+
+  const pixel = await diffPngImages(a.bytes, b.bytes, {
+    threshold: options.pixelThreshold,
+    includeAA: options.includeAA,
+    includeDiffImage: options.diffImageDir !== undefined,
+  });
+  if (!pixel.measured) {
+    return err(new VisualDiffNotMeasuredError(
+      pixel.engineAvailable
+        ? `${differ}, and the pixel diff could not measure them: ${pixel.reason}.`
+        : `${differ}, but no pixel-diff backend is available to measure how much ` +
+          '(install the optional packages pixelmatch and pngjs).'
+    ));
+  }
+
+  const { evidence } = pixel;
+  const diffImagePath = pixel.diffImage && options.diffImageDir
+    ? await writeDiffImage(options.diffImageDir, pixel.diffImage)
+    : undefined;
+  return ok({
+    baselineId: baseline.id,
+    comparisonId: comparison.id,
+    diffPercentage: pixel.diffPercentage,
+    diffPixels: pixel.diffPixels,
+    ...(diffImagePath ? { diffImagePath } : {}),
+    regions: pixel.regions.map((r) => ({
+      x: r.x,
+      y: r.y,
+      width: r.width,
+      height: r.height,
+      changeType: 'modified' as const,
+      significance: significanceFor(r.diffPixels, evidence.totalPixels),
+    })),
+    status: diffStatusFor(pixel.diffPixels, pixel.diffPercentage, options.diffThresholdPercent ?? 0.1),
+    evidence: { ...evidence, regionsTruncated: pixel.regionsTruncated },
+  });
 }
 
 const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/;

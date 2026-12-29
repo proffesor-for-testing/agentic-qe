@@ -12,7 +12,7 @@ import { InMemoryBackend } from '../../../../src/kernel/memory-backend';
 import { VisualRegressionService } from '../../../../src/domains/visual-accessibility/services/visual-regression';
 import type { Screenshot, VisualDiff } from '../../../../src/domains/visual-accessibility/interfaces';
 import { FilePath } from '../../../../src/shared/value-objects';
-import { tinyJpeg, tinyPng } from './image-fixtures';
+import { rgbPng, tinyJpeg, tinyPng } from './image-fixtures';
 
 const NS = { namespace: 'visual-regression' };
 
@@ -59,9 +59,9 @@ describe('visual evidence persistence (#1713)', () => {
       expect(await storedDiff(a, b)).toMatchObject({ status: 'identical', diffPercentage: 0, diffPixels: 0 });
     });
 
-    it('persists nothing for valid images that differ (no pixel backend)', async () => {
-      const a = shot('a', tinyPng(1, 1, 1));
-      const b = shot('b', tinyPng(2, 2, 2));
+    it('persists nothing for valid images that cannot be measured (#1710: different sizes)', async () => {
+      const a = shot('a', rgbPng(3, 3));
+      const b = shot('b', rgbPng(3, 4));
 
       const result = await service.compareScreenshots(a, b);
 

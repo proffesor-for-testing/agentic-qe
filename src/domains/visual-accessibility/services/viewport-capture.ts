@@ -780,17 +780,20 @@ export class ViewportCaptureService implements IViewportCaptureService {
 
       const comparisonThreshold = threshold ?? this.config.comparisonThreshold;
 
-      // #1696: compare the images, not metadata. Only byte-identical images are
-      // measured; a missing image or differing bytes are not measured.
+      // #1696/#1710: compare the images, not metadata. Byte-identical images,
+      // or PNGs measured by the optional pixel diff, are measured; a missing
+      // image or an unmeasurable difference is not measured.
       const diff = await compareCapturedImages(screenshot1, screenshot2);
       if (!diff.success) return err(diff.error);
+      const differencePercent = diff.value.diffPercentage;
 
       const result: ScreenshotComparisonResult = {
         screenshot1Id,
         screenshot2Id,
-        similarity: 1,
-        differencePercent: 0,
-        matches: true,
+        similarity: 1 - differencePercent / 100,
+        differencePercent,
+        // comparisonThreshold is a fraction (0-1) of changed pixels.
+        matches: differencePercent <= comparisonThreshold * 100,
         threshold: comparisonThreshold,
         comparedAt: new Date(),
       };

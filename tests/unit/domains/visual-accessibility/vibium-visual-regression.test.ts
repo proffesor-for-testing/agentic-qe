@@ -6,7 +6,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tinyPng } from './image-fixtures';
+import { rgbPng, tinyPng } from './image-fixtures';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ok, err } from '../../../../src/shared/types/index.js';
@@ -92,10 +92,10 @@ describe('visual-regression', () => {
   beforeEach(() => { imageDir = mkdtempSync(join(tmpdir(), 'aqe-vr-1696-')); });
   afterEach(() => { rmSync(imageDir, { recursive: true, force: true }); });
 
-  function shotOnDisk(id: string, bytes: string | null, url = 'https://example.com'): Screenshot {
+  function shotOnDisk(id: string, bytes: string | Buffer | null, url = 'https://example.com'): Screenshot {
     const path = join(imageDir, `${id}.png`);
     // #1713: each label is a distinct valid PNG; equal labels give equal bytes
-    if (bytes !== null) writeFileSync(path, pngFor(bytes));
+    if (bytes !== null) writeFileSync(path, typeof bytes === 'string' ? pngFor(bytes) : bytes);
     return {
       id, url,
       viewport: { width: 1280, height: 720, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
@@ -179,12 +179,12 @@ describe('visual-regression', () => {
       }
     });
 
-    it('should not measure a capture whose bytes differ from the baseline (no pixel-diff backend)', async () => {
+    it('should not measure a capture whose size differs from the baseline (#1710: never 100%)', async () => {
       (mockMemory.get as ReturnType<typeof vi.fn>)
         .mockResolvedValueOnce(baselineMetadata())
         .mockResolvedValueOnce(shotOnDisk('screenshot-baseline', 'old'));
       const service = createVisualRegressionService(mockMemory, null, undefined, { useBrowserCapture: false });
-      stubCapture(service, shotOnDisk('current', 'new'));
+      stubCapture(service, shotOnDisk('current', rgbPng(2, 1)));
 
       const result = await service.runTest('https://example.com');
 
@@ -504,15 +504,36 @@ describe('visual-regression', () => {
       }
     });
 
-    it('should not invent a diff percentage or regions for images that differ (#1696)', async () => {
+    it('should not invent a diff percentage or regions for images it cannot measure (#1696, #1710)', async () => {
       const service = createVisualRegressionService(mockMemory, mockVibiumClient, undefined, { useBrowserCapture: false });
       const result = await service.compareScreenshots(
         shotOnDisk('screenshot-1', 'old'),
-        shotOnDisk('screenshot-2', 'new', 'https://different.com')
+        shotOnDisk('screenshot-2', rgbPng(2, 1), 'https://different.com')
       );
 
       expect(result.success).toBe(false);
-      if (!result.success) expect(result.error.message).toMatch(/no pixel-diff backend/);
+      if (!result.success) expect(result.error.message).toMatch(/images of different sizes are not compared/);
+    });
+
+    it('should measure a pixel diff with regions for PNGs that differ (#1710)', async () => {
+      const service = createVisualRegressionService(mockMemory, mockVibiumClient, undefined, { useBrowserCapture: false });
+      const changed = (x: number, y: number): [number, number, number] =>
+        x >= 2 && x < 5 && y >= 1 && y < 3 ? [255, 255, 255] : [0, 0, 0];
+      const result = await service.compareScreenshots(
+        shotOnDisk('screenshot-1', rgbPng(10, 10)),
+        shotOnDisk('screenshot-2', rgbPng(10, 10, changed))
+      );
+
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.value.diffPixels).toBe(6);
+        expect(result.value.diffPercentage).toBe(6);
+        expect(result.value.status).toBe('failed');
+        expect(result.value.regions).toEqual([
+          { x: 2, y: 1, width: 3, height: 2, changeType: 'modified', significance: 'high' },
+        ]);
+        expect(result.value.evidence?.engine).toBe('pixelmatch');
+      }
     });
 
     it('should not measure images that do not exist', async () => {
@@ -530,7 +551,7 @@ describe('visual-regression', () => {
         useBrowserCapture: true,
       });
 
-      const result = await service.compareScreenshots(shotOnDisk('s1', 'a'), shotOnDisk('s2', 'b'));
+      const result = await service.compareScreenshots(shotOnDisk('s1', 'a'), shotOnDisk('s2', rgbPng(2, 1)));
 
       expect(result.success).toBe(true);
       expect(mockVibiumClient.compareScreenshots).toHaveBeenCalled();
@@ -546,7 +567,7 @@ describe('visual-regression', () => {
         useBrowserCapture: true,
       });
 
-      const result = await service.compareScreenshots(shotOnDisk('s1', 'a'), shotOnDisk('s2', 'b'));
+      const result = await service.compareScreenshots(shotOnDisk('s1', 'a'), shotOnDisk('s2', rgbPng(2, 1)));
 
       expect(result.success).toBe(false);
     });

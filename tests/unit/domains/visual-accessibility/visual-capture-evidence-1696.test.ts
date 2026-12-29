@@ -20,7 +20,7 @@ import {
 } from '../../../../src/domains/visual-accessibility/services/visual-capture-evidence';
 import type { Screenshot } from '../../../../src/domains/visual-accessibility/interfaces';
 import { FilePath } from '../../../../src/shared/value-objects';
-import { tinyJpeg, tinyPng } from './image-fixtures';
+import { rgbPng, tinyJpeg, tinyPng } from './image-fixtures';
 
 describe('visual capture evidence (#1696, #1713)', () => {
   let dir: string;
@@ -96,13 +96,16 @@ describe('visual capture evidence (#1696, #1713)', () => {
       expect(result.success && result.value).toMatchObject({ status: 'identical', diffPercentage: 0, diffPixels: 0, regions: [] });
     });
 
-    it('does not put a number on valid images that differ', async () => {
-      const result = await compareCapturedImages(onDisk('a.png', tinyPng(1, 2, 3)), onDisk('b.png', tinyPng(9, 9, 9)));
+    it.each([
+      ['PNGs of different sizes', rgbPng(4, 4), rgbPng(4, 5), /images of different sizes are not compared/],
+      ['JPEGs that differ', tinyJpeg(1), tinyJpeg(2), /only PNG images are diffed/],
+    ])('does not put a number on %s (#1710)', async (_name, first, second, reason) => {
+      const result = await compareCapturedImages(onDisk('a.img', first), onDisk('b.img', second));
 
       expect(result.success).toBe(false);
       if (!result.success) {
         expect(result.error).toBeInstanceOf(VisualDiffNotMeasuredError);
-        expect(result.error.message).toMatch(/no pixel-diff backend/);
+        expect(result.error.message).toMatch(reason);
       }
     });
 

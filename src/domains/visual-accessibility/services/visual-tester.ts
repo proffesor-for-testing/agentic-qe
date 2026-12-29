@@ -28,6 +28,7 @@ import { getClaudeModelForTier } from '../../../shared/llm/model-registry.js';
 import {
   ScreenshotNotCapturedError,
   compareCapturedImages,
+  type CompareCapturedImagesOptions,
   imageEvidenceReason,
 } from './visual-capture-evidence.js';
 
@@ -191,9 +192,10 @@ export class VisualTesterService implements IVisualTestingService {
    * Compare screenshot against baseline.
    *
    * #1696: only real images are compared. Both image files must exist. Files
-   * with identical bytes are 'identical'; anything else is not measured, since
-   * there is no pixel-diff backend to say how much changed. The old metadata
-   * diff (URL similarity, timestamps, hash noise) is gone.
+   * with identical bytes are 'identical'. #1710: differing PNGs are diffed
+   * pixel by pixel when the optional pixelmatch/pngjs packages are installed;
+   * otherwise they are not measured. The old metadata diff (URL similarity,
+   * timestamps, hash noise) is gone.
    */
   async compare(
     screenshot: Screenshot,
@@ -205,12 +207,17 @@ export class VisualTesterService implements IVisualTestingService {
         return err(new Error(`Baseline not found: ${baselineId}`));
       }
 
-      const diffResult = await compareCapturedImages(baseline, screenshot);
+      const diffResult = await compareCapturedImages(baseline, screenshot, this.pixelDiffOptions());
       if (diffResult.success) await this.storeDiffResult(diffResult.value);
       return diffResult;
     } catch (error) {
       return err(toError(error));
     }
+  }
+
+  /** #1710: pixel-diff settings from this service's config. */
+  private pixelDiffOptions(thresholdPercent: number = this.config.diffThreshold): CompareCapturedImagesOptions {
+    return { diffThresholdPercent: thresholdPercent, includeAA: !this.config.antialiasDetection };
   }
 
   /**
@@ -269,7 +276,7 @@ export class VisualTesterService implements IVisualTestingService {
         logger.warn(`Browser comparison failed: ${browserResult.error.message}`);
       }
 
-      const diffResult = await compareCapturedImages(baseline, screenshot);
+      const diffResult = await compareCapturedImages(baseline, screenshot, this.pixelDiffOptions(effectiveThreshold));
       if (diffResult.success) await this.storeDiffResult(diffResult.value);
       return diffResult;
     } catch (error) {

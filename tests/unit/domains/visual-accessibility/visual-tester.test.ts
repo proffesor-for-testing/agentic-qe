@@ -10,7 +10,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { tinyPng } from './image-fixtures';
+import { rgbPng, tinyPng } from './image-fixtures';
 import { VisualTesterService, VisualTesterConfig } from '../../../../src/domains/visual-accessibility/services/visual-tester';
 import { FilePath } from '../../../../src/shared/value-objects';
 import { MemoryBackend, StoreOptions, VectorSearchResult } from '../../../../src/kernel/interfaces';
@@ -88,10 +88,10 @@ describe('VisualTesterService', () => {
   };
 
   /** A screenshot record whose image is (or is not) on disk. */
-  function screenshot(id: string, bytes: string | null, viewport: Viewport = defaultViewport): Screenshot {
+  function screenshot(id: string, bytes: string | Buffer | null, viewport: Viewport = defaultViewport): Screenshot {
     const path = join(imageDir, `${id}.png`);
     // #1713: each label is a distinct valid PNG; equal labels give equal bytes
-    if (bytes !== null) writeFileSync(path, pngFor(bytes));
+    if (bytes !== null) writeFileSync(path, typeof bytes === 'string' ? pngFor(bytes) : bytes);
     return {
       id,
       url: 'https://example.com',
@@ -230,17 +230,46 @@ describe('VisualTesterService', () => {
       expect(mockMemory.getAll().has('visual-accessibility:diff:base_current')).toBe(true);
     });
 
-    it('should not measure images that differ (no pixel-diff backend), and store no diff', async () => {
-      await service.setBaseline(screenshot('base', 'old-bytes'));
+    it('should not measure images of different sizes (#1710: never 100%), and store no diff', async () => {
+      await service.setBaseline(screenshot('base', rgbPng(4, 4)));
 
-      const result = await service.compare(screenshot('current', 'new-bytes'), 'base');
+      const result = await service.compare(screenshot('current', rgbPng(4, 3)), 'base');
 
       expect(result.success).toBe(false);
       if (!result.success) {
         expect(result.error.name).toBe('VisualDiffNotMeasuredError');
-        expect(result.error.message).toMatch(/no pixel-diff backend/);
+        expect(result.error.message).toMatch(/images of different sizes are not compared/);
       }
       expect(mockMemory.getAll().has('visual-accessibility:diff:base_current')).toBe(false);
+    });
+
+    it('should measure differing PNGs pixel by pixel and store the diff (#1710)', async () => {
+      const oneDot = (x: number, y: number): [number, number, number] => (x === 9 && y === 9 ? [255, 255, 255] : [0, 0, 0]);
+      await service.setBaseline(screenshot('base', rgbPng(10, 10)));
+
+      const result = await service.compare(screenshot('current', rgbPng(10, 10, oneDot)), 'base');
+
+      expect(result.success).toBe(true);
+      if (result.success) {
+        // 1 of 100 pixels: over the default 0.1% threshold, under 5%
+        expect(result.value).toMatchObject({ diffPixels: 1, diffPercentage: 1, status: 'changed' });
+        expect(result.value.regions).toEqual([
+          { x: 9, y: 9, width: 1, height: 1, changeType: 'modified', significance: 'medium' },
+        ]);
+        expect(result.value.evidence).toMatchObject({ engine: 'pixelmatch', threshold: 0.1, includeAA: false });
+      }
+      expect(mockMemory.getAll().has('visual-accessibility:diff:base_current')).toBe(true);
+    });
+
+    it('should use the configured diff threshold for the status (#1710)', async () => {
+      const lenient = new VisualTesterService({ memory: mockMemory }, { diffThreshold: 2, antialiasDetection: false });
+      const oneDot = (x: number, y: number): [number, number, number] => (x === 0 && y === 0 ? [255, 255, 255] : [0, 0, 0]);
+      await lenient.setBaseline(screenshot('base', rgbPng(10, 10)));
+
+      const result = await lenient.compare(screenshot('current', rgbPng(10, 10, oneDot)), 'base');
+
+      expect(result.success && result.value.status).toBe('acceptable');
+      expect(result.success && result.value.evidence?.includeAA).toBe(true);
     });
 
     it('should not measure when the screenshot image does not exist', async () => {
@@ -296,10 +325,10 @@ describe('VisualTesterService', () => {
   });
 
   describe('compareWithBrowser (#1696: no deterministic fallback)', () => {
-    it('should not invent a diff when no browser is available and images differ', async () => {
+    it('should not invent a diff when no browser is available and images cannot be measured', async () => {
       await service.setBaseline(screenshot('base', 'old'));
 
-      const result = await service.compareWithBrowser(screenshot('current', 'new'), 'base');
+      const result = await service.compareWithBrowser(screenshot('current', rgbPng(2, 1)), 'base');
 
       expect(result.success).toBe(false);
     });
@@ -311,7 +340,7 @@ describe('VisualTesterService', () => {
       } as never);
       await service.setBaseline(screenshot('base', 'old'));
 
-      const result = await service.compareWithBrowser(screenshot('current', 'new'), 'base');
+      const result = await service.compareWithBrowser(screenshot('current', rgbPng(2, 1)), 'base');
 
       expect(result.success).toBe(false);
     });
