@@ -15,6 +15,9 @@ export default defineConfig({
       // Each test process (via forks pool) gets its own DB in the OS temp dir.
       // This prevents test runs from inflating .agentic-qe/memory.db.
       AQE_PROJECT_ROOT: path.join(os.tmpdir(), `aqe-vitest-${process.pid}`),
+      // #1710: explicit visual runs launch agent-browser by default; tests never
+      // do unless they pass launchBrowser: true or inject a mocked client.
+      AQE_VISUAL_LAUNCH_BROWSER: 'false',
     },
     reporters: ['default', 'junit'],
     outputFile: {
