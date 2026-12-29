@@ -119,4 +119,15 @@ describe('agent_metrics scope (#1748)', () => {
     expect(i.data!.fleet).toMatchObject({ totalAgents: 2, activeAgents: 1, idleAgents: 0 });
     expect(i.data!.fleet!.completedAgents + i.data!.fleet!.failedAgents).toBe(1);
   });
+
+  it('drops a finished task from taskStats once the Queen cleans it up (retention window)', async () => {
+    const submit = await handleTaskSubmit({ type: 'generate-tests', payload: {} });
+    const queen = getFleetState().queen!;
+    const worker = queen.getTaskStatus(submit.data!.taskId)!.assignedAgents[0];
+    expect((await handleAgentMetrics({ agentId: worker })).data!.taskStats!.failed).toBe(1);
+
+    expect(queen.cleanupCompletedTasks(-1)).toBeGreaterThanOrEqual(1);
+
+    expect((await handleAgentMetrics({ agentId: worker })).data!.taskStats).toMatchObject({ completed: 0, failed: 0 });
+  });
 });
