@@ -31,19 +31,19 @@ describe('MetricsCollector', () => {
 
   describe('resource stats', () => {
     it('should return CPU usage as a percentage', () => {
-      const stats = MetricsCollector.getResourceStats();
+      const stats = MetricsCollector.getProcessResourceStats();
       expect(stats.cpu).toBeGreaterThanOrEqual(0);
       expect(stats.cpu).toBeLessThanOrEqual(100);
     });
 
     it('should return memory usage as a percentage', () => {
-      const stats = MetricsCollector.getResourceStats();
+      const stats = MetricsCollector.getProcessResourceStats();
       expect(stats.memory).toBeGreaterThanOrEqual(0);
       expect(stats.memory).toBeLessThanOrEqual(100);
     });
 
     it('should return numeric values for CPU and memory', () => {
-      const stats = MetricsCollector.getResourceStats();
+      const stats = MetricsCollector.getProcessResourceStats();
       expect(typeof stats.cpu).toBe('number');
       expect(typeof stats.memory).toBe('number');
       expect(Number.isNaN(stats.cpu)).toBe(false);

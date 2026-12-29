@@ -187,8 +187,16 @@ interface AgentMetrics {
     failed: number;
     averageDuration: number;
   };
-  resourceStats?: {
+  /**
+   * #1695: CPU and memory of the MCP server process that hosts every agent.
+   * Agents run in-process, so no per-agent figure is measured; these numbers
+   * are the same host process for every agent and are labelled as such.
+   */
+  processResourceStats?: {
+    scope: 'mcp-server-process';
+    /** Server process CPU percent over the last sample interval. */
     cpu: number;
+    /** Server process V8 heap used as a percent of heap total. */
     memory: number;
   };
 }
@@ -243,12 +251,13 @@ export async function handleAgentMetrics(
       };
     }
 
-    // Add resource stats if requested (using real metrics)
+    // #1695: resource figures are the server process's, never the agent's.
     if (!params.metric || params.metric === 'all' || params.metric === 'cpu' || params.metric === 'memory') {
-      const resourceStats = MetricsCollector.getResourceStats(params.agentId);
-      result.resourceStats = {
-        cpu: resourceStats.cpu,
-        memory: resourceStats.memory,
+      const processStats = MetricsCollector.getProcessResourceStats();
+      result.processResourceStats = {
+        scope: 'mcp-server-process',
+        cpu: processStats.cpu,
+        memory: processStats.memory,
       };
     }
 

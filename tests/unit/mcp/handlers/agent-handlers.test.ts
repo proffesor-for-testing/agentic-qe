@@ -292,27 +292,52 @@ describe('Agent Handlers', () => {
       expect(result.data!.taskStats).toBeDefined();
     });
 
-    it('should include resource stats when metric is all', async () => {
+    it('should include process resource stats when metric is all', async () => {
       const result = await handleAgentMetrics({ agentId: await spawnedAgentId(), metric: 'all' });
 
       expect(result.success).toBe(true);
-      expect(result.data!.resourceStats).toBeDefined();
-      expect(result.data!.resourceStats!.cpu).toBeGreaterThanOrEqual(0);
-      expect(result.data!.resourceStats!.memory).toBeGreaterThanOrEqual(0);
+      expect(result.data!.processResourceStats).toBeDefined();
+      expect(result.data!.processResourceStats!.cpu).toBeGreaterThanOrEqual(0);
+      expect(result.data!.processResourceStats!.memory).toBeGreaterThanOrEqual(0);
     });
 
-    it('should include resource stats when metric is cpu', async () => {
+    // #1695: host-process CPU/memory must not be reported as the agent's own.
+    it('labels resource figures as server-process scope, not per-agent', async () => {
+      const result = await handleAgentMetrics({ agentId: await spawnedAgentId() });
+
+      expect(result.success).toBe(true);
+      expect(result.data!.processResourceStats!.scope).toBe('mcp-server-process');
+      expect(result.data).not.toHaveProperty('resourceStats');
+    });
+
+    it('reports the same process scope for two different agents', async () => {
+      const a = await handleAgentMetrics({ agentId: await spawnedAgentId() });
+      const b = await handleAgentMetrics({ agentId: await spawnedAgentId() });
+
+      expect(a.data!.agentId).not.toBe(b.data!.agentId);
+      expect(a.data!.processResourceStats!.scope).toBe('mcp-server-process');
+      expect(b.data!.processResourceStats!.scope).toBe('mcp-server-process');
+    });
+
+    it('omits process resource stats when only task metrics are requested', async () => {
+      const result = await handleAgentMetrics({ agentId: await spawnedAgentId(), metric: 'tasks' });
+
+      expect(result.success).toBe(true);
+      expect(result.data!.processResourceStats).toBeUndefined();
+    });
+
+    it('should include process resource stats when metric is cpu', async () => {
       const result = await handleAgentMetrics({ agentId: await spawnedAgentId(), metric: 'cpu' });
 
       expect(result.success).toBe(true);
-      expect(result.data!.resourceStats).toBeDefined();
+      expect(result.data!.processResourceStats).toBeDefined();
     });
 
-    it('should include resource stats when metric is memory', async () => {
+    it('should include process resource stats when metric is memory', async () => {
       const result = await handleAgentMetrics({ agentId: await spawnedAgentId(), metric: 'memory' });
 
       expect(result.success).toBe(true);
-      expect(result.data!.resourceStats).toBeDefined();
+      expect(result.data!.processResourceStats).toBeDefined();
     });
 
     it('should echo the agentId of an existing agent', async () => {
@@ -328,7 +353,7 @@ describe('Agent Handlers', () => {
 
       expect(result.success).toBe(true);
       expect(result.data!.taskStats).toBeDefined();
-      expect(result.data!.resourceStats).toBeDefined();
+      expect(result.data!.processResourceStats).toBeDefined();
     });
   });
 
