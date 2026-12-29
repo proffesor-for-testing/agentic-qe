@@ -10,74 +10,23 @@
  * - Nightly consolidation (dream cycle)
  * - Notification delivery
  *
- * Resource-aware: throttles when CPU > 70% or memory > 80%.
+ * Resource-aware: throttles when load/CPU > 0.7 or memory > 80% used (resource-guard.ts).
  */
 
-import { cpus, freemem, totalmem, loadavg } from 'os';
 import type { WorkerMemory } from '../interfaces';
+import { LoggerFactory } from '../../logging/index.js';
+import { checkResources, type ResourceProbe } from './resource-guard';
+import { DEFAULT_CONFIG, type QualityDaemonConfig, type QualityDaemonStatus } from './daemon-config';
 import { PriorityQueue } from './priority-queue';
 import type { DaemonTaskPayload, QueueItem } from './priority-queue';
-import { GitWatcher, type GitWatcherOptions } from './git-watcher';
-import { CoverageDeltaAnalyzer, type CoverageDeltaOptions } from './coverage-delta';
-import { CIMonitor, MAX_CONSECUTIVE_FETCH_FAILURES, type CIMonitorOptions } from './ci-monitor';
-import { TestSuggester, type TestSuggesterOptions } from './test-suggester';
-import { NightlyConsolidation, type NightlyConsolidationOptions, type DaemonStats } from './nightly-consolidation';
-import { NotificationService, type NotificationServiceOptions } from './notification-service';
+import { GitWatcher } from './git-watcher';
+import { CoverageDeltaAnalyzer } from './coverage-delta';
+import { CIMonitor, MAX_CONSECUTIVE_FETCH_FAILURES } from './ci-monitor';
+import { TestSuggester } from './test-suggester';
+import { NightlyConsolidation, type DaemonStats } from './nightly-consolidation';
+import { NotificationService } from './notification-service';
 
-export interface QualityDaemonConfig {
-  /** Tick interval in ms (default: 30s) */
-  tickIntervalMs?: number;
-  /** CI poll interval in ms (default: 5 min) */
-  ciPollIntervalMs?: number;
-  /** Coverage check interval in ms (default: 2 min) */
-  coverageCheckIntervalMs?: number;
-  /** CPU usage threshold to throttle (0-1, default: 0.7) */
-  cpuThreshold?: number;
-  /** Memory usage threshold to throttle (0-1, default: 0.8) */
-  memoryThreshold?: number;
-  /** Git watcher options */
-  git?: GitWatcherOptions;
-  /** Coverage delta options */
-  coverage?: CoverageDeltaOptions;
-  /** CI monitor options */
-  ci?: CIMonitorOptions;
-  /** Test suggester options */
-  suggestions?: TestSuggesterOptions;
-  /** Nightly consolidation options */
-  nightly?: NightlyConsolidationOptions;
-  /** Notification service options */
-  notifications?: NotificationServiceOptions;
-}
-
-const DEFAULT_CONFIG: Required<Pick<QualityDaemonConfig, 'tickIntervalMs' | 'ciPollIntervalMs' | 'coverageCheckIntervalMs' | 'cpuThreshold' | 'memoryThreshold'>> = {
-  tickIntervalMs: 30_000,
-  ciPollIntervalMs: 5 * 60_000,
-  coverageCheckIntervalMs: 2 * 60_000,
-  cpuThreshold: 0.7,
-  memoryThreshold: 0.8,
-};
-
-export interface QualityDaemonStatus {
-  readonly running: boolean;
-  readonly uptimeSeconds: number;
-  readonly tickCount: number;
-  readonly queueDepth: { now: number; next: number; later: number };
-  readonly lastTickAt: number | undefined;
-  readonly throttled: boolean;
-  readonly commitsAnalyzed: number;
-  readonly suggestionsGenerated: number;
-  readonly notificationsSent: number;
-  /** 0-100, or null when CI health is unknown (not checked yet, gh unavailable, no runs). */
-  readonly ciHealth: number | null;
-  /** Why `ciHealth` is null; undefined when it is a measured score. */
-  readonly ciHealthReason: string | undefined;
-  /** 0-100, or null when coverage health is unknown (not measured yet, no metric collected). */
-  readonly coverageHealth: number | null;
-  /** Why `coverageHealth` is null; undefined when it is a measured score. */
-  readonly coverageHealthReason: string | undefined;
-  readonly lastCICheck: number | undefined;
-  readonly lastCoverageCheck: number | undefined;
-}
+export type { QualityDaemonConfig, QualityDaemonStatus } from './daemon-config';
 
 export class QualityDaemon {
   // Subsystems
@@ -96,6 +45,10 @@ export class QualityDaemon {
   private _tickCount = 0;
   private _lastTickAt: number | undefined;
   private _throttled = false;
+  private _throttleReason: string | undefined;
+  private _throttledTicks = 0;
+  private readonly resourceProbe: ResourceProbe | undefined;
+  private readonly logger = LoggerFactory.create('quality-daemon');
   private _commitsAnalyzed = 0;
   private _suggestionsGenerated = 0;
   private _ciHealth: number | null = null;
@@ -118,6 +71,7 @@ export class QualityDaemon {
       cpuThreshold: config?.cpuThreshold ?? DEFAULT_CONFIG.cpuThreshold,
       memoryThreshold: config?.memoryThreshold ?? DEFAULT_CONFIG.memoryThreshold,
     };
+    this.resourceProbe = config?.resourceProbe;
 
     this.queue = new PriorityQueue();
     this.gitWatcher = new GitWatcher(this.queue, config?.git);
@@ -191,6 +145,8 @@ export class QualityDaemon {
       queueDepth: this.queue.depths,
       lastTickAt: this._lastTickAt,
       throttled: this._throttled,
+      throttleReason: this._throttleReason,
+      throttledTicks: this._throttledTicks,
       commitsAnalyzed: this._commitsAnalyzed,
       suggestionsGenerated: this._suggestionsGenerated,
       notificationsSent: this.notificationService.sentCount,
@@ -220,11 +176,18 @@ export class QualityDaemon {
     this._tickCount++;
     this._lastTickAt = Date.now();
 
-    // Resource check
-    this._throttled = this.isResourceConstrained();
+    // Resource check (#1749: skips are observable via status + debug log)
+    const resources = checkResources(this.config, this.resourceProbe);
+    [this._throttled, this._throttleReason] = [resources.constrained, resources.reason];
     if (this._throttled) {
-      // Only process 'now' items when throttled
+      this._throttledTicks++;
+      // #1749: the CI poll is one `gh` call, so CPU load alone does not skip
+      // it; memory pressure still does. Coverage and queue work stay throttled.
+      const ciRuns = resources.kind === 'cpu';
+      this.logger.debug(`Throttled: ${ciRuns ? 'coverage and queue work' : 'periodic checks'} skipped`,
+        { reason: resources.reason, ticks: this._throttledTicks });
       await this.processNowItems(this._memory);
+      if (ciRuns) await this.runCICheck(this._memory, Date.now());
       this.scheduleTick();
       return;
     }
@@ -233,7 +196,9 @@ export class QualityDaemon {
     await this.processQueue(this._memory);
 
     // Periodic checks
-    await this.runPeriodicChecks(this._memory);
+    const now = Date.now();
+    await this.runCICheck(this._memory, now);
+    await this.runCoverageCheck(this._memory, now);
 
     // Nightly consolidation
     this.nightlyConsolidation.scheduleIfDue();
@@ -372,10 +337,7 @@ export class QualityDaemon {
     }
   }
 
-  private async runPeriodicChecks(memory: WorkerMemory): Promise<void> {
-    const now = Date.now();
-
-    // CI check
+  private async runCICheck(memory: WorkerMemory, now: number): Promise<void> {
     if (
       !this._lastCICheck ||
       now - this._lastCICheck >= this.config.ciPollIntervalMs
@@ -436,7 +398,9 @@ export class QualityDaemon {
         // CI check failed, keep going
       }
     }
+  }
 
+  private async runCoverageCheck(memory: WorkerMemory, now: number): Promise<void> {
     // Coverage health check — read-only metrics update.
     // Full analysis is triggered by git commits; periodic check only updates
     // the health score from the latest snapshot without re-running analyze()
@@ -467,23 +431,6 @@ export class QualityDaemon {
         // Coverage check failed, keep going
       }
     }
-  }
-
-  // ============================================================================
-  // Resource Awareness
-  // ============================================================================
-
-  private isResourceConstrained(): boolean {
-    // Memory check
-    const memUsage = 1 - freemem() / totalmem();
-    if (memUsage > this.config.memoryThreshold) return true;
-
-    // CPU check (rough heuristic via load average)
-    const cpuCount = cpus().length;
-    const load = cpuCount > 0 ? loadavg()[0] / cpuCount : 0;
-    if (load > this.config.cpuThreshold) return true;
-
-    return false;
   }
 }
 
