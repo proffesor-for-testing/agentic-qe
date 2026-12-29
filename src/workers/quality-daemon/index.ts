@@ -381,7 +381,7 @@ export class QualityDaemon {
       now - this._lastCICheck >= this.config.ciPollIntervalMs
     ) {
       try {
-        const report = await this.ciMonitor.check();
+        const report = await this.ciMonitor.check(memory);
         // #1610: an unknown score stays null with its reason; it never falls
         // back to 100 or to the previous measurement.
         this._ciHealth = report.healthScore;
