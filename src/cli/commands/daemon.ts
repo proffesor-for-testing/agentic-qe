@@ -169,7 +169,8 @@ Examples:
       console.log(`  Running:     ${s.running ? chalk.green('yes') : chalk.red('no')}`);
       console.log(`  Uptime:      ${formatUptime(s.uptimeSeconds)}`);
       console.log(`  Ticks:       ${s.tickCount}`);
-      console.log(`  Throttled:   ${s.throttled ? chalk.yellow('yes') : chalk.green('no')}`);
+      console.log(`  Throttled:   ${s.throttled ? chalk.yellow(`yes (${s.throttleReason})`) : chalk.green('no')}`);
+      console.log(`  Skipped:     ${s.throttledTicks} ticks (periodic checks skipped while throttled)`);
 
       console.log(chalk.bold('\n  Queue Depth'));
       console.log(`    Now:       ${s.queueDepth.now}`);

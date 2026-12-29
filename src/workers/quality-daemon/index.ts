@@ -10,11 +10,12 @@
  * - Nightly consolidation (dream cycle)
  * - Notification delivery
  *
- * Resource-aware: throttles when CPU > 70% or memory > 80%.
+ * Resource-aware: throttles when load/CPU > 0.7 or memory > 80% used (resource-guard.ts).
  */
 
-import { cpus, freemem, totalmem, loadavg } from 'os';
 import type { WorkerMemory } from '../interfaces';
+import { LoggerFactory } from '../../logging/index.js';
+import { checkResources, type ResourceProbe } from './resource-guard';
 import { PriorityQueue } from './priority-queue';
 import type { DaemonTaskPayload, QueueItem } from './priority-queue';
 import { GitWatcher, type GitWatcherOptions } from './git-watcher';
@@ -47,6 +48,8 @@ export interface QualityDaemonConfig {
   nightly?: NightlyConsolidationOptions;
   /** Notification service options */
   notifications?: NotificationServiceOptions;
+  /** Host resource probe overrides (tests); defaults read /proc/meminfo and os. */
+  resourceProbe?: ResourceProbe;
 }
 
 const DEFAULT_CONFIG: Required<Pick<QualityDaemonConfig, 'tickIntervalMs' | 'ciPollIntervalMs' | 'coverageCheckIntervalMs' | 'cpuThreshold' | 'memoryThreshold'>> = {
@@ -64,6 +67,10 @@ export interface QualityDaemonStatus {
   readonly queueDepth: { now: number; next: number; later: number };
   readonly lastTickAt: number | undefined;
   readonly throttled: boolean;
+  /** Why the last tick was throttled (periodic checks skipped); undefined when not. */
+  readonly throttleReason: string | undefined;
+  /** Ticks whose periodic checks (CI poll, coverage) were skipped by throttling. */
+  readonly throttledTicks: number;
   readonly commitsAnalyzed: number;
   readonly suggestionsGenerated: number;
   readonly notificationsSent: number;
@@ -96,6 +103,10 @@ export class QualityDaemon {
   private _tickCount = 0;
   private _lastTickAt: number | undefined;
   private _throttled = false;
+  private _throttleReason: string | undefined;
+  private _throttledTicks = 0;
+  private readonly resourceProbe: ResourceProbe | undefined;
+  private readonly logger = LoggerFactory.create('quality-daemon');
   private _commitsAnalyzed = 0;
   private _suggestionsGenerated = 0;
   private _ciHealth: number | null = null;
@@ -118,6 +129,7 @@ export class QualityDaemon {
       cpuThreshold: config?.cpuThreshold ?? DEFAULT_CONFIG.cpuThreshold,
       memoryThreshold: config?.memoryThreshold ?? DEFAULT_CONFIG.memoryThreshold,
     };
+    this.resourceProbe = config?.resourceProbe;
 
     this.queue = new PriorityQueue();
     this.gitWatcher = new GitWatcher(this.queue, config?.git);
@@ -191,6 +203,8 @@ export class QualityDaemon {
       queueDepth: this.queue.depths,
       lastTickAt: this._lastTickAt,
       throttled: this._throttled,
+      throttleReason: this._throttleReason,
+      throttledTicks: this._throttledTicks,
       commitsAnalyzed: this._commitsAnalyzed,
       suggestionsGenerated: this._suggestionsGenerated,
       notificationsSent: this.notificationService.sentCount,
@@ -220,9 +234,12 @@ export class QualityDaemon {
     this._tickCount++;
     this._lastTickAt = Date.now();
 
-    // Resource check
-    this._throttled = this.isResourceConstrained();
+    // Resource check (#1749: skips are observable via status + debug log)
+    const resources = checkResources(this.config, this.resourceProbe);
+    [this._throttled, this._throttleReason] = [resources.constrained, resources.reason];
     if (this._throttled) {
+      this._throttledTicks++;
+      this.logger.debug('Throttled: periodic checks skipped', { reason: resources.reason, ticks: this._throttledTicks });
       // Only process 'now' items when throttled
       await this.processNowItems(this._memory);
       this.scheduleTick();
@@ -467,23 +484,6 @@ export class QualityDaemon {
         // Coverage check failed, keep going
       }
     }
-  }
-
-  // ============================================================================
-  // Resource Awareness
-  // ============================================================================
-
-  private isResourceConstrained(): boolean {
-    // Memory check
-    const memUsage = 1 - freemem() / totalmem();
-    if (memUsage > this.config.memoryThreshold) return true;
-
-    // CPU check (rough heuristic via load average)
-    const cpuCount = cpus().length;
-    const load = cpuCount > 0 ? loadavg()[0] / cpuCount : 0;
-    if (load > this.config.cpuThreshold) return true;
-
-    return false;
   }
 }
 
