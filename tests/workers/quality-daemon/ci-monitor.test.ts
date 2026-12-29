@@ -122,13 +122,23 @@ describe('CIMonitor', () => {
   // ---------------------------------------------------------------------------
 
   describe('state transitions (#1609)', () => {
-    it('first poll sets a baseline and raises no alert, even for a failing workflow', async () => {
+    it('first poll raises no alert for a passing workflow', async () => {
+      setupExecMock(runs('Deploy', ['success', 'failure']));
+
+      const report = await monitor.check();
+      expect(report.transitions).toEqual([]);
+      expect(queue.size).toBe(0);
+    });
+
+    it('first poll alerts once for a workflow that is already failing (#1623)', async () => {
       setupExecMock(runs('Deploy', ['failure', 'failure', 'failure']));
 
       const report = await monitor.check();
       expect(report.flakyWorkflows).toEqual(['Deploy']);
-      expect(report.transitions).toEqual([]);
-      expect(queue.size).toBe(0);
+      expect(report.transitions).toEqual([
+        expect.objectContaining({ workflowName: 'Deploy', kind: 'failing', runId: 1003 }),
+      ]);
+      expect(queue.size).toBe(1);
     });
 
     it('enqueues one "now" alert when a workflow goes from passing to failing', async () => {
@@ -184,7 +194,7 @@ describe('CIMonitor', () => {
 
     it('raises a recovery notice for a workflow that was failing at baseline', async () => {
       setupExecMock(runs('Tests', ['failure', 'failure', 'failure']));
-      await monitor.check(); // baseline: failing
+      await monitor.check(); // first poll: failing (alerts once)
 
       setupExecMock(runs('Tests', ['success', 'failure', 'failure', 'failure']));
       const report = await monitor.check();

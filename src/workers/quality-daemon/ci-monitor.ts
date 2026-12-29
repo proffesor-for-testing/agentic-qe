@@ -10,6 +10,12 @@
  * failing -> passing is reported as a recovery. A workflow that stays red
  * does not raise a new alert on every poll.
  *
+ * The state survives restarts (#1623): given the daemon's WorkerMemory, the
+ * monitor loads the saved state before its first scored poll and saves it
+ * after each change. A workflow seen failing with no known prior state
+ * (first start, or a new workflow) counts as a transition and alerts once;
+ * after a restart, a workflow saved as failing that is still red stays quiet.
+ *
  * A failed fetch is not a healthy repository (#1610): when `gh` is missing,
  * exits non-zero, times out or prints unparseable output, the report carries
  * an unknown (null) health score and the reason. After
@@ -20,6 +26,13 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import type { PriorityQueue, CIFailurePayload, QueueItem, DaemonTaskPayload } from './priority-queue';
 import { createSafeRecord, getOwn, setOwn } from '../../shared/utils/safe-record.js';
+import type { WorkerMemory } from '../interfaces';
+import {
+  loadWorkflowStates,
+  saveWorkflowStates,
+  serializeWorkflowStates,
+  type WorkflowState,
+} from './ci-state-store';
 
 const execFileAsync = promisify(execFile);
 
@@ -105,8 +118,6 @@ type FetchResult =
   | { readonly ok: true; readonly runs: WorkflowRun[] }
   | { readonly ok: false; readonly failure: CIFetchFailure };
 
-type WorkflowState = 'passing' | 'failing';
-
 /** Only these conclusions say whether a workflow passes; pending, cancelled and skipped runs do not. */
 const DECISIVE_CONCLUSIONS = new Set(['success', 'failure']);
 
@@ -124,6 +135,10 @@ export class CIMonitor {
   /** Last known state per workflow name (#1609). Kept across failed fetches. */
   private readonly lastState = new Map<string, WorkflowState>();
   private consecutiveFetchFailures = 0;
+  /** Saved state has been read (or the read failed and was given up on). */
+  private stateLoaded = false;
+  /** Serialized form last written to memory, to skip unchanged writes. */
+  private savedState: string | undefined;
 
   constructor(
     private readonly queue: PriorityQueue,
@@ -134,8 +149,11 @@ export class CIMonitor {
 
   /**
    * Poll GitHub Actions and produce a health report.
+   *
+   * @param memory - where the per-workflow state is saved across restarts
+   *   (#1623). Without it the state lives in this instance only.
    */
-  async check(): Promise<CIHealthReport> {
+  async check(memory?: WorkerMemory): Promise<CIHealthReport> {
     const fetched = await this.fetchRecentRuns();
 
     if (!fetched.ok) {
@@ -155,6 +173,9 @@ export class CIMonitor {
     }
 
     this.consecutiveFetchFailures = 0;
+    // If the saved state cannot be read, treat this poll as a silent baseline:
+    // alerting on every unknown workflow could repeat alerts already sent.
+    const alertOnUnknown = memory ? await this.restoreState(memory) : true;
     const grouped = this.groupByWorkflow(fetched.runs);
 
     const workflows: WorkflowStatus[] = [];
@@ -180,7 +201,7 @@ export class CIMonitor {
         flakyWorkflows.push(name);
       }
 
-      const transition = this.updateState(name, workflowRuns, consecutiveFailures);
+      const transition = this.updateState(name, workflowRuns, consecutiveFailures, alertOnUnknown);
       if (transition) {
         transitions.push(transition);
         // Enqueue a 'now' alert once, when the workflow starts failing.
@@ -200,6 +221,7 @@ export class CIMonitor {
     }
 
     const healthScore = this.calculateHealthScore(workflows);
+    if (memory) await this.persistState(memory);
 
     return {
       timestamp: Date.now(),
@@ -224,12 +246,15 @@ export class CIMonitor {
    *
    * - newest decisive run succeeded -> passing
    * - failure streak at or above the threshold -> failing
-   * - otherwise (a short failure streak) -> unchanged; passing on the baseline
+   * - otherwise (a short failure streak) -> unchanged; passing when unknown
+   *
+   * Unknown -> failing is a transition when `alertOnUnknown` is set (#1623).
    */
   private updateState(
     name: string,
     runs: WorkflowRun[],
-    consecutiveFailures: number
+    consecutiveFailures: number,
+    alertOnUnknown: boolean
   ): WorkflowTransition | undefined {
     const decisive = runs.filter((r) => DECISIVE_CONCLUSIONS.has(r.conclusion));
     const newest = decisive[0];
@@ -241,7 +266,8 @@ export class CIMonitor {
     next ??= previous ?? 'passing';
 
     this.lastState.set(name, next);
-    if (previous === undefined || previous === next || !newest) return undefined;
+    if (previous === next || !newest) return undefined;
+    if (previous === undefined && (next !== 'failing' || !alertOnUnknown)) return undefined;
 
     return {
       workflowName: name,
@@ -249,6 +275,35 @@ export class CIMonitor {
       runId: newest.databaseId,
       conclusion: newest.conclusion,
     };
+  }
+
+  /**
+   * Load the saved state once. Saved entries never overwrite state this
+   * instance already observed. Returns false when the read failed.
+   */
+  private async restoreState(memory: WorkerMemory): Promise<boolean> {
+    if (this.stateLoaded) return true;
+    this.stateLoaded = true;
+    const loaded = await loadWorkflowStates(memory);
+    if (!loaded.ok) {
+      console.warn(`[CIMonitor] Could not read saved CI state, using a silent baseline: ${loaded.error}`);
+      return false;
+    }
+    for (const [name, state] of loaded.states) {
+      if (!this.lastState.has(name)) this.lastState.set(name, state);
+    }
+    this.savedState = serializeWorkflowStates(loaded.states);
+    return true;
+  }
+
+  /** Save the state when it changed. A failed write is retried on the next poll. */
+  private async persistState(memory: WorkerMemory): Promise<void> {
+    if (serializeWorkflowStates(this.lastState) === this.savedState) return;
+    try {
+      this.savedState = await saveWorkflowStates(memory, this.lastState);
+    } catch (err) {
+      console.warn(`[CIMonitor] Could not save CI state: ${errorMessage(err)}`);
+    }
   }
 
   private async fetchRecentRuns(): Promise<FetchResult> {
