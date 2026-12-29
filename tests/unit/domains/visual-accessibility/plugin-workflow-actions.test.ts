@@ -65,10 +65,13 @@ describe('VisualAccessibilityPlugin Workflow Actions (Issue #206)', () => {
     mockMemory = createMockMemory();
     mockAgentCoordinator = createMockAgentCoordinator();
     mockOrchestrator = createMockWorkflowOrchestrator();
+    // #1710: a workflow visual step launches a browser by default; unit tests never do
+    vi.stubEnv('AQE_VISUAL_LAUNCH_BROWSER', 'false');
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
   });
 
   describe('registerWorkflowActions', () => {

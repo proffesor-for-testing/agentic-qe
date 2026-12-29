@@ -400,6 +400,14 @@ export interface IBrowserClient {
 export interface IAgentBrowserClient extends IBrowserClient {
   readonly tool: 'agent-browser';
 
+  /**
+   * Capture a screenshot. #1710: with `selector`, only the first element
+   * matching that CSS selector is captured (fullPage does not apply).
+   */
+  screenshot(
+    options?: { path?: string; fullPage?: boolean; selector?: string }
+  ): Promise<Result<BrowserScreenshotResult, BrowserError>>;
+
   // ========================================================================
   // Snapshots (agent-browser specific)
   // ========================================================================

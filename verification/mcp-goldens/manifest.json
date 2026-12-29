@@ -3059,7 +3059,8 @@
           "args": {
             "urls": [
               "http://127.0.0.1:9/"
-            ]
+            ],
+            "launchBrowser": false
           },
           "expect": {
             "outcome": "any",
@@ -3085,6 +3086,33 @@
           },
           "compare": "exact",
           "normalize": []
+        },
+        {
+          "name": "launch-on-unreachable-url",
+          "kind": "empty-project",
+          "args": {
+            "urls": [
+              "http://127.0.0.1:9/"
+            ]
+          },
+          "expect": {
+            "outcome": "any",
+            "assert": [
+              {
+                "path": "data.newBaselines",
+                "op": "length",
+                "value": 0,
+                "why": "#1710: the default explicit run may launch agent-browser, but no screenshot of an unreachable URL exists"
+              },
+              {
+                "path": "data.comparisons[0].status",
+                "op": "eq",
+                "value": "not-measured",
+                "why": "whether agent-browser is installed or not, nothing was captured"
+              }
+            ]
+          },
+          "compare": "outcome"
         },
         {
           "name": "bad-input",

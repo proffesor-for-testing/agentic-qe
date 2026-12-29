@@ -25,6 +25,8 @@ import type {
   VisualComparisonResult,
 } from '../../../integrations/vibium/types.js';
 import { getClaudeModelForTier } from '../../../shared/llm/model-registry.js';
+import type { IBrowserClient } from '../../../integrations/browser/types.js';
+import { explicitRunLaunchesBrowser, openVisualCaptureRun, type VisualCaptureRun } from './visual-capture-session.js';
 import {
   ScreenshotNotCapturedError,
   compareCapturedImages,
@@ -48,6 +50,10 @@ export interface VisualTesterConfig {
   llmModelTier: number;
   /** ADR-051: Max tokens for LLM responses */
   llmMaxTokens: number;
+  /** #1710: where captured screenshots are written (resolved against the working directory) */
+  screenshotDirectory: string;
+  /** #1710: explicit visual runs launch a browser unless this is false */
+  launchBrowser: boolean;
 }
 
 const DEFAULT_CONFIG: VisualTesterConfig = {
@@ -66,6 +72,8 @@ const DEFAULT_CONFIG: VisualTesterConfig = {
   enableLLMAnalysis: true, // On by default - opt-out (ADR-051)
   llmModelTier: 2, // Sonnet for balanced analysis
   llmMaxTokens: 2048,
+  screenshotDirectory: '.visual-tests/screenshots',
+  launchBrowser: true,
 };
 
 /**
@@ -74,6 +82,8 @@ const DEFAULT_CONFIG: VisualTesterConfig = {
 export interface VisualTesterDependencies {
   memory: MemoryBackend;
   llmRouter?: HybridRouter;
+  /** #1710: capture with this client instead of launching one per explicit run */
+  browserClient?: IBrowserClient;
 }
 
 /**
@@ -86,6 +96,7 @@ export class VisualTesterService implements IVisualTestingService {
   private readonly config: VisualTesterConfig;
   private readonly memory: MemoryBackend;
   private readonly llmRouter?: HybridRouter;
+  private readonly browserClient?: IBrowserClient;
   private vibiumClient: VibiumClient | null = null;
   private browserAvailable: boolean | null = null;
 
@@ -95,6 +106,7 @@ export class VisualTesterService implements IVisualTestingService {
   ) {
     this.memory = dependencies.memory;
     this.llmRouter = dependencies.llmRouter;
+    this.browserClient = dependencies.browserClient;
     this.config = { ...DEFAULT_CONFIG, ...config };
   }
 
@@ -155,37 +167,38 @@ export class VisualTesterService implements IVisualTestingService {
   }
 
   /**
-   * Capture screenshot of URL.
-   *
-   * #1696: this service has no browser capture backend. It used to build a
-   * file path, estimate a load time and store that metadata as a capture; no
-   * image was ever taken. It now refuses, so callers report the step as not
-   * captured instead of comparing or baselining an image that does not exist.
+   * #1710: the capture session of one visual-regression run, closed by the
+   * caller. An explicit run launches one agent-browser session for all its
+   * captures (unless launchBrowser / AQE_VISUAL_LAUNCH_BROWSER / config turn it
+   * off); a passive stage, without an injected client, captures nothing.
    */
-  async captureScreenshot(
-    url: string,
-    options?: CaptureOptions
-  ): Promise<Result<Screenshot, Error>> {
-    const viewport = options?.viewport || this.config.defaultViewport;
-    return err(new ScreenshotNotCapturedError(
-      `Screenshot not captured for ${url} at ${viewport.width}x${viewport.height}: ` +
-      'no browser capture backend is available to VisualTesterService, so no image was taken and nothing was recorded.'
-    ));
+  openCaptureRun(options: { explicit?: boolean; launchBrowser?: boolean } = {}): Promise<VisualCaptureRun> {
+    return this.newCaptureRun(options.explicit ? explicitRunLaunchesBrowser(options.launchBrowser, this.config.launchBrowser) : undefined);
   }
 
-  /**
-   * Capture screenshot of a specific element. #1696: not captured, as above.
-   */
-  async captureElement(
-    url: string,
-    selector: string,
-    options?: CaptureOptions
-  ): Promise<Result<Screenshot, Error>> {
-    const viewport = options?.viewport || this.config.defaultViewport;
-    return err(new ScreenshotNotCapturedError(
-      `Element screenshot not captured for ${selector} on ${url} at ${viewport.width}x${viewport.height}: ` +
-      'no browser capture backend is available to VisualTesterService, so no image was taken and nothing was recorded.'
-    ));
+  private newCaptureRun(launchBrowser: boolean | undefined): Promise<VisualCaptureRun> {
+    return openVisualCaptureRun({
+      launchBrowser,
+      client: this.browserClient,
+      screenshotDirectory: this.config.screenshotDirectory,
+      defaultViewport: this.config.defaultViewport,
+      captureTimeout: this.config.captureTimeout,
+    });
+  }
+
+  /** Capture screenshot of URL; #1696: not captured (an error) without a browser backend. */
+  captureScreenshot(url: string, options?: CaptureOptions): Promise<Result<Screenshot, Error>> {
+    return this.captureOnce((run) => run.captureScreenshot(url, options));
+  }
+
+  /** Capture screenshot of a specific element; not captured without a browser backend. */
+  captureElement(url: string, selector: string, options?: CaptureOptions): Promise<Result<Screenshot, Error>> {
+    return this.captureOnce((run) => run.captureElement(url, selector, options));
+  }
+
+  private async captureOnce(capture: (run: VisualCaptureRun) => Promise<Result<Screenshot, Error>>): Promise<Result<Screenshot, Error>> {
+    const run = await this.newCaptureRun(undefined);
+    try { return await capture(run); } finally { await run.close(); }
   }
 
   /**

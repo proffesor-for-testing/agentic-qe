@@ -38,6 +38,12 @@ export interface ScreenshotMetadata {
   readonly selector?: string;
   readonly fullPage: boolean;
   readonly loadTime: number;
+  /** #1710: the backend that took the image (absent on images not captured by a browser). */
+  readonly captureBackend?: string;
+  /** #1710: dimensions read from the image file itself, not the requested viewport. */
+  readonly imageWidth?: number;
+  readonly imageHeight?: number;
+  readonly imageFormat?: 'png' | 'jpeg';
 }
 
 /**
@@ -693,11 +699,25 @@ export interface VisualTestPrioritizationResult {
   readonly confidence: number;
 }
 
+/** #1710: how a visual regression run captures its screenshots. */
+export interface VisualTestRunOptions {
+  /**
+   * The user asked for this visual run (CLI workflow step, MCP tool, task).
+   * Only an explicit run launches a browser; passive stages leave it unset.
+   */
+  readonly explicit?: boolean;
+  /** For an explicit run: false turns browser launch off (default: config, then true). */
+  readonly launchBrowser?: boolean;
+  /** Capture the full scrollable page instead of the viewport (default false). */
+  readonly fullPage?: boolean;
+}
+
 export interface IVisualAccessibilityCoordinator {
   /**
-   * Run visual regression test suite
+   * Run visual regression test suite. #1710: only an explicit run
+   * (`options.explicit`) opens a browser to capture screenshots.
    */
-  runVisualTests(urls: string[], viewports: Viewport[]): Promise<Result<VisualTestReport>>;
+  runVisualTests(urls: string[], viewports: Viewport[], options?: VisualTestRunOptions): Promise<Result<VisualTestReport>>;
 
   /**
    * Run accessibility audit suite

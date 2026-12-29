@@ -677,6 +677,12 @@ describe('VisualCompareTool', () => {
 
   beforeEach(() => {
     tool = new VisualCompareTool();
+    // #1710: explicit runs launch a browser by default; unit tests never do
+    vi.stubEnv('AQE_VISUAL_LAUNCH_BROWSER', 'false');
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   it('should have correct name', () => {
@@ -716,7 +722,13 @@ describe('VisualCompareTool', () => {
       getBaseline: vi.fn().mockResolvedValue(null),
       setBaseline: vi.fn().mockResolvedValue({ success: true, value: 'b1' }),
       compare: vi.fn(),
+      // #1710: the tool captures through one run's session and closes it
+      close: vi.fn().mockResolvedValue(undefined),
+      openCaptureRun: vi.fn(),
     };
+    service.openCaptureRun.mockImplementation(async () => ({
+      backend: 'agent-browser', captureScreenshot: service.captureScreenshot, captureElement: vi.fn(), close: service.close,
+    }));
     (tool as unknown as { visualTester: unknown }).visualTester = service;
     return service;
   }
@@ -747,7 +759,7 @@ describe('VisualCompareTool', () => {
     expect(service.setBaseline).not.toHaveBeenCalled();
   });
 
-  it('should pass through the service reason when no capture backend exists (#1696)', async () => {
+  it('should pass through the service reason when browser launch is off (#1696, #1710)', async () => {
     const { VisualTesterService } = await import('../../../../src/domains/visual-accessibility/services/visual-tester');
     const realService = new VisualTesterService({ memory: { get: vi.fn(), set: vi.fn() } as never });
     (tool as unknown as { visualTester: unknown }).visualTester = realService;
@@ -755,8 +767,58 @@ describe('VisualCompareTool', () => {
     const result = await tool.invoke({ urls: ['http://127.0.0.1:9/'] });
 
     expect(result.data?.comparisons[0]).toMatchObject({ status: 'not-measured', measured: false });
-    expect(result.data?.comparisons[0].notMeasuredReason).toMatch(/^Screenshot not captured for http:\/\/127\.0\.0\.1:9\/ at 1920x1080: no browser capture backend/);
+    expect(result.data?.comparisons[0].notMeasuredReason).toMatch(/^Screenshot not captured for http:\/\/127\.0\.0\.1:9\/ at 1920x1080: browser launch is turned off/);
     expect(result.data?.newBaselines).toEqual([]);
+  });
+
+  it('opens one explicit capture run, passes launchBrowser, viewport and fullPage, and closes it (#1710)', async () => {
+    const service = fakeService('unused.png', false);
+
+    await tool.invoke({
+      urls: ['http://127.0.0.1:9/a', 'http://127.0.0.1:9/b'],
+      viewports: [{ width: 800, height: 600 }],
+      fullPage: false,
+      launchBrowser: true,
+    });
+
+    expect(service.openCaptureRun).toHaveBeenCalledTimes(1);
+    expect(service.openCaptureRun).toHaveBeenCalledWith({ explicit: true, launchBrowser: true });
+    expect(service.captureScreenshot).toHaveBeenCalledTimes(2);
+    expect(service.captureScreenshot).toHaveBeenCalledWith('http://127.0.0.1:9/a', {
+      viewport: expect.objectContaining({ width: 800, height: 600 }), fullPage: false,
+    });
+    expect(service.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes the capture run when a capture throws (#1710)', async () => {
+    const service = fakeService('unused.png');
+    service.captureScreenshot.mockRejectedValue(new Error('browser crashed'));
+
+    const result = await tool.invoke({ urls: ['http://127.0.0.1:9/'] });
+
+    expect(result.success).toBe(false);
+    expect(service.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports the capture backend and image size read from the file (#1710)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'aqe-1710-shot-'));
+    const shot = join(dir, 'shot.png');
+    writeFileSync(shot, tinyPng());
+    try {
+      const service = fakeService(shot);
+      service.captureScreenshot.mockResolvedValue({ success: true, value: {
+        id: 's1', url: 'u', path: { value: shot }, viewport: {}, timestamp: new Date(),
+        metadata: { captureBackend: 'agent-browser', imageWidth: 1, imageHeight: 1 },
+      } });
+
+      const result = await tool.invoke({ urls: ['https://example.com'] });
+
+      expect(result.data?.comparisons[0]).toMatchObject({
+        status: 'new', capture: { backend: 'agent-browser', imageWidth: 1, imageHeight: 1 },
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it.each([

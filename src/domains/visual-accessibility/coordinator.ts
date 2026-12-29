@@ -44,12 +44,14 @@ import {
   VisualTestPrioritizationContext,
   VisualTestPrioritizationResult,
   PrioritizedVisualTest,
+  VisualTestRunOptions,
 } from './interfaces.js';
 import {
   createVisualTesterServiceWithDependencies,
   VisualTesterConfig,
   VisualTesterService,
 } from './services/visual-tester.js';
+import type { VisualCaptureRun } from './services/visual-capture-session.js';
 import {
   AccessibilityTesterService,
   AccessibilityTesterConfig,
@@ -281,9 +283,12 @@ export class VisualAccessibilityCoordinator
    */
   async runVisualTests(
     urls: string[],
-    viewports: Viewport[]
+    viewports: Viewport[],
+    options: VisualTestRunOptions = {}
   ): Promise<Result<VisualTestReport, Error>> {
     const workflowId = uuidv4();
+    // #1710: one capture session per run, closed in finally; passive callers launch nothing
+    let captureRun: VisualCaptureRun | undefined;
 
     try {
       this.startWorkflow(workflowId, 'visual');
@@ -355,9 +360,11 @@ export class VisualAccessibilityCoordinator
       const totalTests = testList.length;
       let completedTests = 0;
 
+      captureRun = await this.visualTester.openCaptureRun({ explicit: options.explicit, launchBrowser: options.launchBrowser });
+
       // Test each URL at each viewport in prioritized order
       for (const { url, viewport } of testList) {
-          const screenshotResult = await this.visualTester.captureScreenshot(url, { viewport });
+          const screenshotResult = await captureRun.captureScreenshot(url, { viewport, fullPage: options.fullPage ?? false });
 
           // #1696: no image means nothing was tested; never a failure, a pass or a baseline.
           // #1713: an empty, non-image or truncated file is no image either.
@@ -465,6 +472,8 @@ export class VisualAccessibilityCoordinator
       const err = toError(error);
       this.failWorkflow(workflowId, err.message);
       return { success: false, error: err };
+    } finally {
+      await captureRun?.close();
     }
   }
 

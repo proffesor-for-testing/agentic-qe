@@ -64,6 +64,14 @@ describe('#1696 visual coordinator workflows report no fabricated captures', () 
     });
     await coordinator.initialize();
     imageDir = mkdtempSync(join(tmpdir(), 'aqe-visual-1696-'));
+    // #1710: runVisualTests captures through one run's session; route that run
+    // through the service's captureScreenshot so the capture spies below apply
+    vi.spyOn(tester(), 'openCaptureRun').mockImplementation(async () => ({
+      backend: null,
+      captureScreenshot: (url, options) => tester().captureScreenshot(url, options),
+      captureElement: (url, selector, options) => tester().captureElement(url, selector, options),
+      close: async () => {},
+    }));
   });
 
   afterEach(async () => {
@@ -306,7 +314,8 @@ describe('#1696 visual coordinator workflows report no fabricated captures', () 
       const handler = registerAction.mock.calls.find((c) => c[1] === 'runVisualTest')![2] as
         (input: Record<string, unknown>, context: unknown) => Promise<{ success: boolean; value?: Record<string, unknown> }>;
 
-      const result = await handler({ url: 'https://example.com/' }, {});
+      // #1710: a workflow visual step is explicit; launchBrowser: false (as pipeline YAML gives it) opts out
+      const result = await handler({ url: 'https://example.com/', launchBrowser: 'false' }, {});
 
       expect(result.success).toBe(true);
       const out = result.value as {
@@ -318,7 +327,7 @@ describe('#1696 visual coordinator workflows report no fabricated captures', () 
       expect(out.message).toMatch(/NOT MEASURED/);
       for (const r of out.results) {
         expect(r.status).toBe('not-measured');
-        expect(r.notMeasuredReason).toMatch(/not captured/i);
+        expect(r.notMeasuredReason).toMatch(/not captured.*browser launch is turned off/i);
         expect(r.diffPercentage).toBeUndefined();
       }
       await plugin.dispose();
