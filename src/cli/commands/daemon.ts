@@ -170,7 +170,7 @@ Examples:
       console.log(`  Uptime:      ${formatUptime(s.uptimeSeconds)}`);
       console.log(`  Ticks:       ${s.tickCount}`);
       console.log(`  Throttled:   ${s.throttled ? chalk.yellow(`yes (${s.throttleReason})`) : chalk.green('no')}`);
-      console.log(`  Skipped:     ${s.throttledTicks} ticks (periodic checks skipped while throttled)`);
+      console.log(`  Skipped:     ${s.throttledTicks} throttled ticks (coverage/queue skipped; CI poll too on memory pressure)`);
 
       console.log(chalk.bold('\n  Queue Depth'));
       console.log(`    Now:       ${s.queueDepth.now}`);

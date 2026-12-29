@@ -46,19 +46,18 @@ describe('os.freemem() on Linux is MemAvailable, not MemFree (#1749)', () => {
 describe('checkResources', () => {
   it('high available memory is not constrained on default thresholds', () => {
     const r = checkResources(DEFAULTS, host(50));
-    expect(r).toMatchObject({ constrained: false, reason: undefined });
+    expect(r).toMatchObject({ constrained: false, kind: undefined, reason: undefined });
     expect(r.memoryUsedRatio).toBeCloseTo(11 / 61, 3);
   });
 
   it('genuinely low available memory is constrained, with the reason', () => {
     const r = checkResources(DEFAULTS, host(4));
-    expect(r.constrained).toBe(true);
-    expect(r.reason).toBe('memory 93.4% used > 80.0%');
+    expect(r).toMatchObject({ constrained: true, kind: 'memory', reason: 'memory 93.4% used > 80.0%' });
   });
 
   it('throttles on load per CPU above the threshold, with the reason', () => {
     const r = checkResources(DEFAULTS, host(50, 12)); // 12 / 16 = 0.75
-    expect(r).toMatchObject({ constrained: true, reason: 'load 0.75/cpu > 0.7', cpuLoadRatio: 0.75 });
+    expect(r).toMatchObject({ constrained: true, kind: 'cpu', reason: 'load 0.75/cpu > 0.7', cpuLoadRatio: 0.75 });
   });
 
   it('treats an unusable memory reading as no memory pressure, not NaN', () => {
@@ -98,7 +97,8 @@ describe('QualityDaemon throttling (#1749)', () => {
   async function runTicks(probe: ResourceProbe): Promise<QualityDaemon> {
     vi.useFakeTimers();
     vi.spyOn(console, 'debug').mockImplementation(() => {}); // git watcher has no repo here
-    daemon = new QualityDaemon({ tickIntervalMs: 100, ciPollIntervalMs: 100, resourceProbe: probe });
+    daemon = new QualityDaemon({ tickIntervalMs: 100, ciPollIntervalMs: 100, coverageCheckIntervalMs: 100, resourceProbe: probe });
+    vi.spyOn(daemon.coverageDelta, 'buildSnapshot').mockResolvedValue(null);
     vi.spyOn(daemon.ciMonitor, 'check').mockResolvedValue({
       timestamp: Date.now(), workflows: [], failingWorkflows: 0, flakyWorkflows: [], healthScore: 100,
       dataStatus: 'ok', transitions: [], consecutiveFetchFailures: 0, fetchFailureAlert: false,
@@ -114,15 +114,40 @@ describe('QualityDaemon throttling (#1749)', () => {
     expect(d.getStatus()).toMatchObject({ throttled: false, throttleReason: undefined, throttledTicks: 0, ciHealth: 100 });
   });
 
-  it('skips CI polls when memory is genuinely low, and says so in status', async () => {
+  it('memory-constrained: skips both the CI poll and the coverage check, and says so in status', async () => {
     const d = await runTicks(host(4));
     expect(d.ciMonitor.check).not.toHaveBeenCalled();
+    expect(d.coverageDelta.buildSnapshot).not.toHaveBeenCalled();
     expect(d.getStatus()).toMatchObject({ throttled: true, throttledTicks: 3, throttleReason: 'memory 93.4% used > 80.0%' });
   });
 
-  it('reports a CPU-load throttle with its reason', async () => {
-    const d = await runTicks(host(50, 16));
-    expect(d.getStatus()).toMatchObject({ throttled: true, throttleReason: 'load 1.00/cpu > 0.7' });
+  it('CPU-constrained: still polls CI but skips the coverage check and queue work', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'debug').mockImplementation(() => {});
+    daemon = new QualityDaemon({ tickIntervalMs: 100, ciPollIntervalMs: 100, coverageCheckIntervalMs: 100, resourceProbe: host(50, 16) });
+    const d = daemon;
+    vi.spyOn(d.coverageDelta, 'buildSnapshot').mockResolvedValue(null);
+    vi.spyOn(d.ciMonitor, 'check').mockResolvedValue({
+      timestamp: Date.now(), workflows: [], failingWorkflows: 0, flakyWorkflows: [], healthScore: 100,
+      dataStatus: 'ok', transitions: [], consecutiveFetchFailures: 0, fetchFailureAlert: false,
+    });
+    d.queue.enqueue({
+      id: 'later-1', priority: 'later', createdAt: Date.now(), source: 'test',
+      payload: { type: 'gate_failure', gateName: 'g', score: 1, threshold: 2 },
+    });
+    await d.start(memory);
+    await vi.advanceTimersByTimeAsync(350); // 3 ticks
+
+    expect(vi.mocked(d.ciMonitor.check).mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(d.coverageDelta.buildSnapshot).not.toHaveBeenCalled();
+    expect(d.queue.size).toBe(1); // 'later' work is not processed while throttled
+    expect(d.getStatus()).toMatchObject({ throttled: true, throttledTicks: 3, throttleReason: 'load 1.00/cpu > 0.7', ciHealth: 100 });
+  });
+
+  it('not constrained: runs both the CI poll and the coverage check', async () => {
+    const d = await runTicks(host(50));
+    expect(d.ciMonitor.check).toHaveBeenCalled();
+    expect(d.coverageDelta.buildSnapshot).toHaveBeenCalled();
   });
 
   it('logs throttled ticks at debug level only (quiet by default)', async () => {
@@ -139,6 +164,7 @@ describe('QualityDaemon throttling (#1749)', () => {
       await runTicks(host(4));
       const debugLines = vi.mocked(console.debug).mock.calls.map((c) => String(c[0]));
       expect(debugLines.filter((l) => l.includes('Throttled: periodic checks skipped'))).toHaveLength(3);
+      expect(debugLines.find((l) => l.includes('Throttled'))).not.toContain('coverage and queue');
       expect(debugLines.find((l) => l.includes('Throttled'))).toContain('memory 93.4% used');
     } finally {
       LoggerFactory.clearDomainLevel('quality-daemon');

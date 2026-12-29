@@ -16,75 +16,17 @@
 import type { WorkerMemory } from '../interfaces';
 import { LoggerFactory } from '../../logging/index.js';
 import { checkResources, type ResourceProbe } from './resource-guard';
+import { DEFAULT_CONFIG, type QualityDaemonConfig, type QualityDaemonStatus } from './daemon-config';
 import { PriorityQueue } from './priority-queue';
 import type { DaemonTaskPayload, QueueItem } from './priority-queue';
-import { GitWatcher, type GitWatcherOptions } from './git-watcher';
-import { CoverageDeltaAnalyzer, type CoverageDeltaOptions } from './coverage-delta';
-import { CIMonitor, MAX_CONSECUTIVE_FETCH_FAILURES, type CIMonitorOptions } from './ci-monitor';
-import { TestSuggester, type TestSuggesterOptions } from './test-suggester';
-import { NightlyConsolidation, type NightlyConsolidationOptions, type DaemonStats } from './nightly-consolidation';
-import { NotificationService, type NotificationServiceOptions } from './notification-service';
+import { GitWatcher } from './git-watcher';
+import { CoverageDeltaAnalyzer } from './coverage-delta';
+import { CIMonitor, MAX_CONSECUTIVE_FETCH_FAILURES } from './ci-monitor';
+import { TestSuggester } from './test-suggester';
+import { NightlyConsolidation, type DaemonStats } from './nightly-consolidation';
+import { NotificationService } from './notification-service';
 
-export interface QualityDaemonConfig {
-  /** Tick interval in ms (default: 30s) */
-  tickIntervalMs?: number;
-  /** CI poll interval in ms (default: 5 min) */
-  ciPollIntervalMs?: number;
-  /** Coverage check interval in ms (default: 2 min) */
-  coverageCheckIntervalMs?: number;
-  /** CPU usage threshold to throttle (0-1, default: 0.7) */
-  cpuThreshold?: number;
-  /** Memory usage threshold to throttle (0-1, default: 0.8) */
-  memoryThreshold?: number;
-  /** Git watcher options */
-  git?: GitWatcherOptions;
-  /** Coverage delta options */
-  coverage?: CoverageDeltaOptions;
-  /** CI monitor options */
-  ci?: CIMonitorOptions;
-  /** Test suggester options */
-  suggestions?: TestSuggesterOptions;
-  /** Nightly consolidation options */
-  nightly?: NightlyConsolidationOptions;
-  /** Notification service options */
-  notifications?: NotificationServiceOptions;
-  /** Host resource probe overrides (tests); defaults read /proc/meminfo and os. */
-  resourceProbe?: ResourceProbe;
-}
-
-const DEFAULT_CONFIG: Required<Pick<QualityDaemonConfig, 'tickIntervalMs' | 'ciPollIntervalMs' | 'coverageCheckIntervalMs' | 'cpuThreshold' | 'memoryThreshold'>> = {
-  tickIntervalMs: 30_000,
-  ciPollIntervalMs: 5 * 60_000,
-  coverageCheckIntervalMs: 2 * 60_000,
-  cpuThreshold: 0.7,
-  memoryThreshold: 0.8,
-};
-
-export interface QualityDaemonStatus {
-  readonly running: boolean;
-  readonly uptimeSeconds: number;
-  readonly tickCount: number;
-  readonly queueDepth: { now: number; next: number; later: number };
-  readonly lastTickAt: number | undefined;
-  readonly throttled: boolean;
-  /** Why the last tick was throttled (periodic checks skipped); undefined when not. */
-  readonly throttleReason: string | undefined;
-  /** Ticks whose periodic checks (CI poll, coverage) were skipped by throttling. */
-  readonly throttledTicks: number;
-  readonly commitsAnalyzed: number;
-  readonly suggestionsGenerated: number;
-  readonly notificationsSent: number;
-  /** 0-100, or null when CI health is unknown (not checked yet, gh unavailable, no runs). */
-  readonly ciHealth: number | null;
-  /** Why `ciHealth` is null; undefined when it is a measured score. */
-  readonly ciHealthReason: string | undefined;
-  /** 0-100, or null when coverage health is unknown (not measured yet, no metric collected). */
-  readonly coverageHealth: number | null;
-  /** Why `coverageHealth` is null; undefined when it is a measured score. */
-  readonly coverageHealthReason: string | undefined;
-  readonly lastCICheck: number | undefined;
-  readonly lastCoverageCheck: number | undefined;
-}
+export type { QualityDaemonConfig, QualityDaemonStatus } from './daemon-config';
 
 export class QualityDaemon {
   // Subsystems
@@ -239,9 +181,13 @@ export class QualityDaemon {
     [this._throttled, this._throttleReason] = [resources.constrained, resources.reason];
     if (this._throttled) {
       this._throttledTicks++;
-      this.logger.debug('Throttled: periodic checks skipped', { reason: resources.reason, ticks: this._throttledTicks });
-      // Only process 'now' items when throttled
+      // #1749: the CI poll is one `gh` call, so CPU load alone does not skip
+      // it; memory pressure still does. Coverage and queue work stay throttled.
+      const ciRuns = resources.kind === 'cpu';
+      this.logger.debug(`Throttled: ${ciRuns ? 'coverage and queue work' : 'periodic checks'} skipped`,
+        { reason: resources.reason, ticks: this._throttledTicks });
       await this.processNowItems(this._memory);
+      if (ciRuns) await this.runCICheck(this._memory, Date.now());
       this.scheduleTick();
       return;
     }
@@ -250,7 +196,9 @@ export class QualityDaemon {
     await this.processQueue(this._memory);
 
     // Periodic checks
-    await this.runPeriodicChecks(this._memory);
+    const now = Date.now();
+    await this.runCICheck(this._memory, now);
+    await this.runCoverageCheck(this._memory, now);
 
     // Nightly consolidation
     this.nightlyConsolidation.scheduleIfDue();
@@ -389,10 +337,7 @@ export class QualityDaemon {
     }
   }
 
-  private async runPeriodicChecks(memory: WorkerMemory): Promise<void> {
-    const now = Date.now();
-
-    // CI check
+  private async runCICheck(memory: WorkerMemory, now: number): Promise<void> {
     if (
       !this._lastCICheck ||
       now - this._lastCICheck >= this.config.ciPollIntervalMs
@@ -453,7 +398,9 @@ export class QualityDaemon {
         // CI check failed, keep going
       }
     }
+  }
 
+  private async runCoverageCheck(memory: WorkerMemory, now: number): Promise<void> {
     // Coverage health check — read-only metrics update.
     // Full analysis is triggered by git commits; periodic check only updates
     // the health score from the latest snapshot without re-running analyze()

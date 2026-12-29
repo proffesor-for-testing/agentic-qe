@@ -11,7 +11,8 @@
  *
  * CPU: 1-minute load average divided by the logical CPU count. A rough proxy:
  * Linux load also counts tasks blocked on I/O, and Windows always reports 0,
- * so CPU never throttles there.
+ * so CPU never throttles there. A CPU throttle skips coverage and queue work
+ * but not the CI poll (one `gh` call); a memory throttle skips both.
  */
 
 import { cpus, freemem, loadavg, totalmem } from 'os';
@@ -34,6 +35,8 @@ export interface ResourceCheck {
   readonly constrained: boolean;
   /** Human-readable reason when constrained; undefined otherwise. */
   readonly reason: string | undefined;
+  /** Which limit tripped (memory is checked first); undefined when not constrained. */
+  readonly kind: 'memory' | 'cpu' | undefined;
   /** 0-1 memory in use; 0 when the OS reports no usable total. */
   readonly memoryUsedRatio: number;
   /** 1-minute load per CPU; 0 when unavailable. */
@@ -61,10 +64,10 @@ export function checkResources(thresholds: ResourceThresholds, probe: ResourcePr
   const base = { memoryUsedRatio: mem, cpuLoadRatio: cpu };
 
   if (mem > thresholds.memoryThreshold) {
-    return { ...base, constrained: true, reason: `memory ${pct(mem)} used > ${pct(thresholds.memoryThreshold)}` };
+    return { ...base, constrained: true, kind: 'memory', reason: `memory ${pct(mem)} used > ${pct(thresholds.memoryThreshold)}` };
   }
   if (cpu > thresholds.cpuThreshold) {
-    return { ...base, constrained: true, reason: `load ${cpu.toFixed(2)}/cpu > ${thresholds.cpuThreshold}` };
+    return { ...base, constrained: true, kind: 'cpu', reason: `load ${cpu.toFixed(2)}/cpu > ${thresholds.cpuThreshold}` };
   }
-  return { ...base, constrained: false, reason: undefined };
+  return { ...base, constrained: false, kind: undefined, reason: undefined };
 }
