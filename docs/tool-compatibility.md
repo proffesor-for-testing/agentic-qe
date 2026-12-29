@@ -43,7 +43,7 @@ All AQE MCP tool descriptions follow this pattern:
 |---|---|---|---|
 | `agent_list` | List all active agents, optionally filtered by domain. | 53 | Yes |
 | `agent_spawn` | Spawn a new QE agent in a specific domain. | 43 | Yes |
-| `agent_metrics` | Get task metrics for an agent, plus the MCP server process CPU and memory (processResourceStats; not measured per agent). | 121 | Yes |
+| `agent_metrics` | Get task counts for one agent (taskStats), fleet-wide agent counts (fleet), and the MCP server process CPU and memory (processResourceStats). | 141 | Yes |
 | `agent_status` | Get detailed status and current task of a specific agent. | 57 | Yes |
 
 ### Domain Tools (12)

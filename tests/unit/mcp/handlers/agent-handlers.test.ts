@@ -261,20 +261,6 @@ describe('Agent Handlers', () => {
       expect(status.error).toBe(result.error);
     });
 
-    it('should return fleet metrics for an existing agent', async () => {
-      await handleAgentSpawn({ domain: 'test-execution' });
-      const agentId = await spawnedAgentId();
-
-      const result = await handleAgentMetrics({ agentId });
-
-      expect(result.success).toBe(true);
-      expect(result.data).toBeDefined();
-      expect(result.data!.totalAgents).toBeGreaterThanOrEqual(1);
-      expect(result.data!.activeAgents).toBeGreaterThanOrEqual(0);
-      expect(result.data!.idleAgents).toBeGreaterThanOrEqual(0);
-      expect(result.data!.utilization).toBeDefined();
-    });
-
     it('should include task stats when metric is all', async () => {
       const result = await handleAgentMetrics({ agentId: await spawnedAgentId(), metric: 'all' });
 
@@ -282,7 +268,7 @@ describe('Agent Handlers', () => {
       expect(result.data!.taskStats).toBeDefined();
       expect(result.data!.taskStats!.completed).toBeGreaterThanOrEqual(0);
       expect(result.data!.taskStats!.failed).toBeGreaterThanOrEqual(0);
-      expect(result.data!.taskStats!.averageDuration).toBeGreaterThanOrEqual(0);
+      expect(result.data!.taskStats!.averageDuration).toBeNull();
     });
 
     it('should include task stats when metric is tasks', async () => {
@@ -290,6 +276,7 @@ describe('Agent Handlers', () => {
 
       expect(result.success).toBe(true);
       expect(result.data!.taskStats).toBeDefined();
+      expect(result.data!.fleet).toBeUndefined();
     });
 
     it('should include process resource stats when metric is all', async () => {

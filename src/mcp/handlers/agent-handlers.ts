@@ -13,6 +13,7 @@ import {
   AgentMetricsParams,
 } from '../types';
 import { DomainName } from '../../shared/types';
+import type { TaskExecution } from '../../coordination/queen-types';
 import { MetricsCollector } from '../metrics';
 import { getLoadBalancer } from '../load-balancer.js';
 import { toErrorMessage } from '../../shared/error-utils.js';
@@ -177,15 +178,33 @@ export async function handleAgentSpawn(
 
 interface AgentMetrics {
   agentId?: string;
-  totalAgents: number;
-  activeAgents: number;
-  idleAgents: number;
-  failedAgents: number;
-  utilization: number;
+  /**
+   * #1748: tasks the Queen assigned to THIS agent, counted from the Queen's
+   * task records (finished tasks are kept for one hour). An agent that was
+   * never assigned a task reports zeros, not fleet totals.
+   */
   taskStats?: {
+    scope: 'agent';
     completed: number;
     failed: number;
-    averageDuration: number;
+    /** Assigned tasks not finished yet (queued, assigned or running). */
+    inProgress: number;
+    /** Mean ms of this agent's completed tasks; null when none completed. */
+    averageDuration: number | null;
+  };
+  /**
+   * #1748: whole-fleet counts, the same for every agent (see fleet_status).
+   * active/idle/completed/failed count agents by their actual status.
+   */
+  fleet?: {
+    scope: 'fleet';
+    totalAgents: number;
+    activeAgents: number;
+    idleAgents: number;
+    completedAgents: number;
+    failedAgents: number;
+    /** activeAgents / totalAgents (0 for an empty fleet). */
+    utilization: number;
   };
   /**
    * #1695: CPU and memory of the MCP server process that hosts every agent.
@@ -198,6 +217,39 @@ interface AgentMetrics {
     cpu: number;
     /** Server process V8 heap used as a percent of heap total. */
     memory: number;
+  };
+}
+
+/** Task counts for one agent from the Queen's task executions (#1748). */
+function agentTaskStats(
+  tasks: readonly TaskExecution[],
+  agentId: string
+): NonNullable<AgentMetrics['taskStats']> {
+  let completed = 0;
+  let failed = 0;
+  let inProgress = 0;
+  let durationTotal = 0;
+  let durationCount = 0;
+  for (const t of tasks) {
+    if (!t.assignedAgents.includes(agentId)) continue;
+    if (t.status === 'completed') {
+      completed++;
+      if (t.startedAt && t.completedAt) {
+        durationTotal += Math.max(0, t.completedAt.getTime() - t.startedAt.getTime());
+        durationCount++;
+      }
+    } else if (t.status === 'failed') {
+      failed++;
+    } else if (t.status !== 'cancelled') {
+      inProgress++;
+    }
+  }
+  return {
+    scope: 'agent',
+    completed,
+    failed,
+    inProgress,
+    averageDuration: durationCount > 0 ? Math.round(durationTotal / durationCount) : null,
   };
 }
 
@@ -230,24 +282,28 @@ export async function handleAgentMetrics(
       };
     }
 
-    const health = queen!.getHealth();
-    const metrics = queen!.getMetrics();
+    const result: AgentMetrics = { agentId: params.agentId };
 
-    const result: AgentMetrics = {
-      agentId: params.agentId,
-      totalAgents: health.totalAgents,
-      activeAgents: health.activeAgents,
-      idleAgents: health.totalAgents - health.activeAgents,
-      failedAgents: 0, // Would need to track this
-      utilization: metrics.agentUtilization,
-    };
-
-    // Add task stats if requested
+    // #1748: per-agent task figures come from the Queen's task records for
+    // this agent. MetricsCollector.getAgentTaskStats() is not used: nothing in
+    // the task path feeds it, so it would report zeros for every agent.
     if (!params.metric || params.metric === 'all' || params.metric === 'tasks') {
-      result.taskStats = {
-        completed: metrics.tasksCompleted,
-        failed: metrics.tasksFailed,
-        averageDuration: metrics.averageTaskDuration,
+      result.taskStats = agentTaskStats(queen!.listTasks(), params.agentId);
+    }
+
+    // #1748: fleet counts are labelled as fleet scope, never as the agent's.
+    if (!params.metric || params.metric === 'all') {
+      const agents = queen!.listAllAgents();
+      const count = (status: string): number => agents.filter((a) => a.status === status).length;
+      const activeAgents = count('running');
+      result.fleet = {
+        scope: 'fleet',
+        totalAgents: agents.length,
+        activeAgents,
+        idleAgents: count('idle'),
+        completedAgents: count('completed'),
+        failedAgents: count('failed'),
+        utilization: agents.length > 0 ? activeAgents / agents.length : 0,
       };
     }
 
