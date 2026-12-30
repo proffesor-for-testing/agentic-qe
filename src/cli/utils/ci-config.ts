@@ -7,7 +7,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { isCollection, isScalar, parseDocument, visit } from 'yaml';
+import { isRecord, parseYAMLContent } from './yaml-content.js';
 
 // ============================================================================
 // CI Config Types
@@ -209,57 +209,11 @@ export function parseCIConfigFile(filePath: string): CIConfigParseResult {
   return parseCIConfigContent(content, filePath);
 }
 
-const YAML_MAX_LINES = 10000;
-const YAML_MAX_LINE_LENGTH = 10000;
-const YAML_MAX_DEPTH = 20;
-const UNSAFE_YAML_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) &&
-    (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-}
-
-/** Keep the previous parser's input bounds; reject unsafe expanded aliases too. */
-function parseCIYAML(content: string): Record<string, unknown> {
-  const lines = content.split('\n');
-  if (lines.length > YAML_MAX_LINES) throw new Error(`YAML exceeds maximum allowed lines (${YAML_MAX_LINES})`);
-  if (lines.some(line => line.length > YAML_MAX_LINE_LENGTH)) {
-    throw new Error(`YAML exceeds maximum line length (${YAML_MAX_LINE_LENGTH})`);
-  }
-  const document = parseDocument(content, { prettyErrors: false, merge: true });
-  if (document.errors.length) throw new Error(document.errors.map(error => error.message).join('; '));
-  visit(document, {
-    Collection: (_key, _node, ancestry) => {
-      if (ancestry.filter(isCollection).length >= YAML_MAX_DEPTH) {
-        throw new Error(`YAML exceeds maximum depth (${YAML_MAX_DEPTH})`);
-      }
-    },
-    Pair: (_key, pair) => {
-      if (isScalar(pair.key) && UNSAFE_YAML_KEYS.has(String(pair.key.value))) {
-        throw new Error(`Unsafe YAML key: ${pair.key.value}`);
-      }
-    },
-  });
-  const parsed: unknown = document.contents === null ? {} : document.toJS({ maxAliasCount: 100 });
-  // Alias references may add nesting or cycles that the syntax tree does not show.
-  function checkExpanded(value: unknown, depth: number, ancestors: Set<object>): void {
-    if (value === null || typeof value !== 'object') return;
-    if (depth > YAML_MAX_DEPTH) throw new Error(`YAML exceeds maximum depth (${YAML_MAX_DEPTH})`);
-    if (ancestors.has(value)) throw new Error('Cyclic YAML aliases are not supported');
-    ancestors.add(value);
-    for (const child of Object.values(value)) checkExpanded(child, depth + 1, ancestors);
-    ancestors.delete(value);
-  }
-  checkExpanded(parsed, 0, new Set());
-  if (!isRecord(parsed)) throw new Error('CI config must be a YAML mapping');
-  return parsed;
-}
-
 /** Parse CI YAML faithfully, validating typed fields before any phase executes. */
 export function parseCIConfigContent(content: string, sourcePath?: string): CIConfigParseResult {
   let parsed: Record<string, unknown>;
   try {
-    parsed = parseCIYAML(content);
+    parsed = parseYAMLContent(content);
   } catch (err) {
     return { success: false, errors: [`Invalid YAML: ${err}`] };
   }
