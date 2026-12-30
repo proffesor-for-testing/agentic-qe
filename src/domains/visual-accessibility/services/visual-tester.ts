@@ -9,6 +9,7 @@ import { FilePath } from '../../../shared/value-objects/index.js';
 import { MemoryBackend } from '../../../kernel/interfaces.js';
 import { VISUAL_ACCESSIBILITY_NAMESPACE, VISUAL_ACCESSIBILITY_READ } from '../memory-namespaces.js';
 import { reviveScreenshot } from '../stored-evidence.js';
+import { normalizeBaselineScope, readScopedBaseline, writeScopedBaseline } from './visual-baseline-store.js';
 import type { HybridRouter } from '../../../shared/llm/index.js';
 import {
   IVisualTestingService,
@@ -387,26 +388,22 @@ export class VisualTesterService implements IVisualTestingService {
   }
 
   /**
-   * Set screenshot as new baseline.
+   * Set screenshot as new baseline in one baseline scope (#1760; default scope
+   * when omitted).
    *
    * #1713: only a valid PNG/JPEG image becomes a baseline. An empty, missing,
    * non-image or truncated file is refused and nothing is stored, so an
    * invalid capture can neither create nor overwrite a baseline.
    */
-  async setBaseline(screenshot: Screenshot): Promise<Result<string, Error>> {
+  async setBaseline(screenshot: Screenshot, scope?: string): Promise<Result<string, Error>> {
     try {
+      const baselineScope = normalizeBaselineScope(scope);
       const invalidReason = await imageEvidenceReason(screenshot.path?.value, `Screenshot ${screenshot.id}`);
       if (invalidReason) {
         return err(new ScreenshotNotCapturedError(`Baseline not recorded: ${invalidReason}.`));
       }
 
-      const baselineKey = this.getBaselineKey(screenshot.url, screenshot.viewport);
-
-      await this.memory.set(
-        `visual-accessibility:baseline:${baselineKey}`,
-        screenshot,
-        { namespace: VISUAL_ACCESSIBILITY_NAMESPACE, persist: true }
-      );
+      const baselineKey = await writeScopedBaseline(this.memory, baselineScope, screenshot);
 
       // Also index by ID for direct lookup
       await this.memory.set(
@@ -422,14 +419,12 @@ export class VisualTesterService implements IVisualTestingService {
   }
 
   /**
-   * Get baseline for URL and viewport
+   * Get the baseline for URL and viewport in one baseline scope (#1760;
+   * default scope when omitted). Throws InvalidBaselineScopeError for an
+   * unusable scope rather than reading another one.
    */
-  async getBaseline(url: string, viewport: Viewport): Promise<Screenshot | null> {
-    const baselineKey = this.getBaselineKey(url, viewport);
-    return reviveScreenshot(await this.memory.get<Screenshot>(
-      `visual-accessibility:baseline:${baselineKey}`,
-      VISUAL_ACCESSIBILITY_READ
-    ));
+  async getBaseline(url: string, viewport: Viewport, scope?: string): Promise<Screenshot | null> {
+    return readScopedBaseline(this.memory, normalizeBaselineScope(scope), url, viewport);
   }
 
   // ============================================================================
@@ -487,24 +482,6 @@ Provide:
       diff,
       { namespace: VISUAL_ACCESSIBILITY_NAMESPACE, ttl: 86400 * 30 } // 30 days
     );
-  }
-
-  private getBaselineKey(url: string, viewport: Viewport): string {
-    const urlHash = this.hashUrl(url);
-    return `${urlHash}_${viewport.width}x${viewport.height}_${viewport.deviceScaleFactor}`;
-  }
-
-  /**
-   * Hash URL for deterministic key generation
-   */
-  private hashUrl(url: string): string {
-    let hash = 0;
-    for (let i = 0; i < url.length; i++) {
-      const char = url.charCodeAt(i);
-      hash = (hash << 5) - hash + char;
-      hash = hash & hash;
-    }
-    return Math.abs(hash).toString(36);
   }
 }
 

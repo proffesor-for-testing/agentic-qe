@@ -37,7 +37,7 @@
         },
         "baselineDir": {
           "type": "string",
-          "description": "Directory for baseline images",
+          "description": "Baseline store name. A comparison only uses a baseline recorded under the same baselineDir (./a/ and a are the same). Baselines are kept in AQE memory; no images are written to this directory.",
           "default": ".visual-baselines"
         },
         "threshold": {
@@ -102,7 +102,8 @@
                 "diffPercentage": -1,
                 "diffPixels": 0,
                 "measured": false,
-                "notMeasuredReason": "Screenshot not captured for http://127.0.0.1:9/ at 1920x1080: browser launch is turned off for this visual run (launchBrowser: false or AQE_VISUAL_LAUNCH_BROWSER=false), so no image was taken and nothing was recorded."
+                "notMeasuredReason": "Screenshot not captured for http://127.0.0.1:9/ at 1920x1080: browser launch is turned off for this visual run (launchBrowser: false or AQE_VISUAL_LAUNCH_BROWSER=false), so no image was taken and nothing was recorded.",
+                "baselineDir": ".visual-baselines"
               }
             ],
             "summary": {

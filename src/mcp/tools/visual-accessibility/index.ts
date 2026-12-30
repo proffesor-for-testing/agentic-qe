@@ -23,6 +23,9 @@ import type { VisualCaptureRun } from '../../../domains/visual-accessibility/ser
 import { isCallerInputError, toErrorMessage } from '../../../shared/error-utils.js';
 import { imageEvidenceReason } from '../../../domains/visual-accessibility/services/visual-capture-evidence.js';
 import type { VisualDiffEvidence } from '../../../domains/visual-accessibility/interfaces.js';
+import {
+  MAX_BASELINE_SCOPE_LENGTH, baselineIncompatibilityReason, normalizeBaselineScope,
+} from '../../../domains/visual-accessibility/services/visual-baseline-store.js';
 
 // ============================================================================
 // Visual Compare Types
@@ -70,6 +73,10 @@ export interface VisualComparison {
   screenshotPath?: string;
   diffImagePath?: string;
   baselinePath?: string;
+  /** #1760: the stored baseline this comparison used. */
+  baselineId?: string;
+  /** #1760: the normalized baseline scope the reference was looked up and recorded in. */
+  baselineDir?: string;
   regions?: DiffRegion[];
   /** #1710: engine, version and settings that measured the diff. */
   evidence?: VisualDiffEvidence;
@@ -243,12 +250,21 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
     const {
       urls,
       viewports = [{ width: 1920, height: 1080, name: 'desktop' }],
-      baselineDir = '.visual-baselines',
+      baselineDir,
       threshold = 0.1,
       fullPage = true,
       waitForSelector,
       launchBrowser,
     } = params;
+
+    // #1760: baselines are keyed by their scope; an unusable baselineDir is
+    // refused before any reference is read or written, never replaced by another.
+    let scope: string;
+    try {
+      scope = normalizeBaselineScope(baselineDir);
+    } catch (error) {
+      return { success: false, error: `Validation failed: ${toErrorMessage(error)}` };
+    }
 
     // #1710: an explicit visual run; one browser session for all captures, always closed
     let captureRun: VisualCaptureRun | undefined;
@@ -268,6 +284,7 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
       const service = await this.getService(context);
       captureRun = await service.openCaptureRun({ explicit: true, launchBrowser });
       const comparisons: VisualComparison[] = [];
+      const push = (comparison: VisualComparison) => comparisons.push({ ...comparison, baselineDir: scope });
       const newBaselines: string[] = [];
 
       for (const url of urls) {
@@ -302,7 +319,7 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
               ? captureResult.error.message // #1696: already says what was not captured and why
               : `Screenshot capture failed: ${captureResult.error.message}`;
           if (notMeasuredReason || !captureResult.success) {
-            comparisons.push({
+            push({
               url,
               viewport,
               status: 'not-measured',
@@ -318,14 +335,15 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
           const capture = captureEvidence(screenshot.metadata);
 
           // Check for existing baseline
-          const existingBaseline = await service.getBaseline(url, domainViewport);
+          // #1760: only a baseline recorded in this baselineDir is a reference
+          const existingBaseline = await service.getBaseline(url, domainViewport, scope);
 
           if (!existingBaseline) {
             // No baseline exists - set this as the new baseline.
             // #1713: setBaseline refuses an invalid image; then nothing is new.
-            const baselineResult = await service.setBaseline(screenshot);
+            const baselineResult = await service.setBaseline(screenshot, scope);
             if (!baselineResult.success) {
-              comparisons.push({
+              push({
                 url,
                 viewport,
                 status: 'not-measured',
@@ -338,7 +356,7 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
             }
             newBaselines.push(screenshot.path.value);
 
-            comparisons.push({
+            push({
               url,
               viewport,
               status: 'new',
@@ -348,6 +366,23 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
               ...(capture ? { capture } : {}),
             });
           } else {
+            // #1760: a reference captured in the other fullPage mode is not
+            // comparable; not measured, and the reference is kept.
+            const incompatible = baselineIncompatibilityReason(existingBaseline, screenshot);
+            if (incompatible) {
+              push({
+                url,
+                viewport,
+                status: 'not-measured',
+                diffPercentage: -1,
+                diffPixels: 0,
+                measured: false,
+                notMeasuredReason: incompatible,
+                baselineId: existingBaseline.id,
+              });
+              continue;
+            }
+
             // Compare against baseline using real service
             const diffResult = await service.compare(screenshot, existingBaseline.id);
 
@@ -355,7 +390,7 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
               // #1713: an unmeasured diff (invalid image, or differing bytes with
               // no pixel backend) is not a 100% failure; report it with its reason.
               const notMeasuredDiff = diffResult.error.name === 'VisualDiffNotMeasuredError';
-              comparisons.push({
+              push({
                 url,
                 viewport,
                 status: notMeasuredDiff ? 'not-measured' : 'failed',
@@ -363,6 +398,7 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
                 diffPixels: 0,
                 ...(notMeasuredDiff ? { measured: false } : {}),
                 notMeasuredReason: notMeasuredDiff ? diffResult.error.message : undefined,
+                baselineId: existingBaseline.id,
               });
               continue;
             }
@@ -370,7 +406,7 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
             const diff = diffResult.value;
             const passed = diff.diffPercentage <= threshold;
 
-            comparisons.push({
+            push({
               url,
               viewport,
               status: passed ? 'passed' : 'failed',
@@ -378,6 +414,7 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
               diffPixels: diff.diffPixels,
               screenshotPath: screenshot.path.value,
               baselinePath: existingBaseline.path.value,
+              baselineId: existingBaseline.id,
               diffImagePath: diff.diffImagePath?.value,
               regions: diff.regions?.map((r) => ({
                 x: r.x,
@@ -763,8 +800,12 @@ const VISUAL_COMPARE_SCHEMA: MCPToolSchema = {
     },
     baselineDir: {
       type: 'string',
-      description: 'Directory for baseline images',
+      // #1760: a logical baseline store; each value keeps its own references
+      description: 'Baseline store name. A comparison only uses a baseline recorded under the same baselineDir ' +
+        '(./a/ and a are the same). Baselines are kept in AQE memory; no images are written to this directory.',
       default: '.visual-baselines',
+      minLength: 1,
+      maxLength: MAX_BASELINE_SCOPE_LENGTH,
     },
     threshold: {
       type: 'number',

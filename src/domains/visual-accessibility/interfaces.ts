@@ -346,14 +346,16 @@ export interface IVisualTestingService {
   compare(screenshot: Screenshot, baselineId: string): Promise<Result<VisualDiff>>;
 
   /**
-   * Set screenshot as new baseline
+   * Set screenshot as new baseline in a baseline scope (#1760: the
+   * normalized baselineDir; the default scope when omitted)
    */
-  setBaseline(screenshot: Screenshot): Promise<Result<string>>;
+  setBaseline(screenshot: Screenshot, scope?: string): Promise<Result<string>>;
 
   /**
-   * Get baseline for URL and viewport
+   * Get baseline for URL and viewport in a baseline scope (#1760); a
+   * baseline recorded in another scope is never returned
    */
-  getBaseline(url: string, viewport: Viewport): Promise<Screenshot | null>;
+  getBaseline(url: string, viewport: Viewport, scope?: string): Promise<Screenshot | null>;
 }
 
 export interface CaptureOptions {
