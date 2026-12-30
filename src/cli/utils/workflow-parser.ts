@@ -147,19 +147,6 @@ const CRON_PATTERNS = {
   minutely: '* * * * *',
 };
 
-/**
- * Dangerous property names that could lead to prototype pollution
- * SEC-002: Guard against prototype pollution in parsed YAML
- */
-const DANGEROUS_KEYS = ['__proto__', 'constructor', 'prototype'];
-
-/**
- * Check if a key is safe from prototype pollution
- */
-function isSafeKey(key: string): boolean {
-  return !DANGEROUS_KEYS.includes(key);
-}
-
 // ============================================================================
 // Pipeline Parser
 // ============================================================================
@@ -295,23 +282,12 @@ export function convertToWorkflowDefinition(
     // Map command to domain action
     const domainAction = mapCommandToDomainAction(stage.command);
 
-    // Build input mapping from params
-    const inputMapping: Record<string, string> = {};
-    if (stage.params) {
-      for (const [key, value] of Object.entries(stage.params)) {
-        // SEC-002: Guard against prototype pollution
-        if (!isSafeKey(key)) continue;
-        // For direct values, we'll store them in input context
-        inputMapping[key] = `input.${key}`;
-      }
-    }
-
     const step: WorkflowStepDefinition = {
       id: `stage-${stage.name.replace(/\s+/g, '-').toLowerCase()}`,
       name: stage.name,
       domain: domainAction.domain,
       action: domainAction.action,
-      inputMapping: Object.keys(inputMapping).length > 0 ? inputMapping : undefined,
+      params: stage.params,
       dependsOn: stage.depends_on?.map(dep => `stage-${dep.replace(/\s+/g, '-').toLowerCase()}`),
       timeout: stage.timeout ? stage.timeout * 1000 : undefined,
       continueOnFailure: stage.continue_on_failure,

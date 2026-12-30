@@ -28,6 +28,35 @@ const stageOf = (yaml: string) => {
   return result.pipeline!.stages[0];
 };
 
+const runWorkflow = async (yaml: string, args: string[], calls: number) => {
+  const dir = mkdtempSync(join(tmpdir(), 'aqe-1752-'));
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const orchestrator = new WorkflowOrchestrator(
+    { publish: vi.fn(async () => {}), subscribe: vi.fn(() => ({ unsubscribe: vi.fn() })) } as unknown as EventBus,
+    { search: vi.fn(async () => []), set: vi.fn(async () => {}) } as unknown as MemoryBackend,
+    {} as AgentCoordinator,
+    { enableEventTriggers: false, persistExecutions: false },
+  );
+  try {
+    const file = join(dir, 'pipeline.yaml');
+    writeFileSync(file, yaml);
+    await orchestrator.initialize();
+    const action = vi.fn(async (_input: Record<string, unknown>) => ok({ status: 'measured' }));
+    orchestrator.registerAction('visual-accessibility', 'runVisualTest', action);
+    const exit = vi.fn(async () => undefined) as unknown as (code: number) => Promise<never>;
+
+    await createWorkflowCommand({ workflowOrchestrator: orchestrator } as unknown as CLIContext, exit, async () => true)
+      .parseAsync(['run', file, ...args], { from: 'user' });
+
+    await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(calls));
+    return action.mock.calls.map(([input]) => input);
+  } finally {
+    await orchestrator.dispose();
+    log.mockRestore();
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 describe('pipeline stage params (#1752)', () => {
   it.each([
     ['a nested mapping', `      url: "http://x/"
@@ -51,32 +80,33 @@ describe('pipeline stage params (#1752)', () => {
   });
 
   it('delivers the nested value to the step action through `workflow run`', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'aqe-1752-'));
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    const orchestrator = new WorkflowOrchestrator(
-      { publish: vi.fn(async () => {}), subscribe: vi.fn(() => ({ unsubscribe: vi.fn() })) } as unknown as EventBus,
-      { search: vi.fn(async () => []), set: vi.fn(async () => {}) } as unknown as MemoryBackend,
-      {} as AgentCoordinator,
-      { enableEventTriggers: false, persistExecutions: false },
-    );
-    try {
-      const file = join(dir, 'pipeline.yaml');
-      writeFileSync(file, pipeline('      viewports:\n        - width: 800\n          height: 600'));
-      await orchestrator.initialize();
-      const action = vi.fn(async () => ok({ status: 'measured' }));
-      orchestrator.registerAction('visual-accessibility', 'runVisualTest', action);
-      const exit = vi.fn(async () => undefined) as unknown as (code: number) => Promise<never>;
+    const yaml = pipeline('      viewports:\n        - width: 800\n          height: 600');
+    expect(await runWorkflow(yaml, [], 1)).toEqual([{ viewports: [{ width: 800, height: 600 }] }]);
+  });
 
-      await createWorkflowCommand({ workflowOrchestrator: orchestrator } as unknown as CLIContext, exit, async () => true)
-        .parseAsync(['run', file], { from: 'user' });
+  it('gives each stage its own value when two stages set the same param', async () => {
+    const inputs = await runWorkflow(`name: visual
+stages:
+  - name: desktop
+    command: aqe visual test
+    params:
+      viewport: { width: 800, height: 600 }
+  - name: mobile
+    command: aqe visual test
+    depends_on: [desktop]
+    params:
+      viewport: { width: 375, height: 812 }
+`, [], 2);
+    expect(inputs).toEqual([
+      { viewport: { width: 800, height: 600 } },
+      { viewport: { width: 375, height: 812 } },
+    ]);
+  });
 
-      await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(1));
-      expect(action).toHaveBeenCalledWith({ viewports: [{ width: 800, height: 600 }] }, expect.anything());
-    } finally {
-      await orchestrator.dispose();
-      log.mockRestore();
-      rmSync(dir, { recursive: true, force: true });
-    }
+  it('lets a stage param win over `--params`, which conditions can still read', async () => {
+    const yaml = `${pipeline('      viewport: { width: 800, height: 600 }')}    condition: { path: input.env, operator: eq, value: ci }\n`;
+    const params = JSON.stringify({ env: 'ci', viewport: { width: 1, height: 1 } });
+    expect(await runWorkflow(yaml, ['--params', params], 1)).toEqual([{ viewport: { width: 800, height: 600 } }]);
   });
 
   it('treats empty optional fields as unset', () => {
