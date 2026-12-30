@@ -19,6 +19,7 @@ import {
   type AgentTrialTrajectory,
 } from './types.js';
 import { OtelTrialImportError, validateSingleOtelTrial } from './otel-trial-validation.js';
+import { parseToolObject } from './tool-arguments.js';
 import { resolveImportedFinalOutput } from './final-output-evidence.js';
 
 export interface OtelGenAiSpan {
@@ -100,8 +101,15 @@ export function toOtelGenAiSpans(trajectory: AgentTrialTrajectory): OtelGenAiSpa
     if (hasOrder) attrs['aqe.step.index'] = step.index;
     else delete attrs['aqe.step.index'];
     if (step.toolName) attrs['gen_ai.tool.name'] = step.toolName;
-    if (step.rawToolInput) attrs['gen_ai.tool.call.arguments'] = step.rawToolInput;
-    else if (step.toolArgs) attrs['gen_ai.tool.call.arguments'] = JSON.stringify(step.toolArgs);
+    // Preserve raw evidence for text rules without making structured-only
+    // arguments look like a literal user input on replay.
+    if (typeof step.rawToolInput === 'string') {
+      attrs['gen_ai.tool.call.arguments'] = step.rawToolInput;
+      attrs['aqe.tool.raw_input'] = true;
+    } else if (step.toolArgs) {
+      attrs['gen_ai.tool.call.arguments'] = JSON.stringify(step.toolArgs);
+      delete attrs['aqe.tool.raw_input'];
+    }
     if (step.role) attrs['gen_ai.message.role'] = step.role;
     if (step.text !== undefined) attrs['gen_ai.message.content'] = step.text;
     if (step.componentId) attrs['gen_ai.agent.name'] = step.componentId;
@@ -165,19 +173,6 @@ function inferStepKind(span: OtelGenAiSpan): AgentStepKind {
   return span.statusCode === 'ERROR' ? 'error' : 'message';
 }
 
-function parseToolArgs(raw: unknown): { toolArgs?: Record<string, unknown>; rawToolInput?: string } {
-  if (typeof raw !== 'string' || raw.length === 0) return {};
-  try {
-    const parsed = JSON.parse(raw);
-    if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return { toolArgs: parsed as Record<string, unknown> };
-    }
-  } catch {
-    // Non-JSON raw tool input (e.g. shell command)
-  }
-  return { rawToolInput: raw };
-}
-
 /** Only a complete zero-based permutation consistent with start times can resolve ties. */
 function inStepOrder(spans: readonly OtelGenAiSpan[]): OtelGenAiSpan[] | undefined {
   const ordered: OtelGenAiSpan[] = [];
@@ -234,7 +229,9 @@ export function fromOtelGenAiSpans(
         : typeof span.attributes['mcp.method.name'] === 'string'
           ? span.attributes['mcp.method.name']
           : undefined;
-    const { toolArgs, rawToolInput } = parseToolArgs(span.attributes['gen_ai.tool.call.arguments']);
+    const raw = span.attributes['gen_ai.tool.call.arguments'];
+    const toolArgs = typeof raw === 'string' ? parseToolObject(raw) : undefined;
+    const keepRaw = typeof raw === 'string' && (!toolArgs || span.attributes['aqe.tool.raw_input'] === true);
     const status: AgentStepStatus = span.statusCode === 'ERROR' ? 'error' : 'ok';
 
     const roleAttr = span.attributes['gen_ai.message.role'];
@@ -260,7 +257,7 @@ export function fromOtelGenAiSpans(
         : {}),
       ...(toolName ? { toolName } : {}),
       ...(toolArgs ? { toolArgs } : {}),
-      ...(rawToolInput ? { rawToolInput } : {}),
+      ...(keepRaw ? { rawToolInput: raw } : {}),
       status,
       ...(typeof span.attributes['error.type'] === 'string' ? { signalCode: span.attributes['error.type'] } : {}),
       ...(typeof span.attributes['aqe.delegation.intended'] === 'string'

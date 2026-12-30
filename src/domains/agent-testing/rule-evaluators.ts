@@ -5,6 +5,7 @@
  */
 
 import { matchesTiedToolOrder, tiedLoopFailure, unprecededGates } from './tied-tool-order.js';
+import { toolCallIdentity } from './tool-arguments.js';
 import { stableStringify } from './fault-bridge.js';
 import { compileRegex, RuleInconclusiveError } from './rule-validation.js';
 import type {
@@ -312,13 +313,11 @@ export function evalNoLoops(
   trajectory: AgentTrialTrajectory,
   severity: AssertionSeverity,
 ): TrajectoryAssertionFailure[] {
-  const signature = (step: AgentTrajectoryStep) =>
-    `${step.toolName}::${step.rawToolInput ?? stableStringify(step.toolArgs ?? {})}`;
   const calls = trajectory.steps.filter((step) => step.kind === 'tool_call' && step.toolName);
   if (calls.some((call, i) =>
     call.startOrderGroup !== undefined && call.startOrderGroup === calls[i - 1]?.startOrderGroup
   )) {
-    const detail = tiedLoopFailure(calls, rule, signature);
+    const detail = tiedLoopFailure(calls, rule, toolCallIdentity);
     return detail ? [{ ruleId: rule.id, ruleKind: rule.kind, severity, detail }] : [];
   }
 
@@ -328,7 +327,7 @@ export function evalNoLoops(
   let streak = 0;
 
   for (const step of calls) {
-    const sig = signature(step);
+    const sig = toolCallIdentity(step);
     streak = sig === prevSig ? streak + 1 : 1;
     prevSig = sig;
 
