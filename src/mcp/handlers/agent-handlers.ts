@@ -348,8 +348,10 @@ interface AgentStatusResult {
   capabilities: string[];
   performance?: {
     tasksCompleted: number;
-    averageTime: number;
-    successRate: number;
+    /** Mean duration in ms of completed tasks with both timestamps. */
+    averageTime: number | null;
+    /** Completed / (completed + failed), or null when neither was observed. */
+    successRate: number | null;
   };
 }
 
@@ -377,8 +379,8 @@ export async function handleAgentStatus(
       };
     }
 
-    // Get real performance metrics for this agent
-    const taskStats = MetricsCollector.getAgentTaskStats(agent.id);
+    const { completed, failed, averageDuration } = agentTaskStats(queen!.listTasks(), agent.id);
+    const finished = completed + failed;
 
     const result: AgentStatusResult = {
       agentId: agent.id,
@@ -388,9 +390,9 @@ export async function handleAgentStatus(
       startedAt: agent.startedAt?.toISOString(),
       capabilities: [], // Would need to track in agent info
       performance: {
-        tasksCompleted: taskStats.tasksCompleted,
-        averageTime: taskStats.averageTime,
-        successRate: taskStats.successRate,
+        tasksCompleted: completed,
+        averageTime: averageDuration,
+        successRate: finished > 0 ? completed / finished : null,
       },
     };
 

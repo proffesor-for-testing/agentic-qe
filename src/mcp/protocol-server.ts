@@ -1065,7 +1065,7 @@ export class MCPProtocolServer {
     this.registerTool({
       definition: {
         name: 'agent_status',
-        description: 'Get detailed status and current task of a specific agent. Example: agent_status({ agentId: "agent-1" })',
+        description: 'Get agent status and performance from retained tasks. Success rate and average completion time (ms) are null when unmeasured. Example: agent_status({ agentId: "agent-1" })',
         category: 'agent',
         isConcurrencySafe: true,
         isCacheable: false,

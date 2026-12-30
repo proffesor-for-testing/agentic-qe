@@ -377,17 +377,14 @@ describe('Agent Handlers', () => {
       expect(result.data!.status).toBeDefined();
     });
 
-    it('should include performance metrics', async () => {
+    it('reports no average or success rate for an agent with no tasks', async () => {
       const spawnResult = await handleAgentSpawn({ domain: 'test-generation' });
       const result = await handleAgentStatus({
         agentId: spawnResult.data!.agentId,
       });
 
       expect(result.success).toBe(true);
-      expect(result.data!.performance).toBeDefined();
-      expect(result.data!.performance!.tasksCompleted).toBeGreaterThanOrEqual(0);
-      expect(result.data!.performance!.averageTime).toBeGreaterThanOrEqual(0);
-      expect(result.data!.performance!.successRate).toBeGreaterThanOrEqual(0);
+      expect(result.data!.performance).toEqual({ tasksCompleted: 0, averageTime: null, successRate: null });
     });
 
     it('should include startedAt timestamp', async () => {

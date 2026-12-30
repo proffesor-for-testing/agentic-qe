@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { handleAgentSpawn, handleAgentMetrics } from '../../../src/mcp/handlers/agent-handlers';
+import { handleAgentSpawn, handleAgentMetrics, handleAgentStatus } from '../../../src/mcp/handlers/agent-handlers';
 import { handleFleetInit, disposeFleet, getFleetState } from '../../../src/mcp/handlers/core-handlers';
 import { handleTaskSubmit } from '../../../src/mcp/handlers/task-handlers';
 import type { TaskExecution } from '../../../src/coordination/queen-types';
@@ -86,6 +86,9 @@ describe('agent_metrics scope (#1748)', () => {
 
     expect(b.data!.taskStats).toEqual({ scope: 'agent', completed: 2, failed: 1, inProgress: 1, averageDuration: 200 });
     expect(i.data!.taskStats).toEqual({ scope: 'agent', completed: 0, failed: 0, inProgress: 0, averageDuration: null });
+
+    const status = await handleAgentStatus({ agentId: busy });
+    expect(status.data!.performance).toEqual({ tasksCompleted: 2, averageTime: 200, successRate: 2 / 3 });
   });
 
   it('a completed task without timestamps is counted but not averaged', async () => {
@@ -97,6 +100,8 @@ describe('agent_metrics scope (#1748)', () => {
     const r = await handleAgentMetrics({ agentId });
 
     expect(r.data!.taskStats).toMatchObject({ completed: 1, averageDuration: null });
+    const status = await handleAgentStatus({ agentId });
+    expect(status.data!.performance).toEqual({ tasksCompleted: 1, averageTime: null, successRate: 1 });
   });
 
   it('an idle agent does not inherit a real failed task from another agent', async () => {
@@ -114,6 +119,10 @@ describe('agent_metrics scope (#1748)', () => {
 
     expect(w.data!.taskStats).toMatchObject({ scope: 'agent', completed: 0, failed: 1 });
     expect(i.data!.taskStats).toMatchObject({ scope: 'agent', completed: 0, failed: 0, inProgress: 0 });
+    const workerStatus = await handleAgentStatus({ agentId: worker });
+    const idleStatus = await handleAgentStatus({ agentId: idle });
+    expect(workerStatus.data!.performance).toEqual({ tasksCompleted: 0, averageTime: null, successRate: 0 });
+    expect(idleStatus.data!.performance).toEqual({ tasksCompleted: 0, averageTime: null, successRate: null });
     expect(getFleetState().queen!.getMetrics().tasksFailed).toBe(1);
     // The worker that ran the task is counted by its real status, not as idle.
     expect(i.data!.fleet).toMatchObject({ totalAgents: 2, activeAgents: 1, idleAgents: 0 });
