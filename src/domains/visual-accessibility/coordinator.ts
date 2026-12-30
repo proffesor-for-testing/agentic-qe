@@ -667,9 +667,10 @@ export class VisualAccessibilityCoordinator
    */
   async getVisualTestingStatus(): Promise<Result<VisualTestingStatus, Error>> {
     try {
-      // Get baseline count
+      // Get baseline count. #1760: only scoped (v2) baselines are usable
+      // references; legacy unscoped records are never compared against.
       const baselineKeys = await this.memory.search(
-        'visual-accessibility:baseline:*',
+        'visual-accessibility:baseline:v2:*',
         1000,
         VISUAL_ACCESSIBILITY_READ
       );
@@ -1042,9 +1043,9 @@ export class VisualAccessibilityCoordinator
     const uniqueUrls = new Set<string>();
 
     // Parse each baseline key to extract viewport dimensions
-    // Key format: visual-accessibility:baseline:{urlHash}_{width}x{height}_{scale}
+    // Key format (#1760): visual-accessibility:baseline:v2:{scopeHash}:{urlHash}_{width}x{height}_{scale}
     for (const key of baselineKeys) {
-      const match = key.match(/baseline:([^_]+)_(\d+)x(\d+)_/);
+      const match = key.match(/baseline:v2:[^:]+:([^_]+)_(\d+)x(\d+)_/);
       if (match) {
         const [, urlHash, widthStr] = match;
         const width = parseInt(widthStr, 10);

@@ -29,6 +29,7 @@ import { FilePath } from '../../../../src/shared/value-objects';
 import { createCoordinatorTestContext, resetTestContext, type CoordinatorTestContext } from '../coordinator-test-utils';
 import { tinyPng } from './image-fixtures';
 import { hashUrl } from '../../../../src/domains/visual-accessibility/services/accessibility-tester-heuristics';
+import { DEFAULT_BASELINE_SCOPE, baselineRecordKey } from '../../../../src/domains/visual-accessibility/services/visual-baseline-store';
 
 const URL = 'https://example.com';
 const VIEWPORT = { width: 1, height: 1, deviceScaleFactor: 1, isMobile: false, hasTouch: false };
@@ -170,8 +171,9 @@ describe('visual-accessibility memory namespaces on HybridMemoryBackend (#1716)'
     });
 
     it('does not read a baseline from the default namespace (control)', async () => {
-      const key = (service as unknown as { getBaselineKey(u: string, v: typeof VIEWPORT): string }).getBaselineKey(URL, VIEWPORT);
-      await memory.set(`visual-accessibility:baseline:${key}`, shot('elsewhere'));
+      // #1760: the scoped key and record the service itself would write, in the wrong namespace
+      const key = baselineRecordKey(DEFAULT_BASELINE_SCOPE, URL, VIEWPORT);
+      await memory.set(key, { version: 2, scope: DEFAULT_BASELINE_SCOPE, url: URL, viewportKey: '1x1_1', screenshot: shot('elsewhere') });
 
       expect(await service.getBaseline(URL, VIEWPORT)).toBeNull();
     });
@@ -238,11 +240,14 @@ describe('visual-accessibility memory namespaces on HybridMemoryBackend (#1716)'
       expect(approved.success).toBe(true);
       const keys = await memory.search('visual-accessibility:baseline:*', 10, VA_NS);
       expect(keys).toHaveLength(1);
-      expect((await memory.get<Screenshot>(keys[0], VA_NS))?.id).toBe('next');
+      // #1760: a scoped record; approval writes the default scope
+      expect(keys[0]).toBe(baselineRecordKey(DEFAULT_BASELINE_SCOPE, URL, VIEWPORT));
+      expect((await memory.get<{ screenshot: Screenshot }>(keys[0], VA_NS))?.screenshot.id).toBe('next');
     });
 
     it('getVisualTestingStatus counts baselines and pending diffs in its namespace only', async () => {
-      await memory.set('visual-accessibility:baseline:a', shot('a'), VA_NS);
+      await memory.set(baselineRecordKey(DEFAULT_BASELINE_SCOPE, URL, VIEWPORT), { screenshot: shot('a') }, VA_NS);
+      await memory.set('visual-accessibility:baseline:legacy', shot('l'), VA_NS); // #1760: unscoped, never a reference
       await memory.set('visual-accessibility:diff:a_b', { status: 'changed' }, VA_NS);
       await memory.set('visual-accessibility:diff:a_c', { status: 'identical' }, VA_NS);
       await memory.set('visual-accessibility:baseline:ignored', shot('z')); // default namespace (control)
@@ -250,6 +255,8 @@ describe('visual-accessibility memory namespaces on HybridMemoryBackend (#1716)'
       const status = await coordinator.getVisualTestingStatus();
 
       expect(status.success && status.value).toMatchObject({ baselineCount: 1, pendingReviews: 1 });
+      // #1760: the viewport is parsed from the scoped key (1x1 is a mobile width)
+      expect(status.success && status.value.coverageByViewport.get('mobile')).toBe(100);
     });
 
     it('restores saved workflow state on initialize', async () => {
