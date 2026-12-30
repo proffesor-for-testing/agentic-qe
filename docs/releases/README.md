@@ -4,6 +4,7 @@ All Agentic QE release notes organized by version.
 
 | Version | Date | Highlights |
 |---------|------|------------|
+| [v3.17.3](v3.17.3.md) | 2026-12-30 | Real visual regression; per-agent metrics and status; daemon CI fixes. |
 | [v3.17.2](v3.17.2.md) | 2026-12-28 | Real health on fresh MCP; no fake Vibium fallback; honest trace import. |
 | [v3.17.1](v3.17.1.md) | 2026-12-25 | MCP checks tool inputs; no invented responsive results; honest exits. |
 | [v3.17.0](v3.17.0.md) | 2026-12-24 | No invented visual/MCP results; test schedule runs tests; eval upgrades. |

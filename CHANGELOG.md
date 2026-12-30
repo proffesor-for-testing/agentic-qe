@@ -7,6 +7,101 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.17.3] - 2026-12-30
+
+Visual regression is real. Explicit visual runs take real screenshots
+through agent-browser and compare them pixel by pixel, and each
+`baselineDir` keeps its own baselines. `agent_metrics` and `agent_status`
+report the agent you asked about instead of fleet or server figures. The
+quality daemon alerts on a CI workflow that is already red when it
+starts. Agent-testing verdicts no longer change with span IDs or JSON
+key order.
+
+### Changed (may affect scripts)
+
+- **`agent_metrics` resource figures are labelled as server figures**
+  ([#1695]). `resourceStats` is gone. The same CPU and memory figures are
+  now in `processResourceStats`, with `scope: "mcp-server-process"`. They
+  always described the MCP server process, which hosts every agent, not
+  the agent you asked about.
+- **`agent_metrics` task stats belong to the agent** ([#1748]).
+  `taskStats` counts the tasks of the requested agent and gains `scope`
+  and `inProgress`; `averageDuration` is `null` when the agent has no
+  completed task. The fleet counts (`totalAgents`, `activeAgents`,
+  `idleAgents`, `failedAgents`, `utilization`, and the new
+  `completedAgents`) are no longer top-level. They are under `fleet`.
+  `idleAgents` counts agents whose status is `idle`, and `failedAgents`
+  is a real count instead of a fixed `0`.
+- **`agent_status` performance comes from real tasks** ([#1755]). It is
+  measured from the agent's tasks of the last hour. When the agent has no
+  finished task, `averageTime` and `successRate` are `null`. Before, they
+  were `0` and `1.0`, so an idle or failed agent showed 100% success.
+- **Explicit visual runs launch a headless browser** ([#1710]).
+  `qe/visual/compare`, a visual test stage in `aqe workflow run` or
+  `pipeline_*`, and a `run-visual-tests` task capture real screenshots
+  through agent-browser. `npx` may download agent-browser on first use.
+  To opt out, pass `launchBrowser: false` or set
+  `AQE_VISUAL_LAUNCH_BROWSER=false`; the run then reports not measured
+  with that reason. Passive checks, such as responsive testing, still
+  launch nothing.
+- **`qe/visual/compare` threshold is a percent** ([#1710]). `threshold`
+  is the accepted share of changed pixels, from 0 to 100, on the same
+  scale as `diffPercentage`. The default is 0.1. A value outside that
+  range or of the wrong type is rejected before any capture.
+- **Visual baselines are kept per `baselineDir`** ([#1760]). Two suites
+  that capture the same page with different `baselineDir` values no
+  longer share a baseline. Each result reports `baselineDir` and the
+  `baselineId` it was compared against. An empty, control-character or
+  overlong `baselineDir` is rejected. Baselines saved before this upgrade
+  are ignored, not deleted, so each suite's first run reports `new` once.
+
+### Added
+
+- **Pixel-by-pixel visual diff** ([#1710]). Differing PNG screenshots are
+  compared with pixelmatch: changed pixels, changed percentage, changed
+  regions and an optional diff image, with evidence naming the engine
+  and its settings. Images of different sizes, differing JPEGs and PNGs
+  that do not decode stay not measured, with a reason. pixelmatch and
+  pngjs are new optional dependencies.
+- **Quality daemon throttling is visible** ([#1749]). `aqe daemon status`
+  shows `throttleReason` and `throttledTicks`.
+
+### Fixed
+
+- **`ViewportCaptureService.compareScreenshots`** ([#1710]) reported
+  every comparison as a 0% difference match. It now returns the measured
+  result.
+- **Quality daemon CI alerts across restarts** ([#1623]). The daemon
+  remembers which CI workflows were red. A workflow that is already red
+  when the daemon starts raises one alert, a restart while it stays red
+  raises none, and a workflow that failed while the daemon was stopped is
+  reported on the first poll.
+- **Quality daemon CI polls on busy machines** ([#1749]). CPU load no
+  longer skips the CI poll. Memory pressure still skips it, as before.
+- **Agent-testing verdicts for tied tool calls** ([#1729]). Tool calls
+  that started in the same millisecond are no longer ordered by their
+  span IDs. Their order comes from AQE's step index when it is complete
+  and consistent; otherwise order rules report the case as inconclusive.
+- **Stable `no-loops` verdicts** ([#1745]). Repeated tool calls are
+  compared by value, so an OpenTelemetry export and reimport, or a
+  different JSON key order, no longer changes the verdict.
+
+### Known issues
+
+- **Installs with `--omit=optional` break the fleet MCP tools**
+  ([#1756]). Use a normal install until this is fixed.
+
+[#1623]: https://github.com/proffesor-for-testing/agentic-qe/issues/1623
+[#1695]: https://github.com/proffesor-for-testing/agentic-qe/issues/1695
+[#1710]: https://github.com/proffesor-for-testing/agentic-qe/issues/1710
+[#1729]: https://github.com/proffesor-for-testing/agentic-qe/issues/1729
+[#1745]: https://github.com/proffesor-for-testing/agentic-qe/issues/1745
+[#1748]: https://github.com/proffesor-for-testing/agentic-qe/issues/1748
+[#1749]: https://github.com/proffesor-for-testing/agentic-qe/issues/1749
+[#1755]: https://github.com/proffesor-for-testing/agentic-qe/issues/1755
+[#1756]: https://github.com/proffesor-for-testing/agentic-qe/issues/1756
+[#1760]: https://github.com/proffesor-for-testing/agentic-qe/issues/1760
+
 ## [3.17.2] - 2026-12-28
 
 More honest answers when something was not measured. `aqe_health` on a
