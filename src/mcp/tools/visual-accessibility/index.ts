@@ -62,7 +62,7 @@ export interface VisualCompareResult {
 export interface VisualComparison {
   url: string;
   viewport: Viewport;
-  /** 'not-measured' (#1681): no screenshot was captured, so nothing was compared and no baseline was recorded. */
+  /** 'not-measured' (#1681/#1768): no pixel comparison ran (no screenshot, no baseline recorded, or the reference could not be compared); never a pass or failure. */
   status: 'passed' | 'failed' | 'new' | 'not-measured';
   /** 0-100 when measured; -1 when not measured (#1681). */
   diffPercentage: number;
@@ -351,6 +351,7 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
                 diffPixels: 0,
                 measured: false,
                 notMeasuredReason: baselineResult.error.message,
+                screenshotPath: screenshot.path.value,
               });
               continue;
             }
@@ -383,21 +384,23 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
               continue;
             }
 
-            // Compare against baseline using real service
-            const diffResult = await service.compare(screenshot, existingBaseline.id);
+            // #1768: compare against the validated scoped record itself, not a
+            // by-ID lookup that a split or interrupted write could have lost.
+            const diffResult = await service.compare(screenshot, existingBaseline);
 
             if (!diffResult.success) {
-              // #1713: an unmeasured diff (invalid image, or differing bytes with
-              // no pixel backend) is not a 100% failure; report it with its reason.
-              const notMeasuredDiff = diffResult.error.name === 'VisualDiffNotMeasuredError';
+              // #1713/#1768: no pixel comparison ran (invalid or missing reference
+              // image, storage error, no pixel backend), so this is not measured,
+              // never a 100% failure; the reference is kept and named.
               push({
                 url,
                 viewport,
-                status: notMeasuredDiff ? 'not-measured' : 'failed',
-                diffPercentage: notMeasuredDiff ? -1 : 100,
+                status: 'not-measured',
+                diffPercentage: -1,
                 diffPixels: 0,
-                ...(notMeasuredDiff ? { measured: false } : {}),
-                notMeasuredReason: notMeasuredDiff ? diffResult.error.message : undefined,
+                measured: false,
+                notMeasuredReason: diffResult.error.message,
+                screenshotPath: screenshot.path.value,
                 baselineId: existingBaseline.id,
               });
               continue;
@@ -913,8 +916,16 @@ async function screenshotNotCapturedReason(screenshotPath: string): Promise<stri
 function generateVisualRecommendations(comparisons: VisualComparison[], summary: VisualSummary): string[] {
   const recs: string[] = [];
 
-  if (summary.notMeasured > 0) {
-    recs.push(`${summary.notMeasured} comparison(s) not measured: no screenshot was captured. Capture screenshots with a browser before comparing.`);
+  // #1768: a capture that was taken but could not be recorded or compared
+  // (it names its screenshot or reference) is not a capture failure.
+  const captured = comparisons.filter((c) => c.status === 'not-measured'
+    && (c.baselineId !== undefined || c.screenshotPath !== undefined)).length;
+  const notCaptured = summary.notMeasured - captured;
+  if (notCaptured > 0) {
+    recs.push(`${notCaptured} comparison(s) not measured: no screenshot was captured. Capture screenshots with a browser before comparing.`);
+  }
+  if (captured > 0) {
+    recs.push(`${captured} comparison(s) not measured although a screenshot was captured: the baseline could not be recorded or compared (see notMeasuredReason). No existing baseline was replaced.`);
   }
   if (summary.total > 0 && summary.notMeasured === summary.total) {
     return recs;
