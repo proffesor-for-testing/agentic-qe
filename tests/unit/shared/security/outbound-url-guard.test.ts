@@ -273,6 +273,20 @@ describe('fetch()', () => {
     await expect(guard.fetch(`http://public.test:${edge.port}/slow`, {}, { timeoutMs: 200 })).rejects.toThrow();
   });
 
+  it('connects directly and ignores proxy environment variables', async () => {
+    // A proxy would connect on the guard's behalf to an address it never saw.
+    vi.stubEnv('HTTP_PROXY', 'http://127.0.0.1:9');
+    vi.stubEnv('http_proxy', 'http://127.0.0.1:9');
+    vi.stubEnv('NODE_USE_ENV_PROXY', '1');
+    try {
+      const { guard } = guardWith({ 'public.test': pub });
+      const response = await guard.fetch(`http://public.test:${edge.port}/data`);
+      expect(response.status).toBe(200);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('reaches localhost only with the opt-in', async () => {
     const { guard } = guardWith({ localhost: [{ address: '127.0.0.1', family: 4 }] });
     await expect(guard.fetch(`http://localhost:${internal.port}/`)).rejects.toBeInstanceOf(OutboundUrlBlockedError);
