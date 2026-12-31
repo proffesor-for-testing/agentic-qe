@@ -151,14 +151,16 @@ describe('ContractValidateTool provider verification: blocked by default', () =>
     const { tool } = toolWith({ 'intranet.test': [{ address: '127.0.0.1', family: 4 }] });
     const verification = await verify(tool, `http://intranet.test:${internal.port}`);
     expect(internalHits).toBe(0);
-    expect(verification.failures[0].actual).toContain('resolves to 127.0.0.1');
+    expect(verification.failures[0].actual).toContain('resolves to a non-public address');
+    expect(verification.failures[0].actual).not.toContain('127.0.0.1');
   });
 
   it('refuses a hostname with mixed public and private records', async () => {
     const { tool } = toolWith({ 'mixed.test': [...pub, { address: '10.0.0.5', family: 4 }] });
     const verification = await verify(tool, `http://mixed.test:${internal.port}`);
     expect(verification.passed).toBe(false);
-    expect(verification.failures[0].actual).toContain('10.0.0.5');
+    expect(verification.failures[0].actual).toContain('resolves to a non-public address');
+    expect(verification.failures[0].actual).not.toContain('10.0.0.5');
   });
 
   it('refuses DNS rebinding (first answer public, connect-time answer private)', async () => {

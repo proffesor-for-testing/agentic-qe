@@ -14,9 +14,11 @@
  *                and broadcast. Blocked even with the private-network opt-in.
  *
  * IPv6 addresses that embed an IPv4 address (IPv4-mapped ::ffff:0:0/96,
- * IPv4-compatible ::/96, NAT64 64:ff9b::/96, 6to4 2002::/16) take the tier of
- * the embedded IPv4 address, so a mapped loopback is treated as loopback and a
- * DNS64-synthesised address of a public host stays public.
+ * IPv4-compatible ::/96, SIIT ::ffff:0:0:0/96, NAT64 64:ff9b::/96 and the
+ * local-use 64:ff9b:1::/48, 6to4 2002::/16) take the tier of the embedded
+ * IPv4 address (at least `private` for compatible, SIIT and local-use NAT64),
+ * so a mapped loopback is treated as loopback, an embedded metadata address
+ * is forbidden, and a DNS64-synthesised address of a public host stays public.
  *
  * @module shared/security/outbound-ip-policy
  */
@@ -107,6 +109,13 @@ export function ipv6ToWords(address: string): number[] | null {
   return words.length === 8 && words.every((word) => Number.isInteger(word)) ? words : null;
 }
 
+/** IPv4 at the RFC 6052 positions for prefix lengths 48, 56, 64 and 96. */
+function rfc6052Candidates(words: number[]): string[] {
+  const bytes = words.flatMap((word) => [word >> 8, word & 0xff]);
+  const pick = (indexes: number[]) => indexes.map((i) => bytes[i]).join('.');
+  return [pick([6, 7, 9, 10]), pick([7, 9, 10, 11]), pick([9, 10, 11, 12]), pick([12, 13, 14, 15])];
+}
+
 function wordsToIPv4(high: number, low: number): string {
   return [high >> 8, high & 0xff, low >> 8, low & 0xff].join('.');
 }
@@ -127,6 +136,15 @@ function classifyIPv6(words: number[]): AddressTier {
   // IPv4-compatible ::a.b.c.d (deprecated), also covers :: and ::1
   if (firstFiveZero && words[5] === 0) {
     return stricter('private', classifyIPv4(wordsToIPv4(words[6], words[7])));
+  }
+  // SIIT IPv4-translated ::ffff:0:a.b.c.d (RFC 2765 / 6145)
+  if (words.slice(0, 4).every((word) => word === 0) && words[4] === 0xffff && words[5] === 0) {
+    return stricter('private', classifyIPv4(wordsToIPv4(words[6], words[7])));
+  }
+  // Local-use NAT64 64:ff9b:1::/48 (RFC 8215): the operator picks the prefix
+  // length, so every RFC 6052 position is checked and the strictest wins.
+  if (words[0] === 0x64 && words[1] === 0xff9b && words[2] === 1) {
+    return rfc6052Candidates(words).reduce<AddressTier>((tier, v4) => stricter(tier, classifyIPv4(v4)), 'private');
   }
   // NAT64 well-known prefix 64:ff9b::/96 (DNS64 synthesises these)
   if (words[0] === 0x64 && words[1] === 0xff9b && words.slice(2, 6).every((word) => word === 0)) {

@@ -15,13 +15,14 @@
  * - follows redirects manually, re-validating every hop, up to a hop cap;
  * - bounds the request with a deadline and the response body with a size cap.
  *
- * Loopback is allowed by default only when the caller's URL names it
- * literally: host `localhost` / `*.localhost` (resolved to 127.0.0.1 and ::1
- * without DNS), a 127.0.0.0/8 literal, `[::1]` or an IPv4-mapped 127.x literal.
- * A redirect into loopback from a non-loopback hop, and a DNS name that
- * resolves to loopback, are refused. A loopback-to-loopback redirect is fine.
- * Call sites whose URL comes from a remote party pass
- * `allowExplicitLoopback: false`.
+ * Loopback is refused by default. A call site may pass
+ * `allowExplicitLoopback: true` (contract provider verification reads do) to
+ * admit loopback that the caller's URL names literally: host `localhost` /
+ * `*.localhost` (127.0.0.1 and ::1, no DNS), a 127.0.0.0/8 literal, `[::1]`
+ * or an IPv4-mapped 127.x literal. It applies to GET, HEAD and OPTIONS only;
+ * a state-changing method never gets it. Even then a redirect into loopback
+ * from a non-loopback hop, and a DNS name that resolves to loopback, are
+ * refused; a loopback-to-loopback redirect is fine.
  *
  * Other private networks (RFC 1918, CGNAT, ULA, ...) and loopback reached any
  * other way are blocked unless the call site passes `allowPrivateNetwork:
@@ -29,7 +30,8 @@
  *
  * Requests go through node:http / node:https rather than global fetch because
  * global fetch cannot be given a custom connect-time lookup without an extra
- * dependency. Proxy environment variables are not used.
+ * dependency. Proxy environment variables are not used (a proxy would
+ * connect to an address the guard never checked).
  *
  * @module shared/security/outbound-url-guard
  */
@@ -39,6 +41,9 @@ import * as https from 'node:https';
 import { isIP, type LookupFunction } from 'node:net';
 import { lookup as dnsLookup } from 'dns/promises';
 import { classifyAddress, isLoopbackAddress, isTierAllowed, type AddressTier } from './outbound-ip-policy.js';
+import { LoggerFactory } from '../../logging/index.js';
+
+const logger = LoggerFactory.create('outbound-url-guard');
 
 export const DEFAULT_MAX_REDIRECTS = 5;
 export const DEFAULT_TIMEOUT_MS = 15_000;
@@ -49,11 +54,17 @@ export interface OutboundGuardOptions {
   allowPrivateNetwork?: boolean;
   /**
    * Allow loopback when the caller's URL names it literally (localhost,
-   * 127.0.0.0/8, [::1]). Redirects into loopback from another host and DNS
-   * answers pointing at loopback are still refused. Default true.
+   * 127.0.0.0/8, [::1]), for GET / HEAD / OPTIONS only. Redirects into
+   * loopback from another host and DNS answers pointing at loopback are still
+   * refused. Default false.
    */
   allowExplicitLoopback?: boolean;
+  /** Deadline for check()'s DNS resolution. Default DEFAULT_TIMEOUT_MS. */
+  timeoutMs?: number;
 }
+
+/** Methods that may use explicit loopback: reads without side effects. */
+const LOOPBACK_SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 export interface GuardedFetchOptions extends OutboundGuardOptions {
   /** Redirect hops to follow (each re-validated). 0 returns the 3xx as is. */
@@ -173,7 +184,10 @@ function checkResolved(host: string, records: ResolvedAddress[], allowPrivate: b
   for (const record of records) {
     const tier = classifyAddress(record.address);
     if (!isTierAllowed(tier, allowPrivate)) {
-      return `${describeBlock(host, tier)} (resolves to ${record.address})`;
+      // The caller sees the decision, not the internal address: printing it
+      // would let a caller map internal host names.
+      logger.debug(`Outbound destination ${host} refused: resolves to ${record.address} (${tier})`);
+      return `${describeBlock(host, tier)} (resolves to a non-public address)`;
     }
   }
   return null;
@@ -218,7 +232,7 @@ export function createOutboundGuard(overrides: Partial<OutboundGuardDeps> = {}):
 
   async function check(url: string | URL, options: OutboundGuardOptions = {}): Promise<OutboundCheckResult> {
     const allowPrivate = options.allowPrivateNetwork === true;
-    const sync = checkSync(url, allowPrivate, options.allowExplicitLoopback !== false, false);
+    const sync = checkSync(url, allowPrivate, options.allowExplicitLoopback === true, false);
     if (!sync.ok) return sync;
     if (sync.literal) return { ok: true, url: sync.url, host: sync.host, addresses: [sync.host] };
     if (isLocalhostName(sync.host)) {
@@ -226,7 +240,7 @@ export function createOutboundGuard(overrides: Partial<OutboundGuardDeps> = {}):
     }
     let records: ResolvedAddress[];
     try {
-      records = await deps.resolve(sync.host);
+      records = await withDeadline(deps.resolve(sync.host), options.timeoutMs ?? DEFAULT_TIMEOUT_MS, sync.host);
     } catch (error) {
       return { ok: false, reason: `DNS lookup failed for ${sync.host}: ${(error as Error).message}` };
     }
@@ -336,8 +350,10 @@ export function createOutboundGuard(overrides: Partial<OutboundGuardDeps> = {}):
     let headers = headersToRecord(init.headers);
     let body = bodyToBuffer(init.body);
     let current: string | URL = input;
-    // Explicit loopback holds only while every hop so far named loopback.
-    let loopbackOk = options.allowExplicitLoopback !== false;
+    // Explicit loopback: opt-in per call site, reads only, and it holds only
+    // while every hop so far named loopback. Checked per hop because a
+    // redirect may turn the method into GET; an initial POST never gets it.
+    let loopbackOk = options.allowExplicitLoopback === true && LOOPBACK_SAFE_METHODS.has(method);
 
     for (let hop = 0; ; hop++) {
       const sync = checkSync(current, allowPrivate, loopbackOk, hop > 0);
@@ -362,6 +378,9 @@ export function createOutboundGuard(overrides: Partial<OutboundGuardDeps> = {}):
         continue;
       }
 
+      if (reply.status < 200 || reply.status > 599) {
+        throw new Error(`Invalid HTTP status ${reply.status} from ${sync.url.origin}`);
+      }
       const response = new Response(NULL_BODY_STATUSES.has(reply.status) ? null : new Uint8Array(reply.body), {
         status: reply.status,
         statusText: reply.statusText,
@@ -373,6 +392,15 @@ export function createOutboundGuard(overrides: Partial<OutboundGuardDeps> = {}):
   }
 
   return { check, fetch: guardedFetch };
+}
+
+function withDeadline<T>(work: Promise<T>, ms: number, host: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`DNS lookup timed out after ${ms}ms for ${host}`)), ms);
+    timer.unref?.();
+  });
+  return Promise.race([work, expired]).finally(() => clearTimeout(timer));
 }
 
 function pairs(rawHeaders: string[]): Array<[string, string]> {
@@ -390,9 +418,8 @@ export const checkOutboundUrl = defaultGuard.check;
 export const guardedFetch = defaultGuard.fetch;
 
 /**
- * Operator opt-in for caller-supplied URLs on private networks, and for
- * loopback reached other than by naming it (contract provider verification,
- * QCSD website extraction). It is an
+ * Operator opt-in for caller-supplied URLs on loopback and private networks
+ * (contract provider verification, QCSD website extraction). It is an
  * environment variable on purpose: the caller that supplies the URL must not
  * be able to lift the restriction itself.
  */

@@ -27,6 +27,7 @@ export interface RequestOptions {
   /**
    * Send the request through the outbound URL guard (public destinations
    * only unless allowPrivateNetwork; DNS pinned; redirects re-validated).
+   * allowExplicitLoopback only takes effect for GET / HEAD / OPTIONS.
    * Use it whenever a caller, agent or contract controls the URL.
    */
   outboundGuard?: Omit<GuardedFetchOptions, 'timeoutMs'>;

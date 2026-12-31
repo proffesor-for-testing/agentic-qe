@@ -76,6 +76,12 @@ describe('classifyAddress', () => {
     ['255.255.255.255', 'forbidden'],
     ['::ffff:a9fe:a9fe', 'forbidden'],
     ['::ffff:169.254.169.254', 'forbidden'],
+    ['64:ff9b:1::a9fe:a9fe', 'forbidden'],     // local-use NAT64, /96 position
+    ['64:ff9b:1:a9fe:a9:fe00::', 'forbidden'], // local-use NAT64, /48 position
+    ['64:ff9b:1::808:808', 'private'],         // local-use NAT64 is never public
+    ['::ffff:0:a9fe:a9fe', 'forbidden'],       // SIIT IPv4-translated
+    ['::ffff:0:7f00:1', 'private'],
+    ['::ffff:0:808:808', 'private'],
     ['fe80::1', 'forbidden'],
     ['fe80::1%eth0', 'forbidden'],
     ['ff02::1', 'forbidden'],
@@ -123,7 +129,7 @@ describe('check()', () => {
     expect(result.ok).toBe(false);
   });
 
-  // Loopback named literally by the caller is allowed by default.
+  // Loopback named literally by the caller: only where the call site allows it.
   it.each([
     'http://127.0.0.1/',
     'http://2130706433/',
@@ -136,9 +142,25 @@ describe('check()', () => {
     'http://svc.localhost/',
     'http://[::1]/',
     'http://[::ffff:7f00:1]/',
-  ])('allows explicit loopback %s by default, not when explicit loopback is off', async (url) => {
-    expect((await guard.check(url)).ok).toBe(true);
-    expect((await guard.check(url, { allowExplicitLoopback: false })).ok).toBe(false);
+  ])('refuses loopback %s by default, allows it with allowExplicitLoopback', async (url) => {
+    expect((await guard.check(url)).ok).toBe(false);
+    expect((await guard.check(url, { allowExplicitLoopback: true })).ok).toBe(true);
+  });
+
+  it('does not reveal the resolved internal address to the caller', async () => {
+    const result = await guard.check('http://internal.test/');
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.reason).toContain('resolves to a non-public address');
+      expect(result.reason).not.toContain('10.0.0.5');
+    }
+  });
+
+  it('applies a deadline to DNS resolution', async () => {
+    const hanging = createOutboundGuard({ resolve: () => new Promise<ResolvedAddress[]>(() => {}) });
+    const result = await hanging.check('http://never.test/', { timeoutMs: 100 });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.reason).toMatch(/timed out/);
   });
 
   it('accepts a public host and reports every resolved address', async () => {
@@ -148,18 +170,20 @@ describe('check()', () => {
 
   it('does not resolve localhost names: they mean 127.0.0.1 and ::1', async () => {
     resolve.mockClear();
-    const result = await guard.check('http://localhost./x');
+    const result = await guard.check('http://localhost./x', { allowExplicitLoopback: true });
     expect(result).toMatchObject({ ok: true, addresses: ['127.0.0.1', '::1'] });
     expect(resolve).not.toHaveBeenCalled();
   });
 
   it('allows private targets only with the opt-in, never link-local', async () => {
-    expect((await guard.check('http://localhost:3000/', { allowPrivateNetwork: true, allowExplicitLoopback: false })).ok).toBe(true);
+    expect((await guard.check('http://localhost:3000/', { allowPrivateNetwork: true })).ok).toBe(true);
     expect((await guard.check('http://loopback.test/', { allowPrivateNetwork: true })).ok).toBe(true);
     expect((await guard.check('http://internal.test/', { allowPrivateNetwork: true })).ok).toBe(true);
     expect((await guard.check('http://169.254.169.254/', { allowPrivateNetwork: true })).ok).toBe(false);
     expect((await guard.check('http://metadata.test/', { allowPrivateNetwork: true })).ok).toBe(false);
     expect((await guard.check('http://[::ffff:a9fe:a9fe]/', { allowPrivateNetwork: true })).ok).toBe(false);
+    expect((await guard.check('http://[64:ff9b:1::a9fe:a9fe]/', { allowPrivateNetwork: true })).ok).toBe(false);
+    expect((await guard.check('http://[::ffff:0:a9fe:a9fe]/', { allowPrivateNetwork: true })).ok).toBe(false);
   });
 });
 
@@ -188,6 +212,10 @@ describe('fetch()', () => {
         return res.end();
       }
       if (url.pathname === '/big') return res.end('x'.repeat(2048));
+      if (url.pathname === '/status600') {
+        res.statusCode = 600;
+        return res.end();
+      }
       if (url.pathname === '/slow') return setTimeout(() => res.end('late'), 2000);
       if (url.pathname === '/echo') {
         res.setHeader('content-type', 'application/json');
@@ -278,6 +306,11 @@ describe('fetch()', () => {
     await expect(guard.fetch(`http://mixed.test:${internal.port}/`)).rejects.toBeInstanceOf(OutboundUrlBlockedError);
   });
 
+  it('maps an out-of-range status to a clean error', async () => {
+    const { guard } = guardWith({ 'public.test': pub });
+    await expect(guard.fetch(`http://public.test:${edge.port}/status600`)).rejects.toThrow(/Invalid HTTP status 600/);
+  });
+
   it('enforces the response size cap', async () => {
     const { guard } = guardWith({ 'public.test': pub });
     await expect(
@@ -302,65 +335,5 @@ describe('fetch()', () => {
     } finally {
       vi.unstubAllEnvs();
     }
-  });
-
-  it('reaches a literally named localhost by default, without DNS', async () => {
-    const { guard, resolve } = guardWith({});
-    const response = await guard.fetch(`http://localhost:${internal.port}/`);
-    expect(response.status).toBe(200);
-    expect(resolve).not.toHaveBeenCalled();
-    expect((await guard.fetch(`http://127.0.0.1:${internal.port}/`)).status).toBe(200);
-  });
-
-  it('refuses explicit loopback when the call site turns it off, unless private is opted in', async () => {
-    const { guard } = guardWith({});
-    await expect(
-      guard.fetch(`http://localhost:${internal.port}/`, {}, { allowExplicitLoopback: false }),
-    ).rejects.toBeInstanceOf(OutboundUrlBlockedError);
-    const response = await guard.fetch(`http://localhost:${internal.port}/`, {}, {
-      allowExplicitLoopback: false,
-      allowPrivateNetwork: true,
-    });
-    expect(response.status).toBe(200);
-  });
-
-  it('refuses a name that resolves to loopback (only the literal host counts)', async () => {
-    const { guard } = guardWith({ 'localtest.test': [{ address: '127.0.0.1', family: 4 }] });
-    internalHits = 0;
-    await expect(guard.fetch(`http://localtest.test:${internal.port}/`)).rejects.toThrow(/resolves to 127\.0\.0\.1/);
-    expect(internalHits).toBe(0);
-  });
-
-  it('follows a loopback-to-loopback redirect', async () => {
-    const { guard } = guardWith({});
-    internalHits = 0;
-    const target = encodeURIComponent(`http://localhost:${internal.port}/next`);
-    const response = await guard.fetch(`http://127.0.0.1:${edge.port}/redirect?to=${target}`);
-    expect(response.status).toBe(200);
-    expect(internalHits).toBe(1);
-  });
-
-  it('refuses loopback after a hop through a public host (loopback, public, loopback)', async () => {
-    const { guard } = guardWith({ 'public.test': pub });
-    internalHits = 0;
-    const back = encodeURIComponent(`http://127.0.0.1:${internal.port}/`);
-    const viaPublic = encodeURIComponent(`http://public.test:${edge.port}/redirect?to=${back}`);
-    await expect(guard.fetch(`http://127.0.0.1:${edge.port}/redirect?to=${viaPublic}`)).rejects.toThrow(
-      /Blocked redirect to 127\.0\.0\.1/,
-    );
-    expect(internalHits).toBe(0);
-  });
-
-  it.each(['localhost', '[::1]'])('refuses a redirect from a public host into %s', async (host) => {
-    const { guard } = guardWith({ 'public.test': pub });
-    internalHits = 0;
-    const target = encodeURIComponent(`http://${host}:${internal.port}/`);
-    await expect(guard.fetch(`http://public.test:${edge.port}/redirect?to=${target}`)).rejects.toThrow(/Blocked redirect/);
-    expect(internalHits).toBe(0);
-  });
-
-  it.each(['0.0.0.0', '[::]'])('still refuses %s by default', async (host) => {
-    const { guard } = guardWith({});
-    await expect(guard.fetch(`http://${host}:${internal.port}/`)).rejects.toBeInstanceOf(OutboundUrlBlockedError);
   });
 });

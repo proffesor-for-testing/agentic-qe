@@ -264,8 +264,8 @@ function createDefaultHttpClient(allowPrivateNetwork: boolean): HttpClient {
       try {
         // The URL is registered by a remote client: send it through the
         // outbound guard (public only, DNS pinned, no redirects followed).
-        // A remote party naming localhost names OUR loopback, so explicit
-        // loopback is not allowed here unless the operator opts in.
+        // A remote party naming localhost names OUR loopback: no explicit
+        // loopback here (the guard default); the operator may opt in.
         const response = await guardedFetch(url, {
           method: 'POST',
           headers: {
@@ -274,7 +274,7 @@ function createDefaultHttpClient(allowPrivateNetwork: boolean): HttpClient {
           },
           body,
           signal: controller.signal,
-        }, { allowPrivateNetwork, allowExplicitLoopback: allowPrivateNetwork, maxRedirects: 0, timeoutMs: timeout, maxResponseBytes: 1024 * 1024 });
+        }, { allowPrivateNetwork, maxRedirects: 0, timeoutMs: timeout, maxResponseBytes: 1024 * 1024 });
 
         // Convert headers to plain object
         const responseHeaders: Record<string, string> = {};

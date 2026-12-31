@@ -682,13 +682,16 @@ export class ContractTestingCoordinator
   }> {
     const timeout = 10000;
     // The provider URL comes from the caller or a pre-release event: send it
-    // through the outbound guard (public destinations, or loopback named
-    // directly; private networks need AQE_ALLOW_PRIVATE_OUTBOUND_URLS=1).
+    // through the outbound guard. Public destinations only; loopback named
+    // directly is allowed for reads (GET/HEAD/OPTIONS) but never for a
+    // state-changing method; private networks and other loopback need
+    // AQE_ALLOW_PRIVATE_OUTBOUND_URLS=1.
+    const isRead = method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
     const requestOptions = {
       timeout,
       retries: 1,
       circuitBreaker: false,
-      outboundGuard: { allowPrivateNetwork: privateOutboundUrlsAllowed() },
+      outboundGuard: { allowPrivateNetwork: privateOutboundUrlsAllowed(), allowExplicitLoopback: isRead },
     };
 
     let result;
