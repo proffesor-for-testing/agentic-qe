@@ -786,7 +786,7 @@ export class WorkflowOrchestrator implements IWorkflowOrchestrator {
   // ============================================================================
 
   private buildStepInput(step: WorkflowStepDefinition, context: WorkflowContext): Record<string, unknown> {
-    const input: Record<string, unknown> = {};
+    const input: Record<string, unknown> = { ...step.params };
     if (step.inputMapping) {
       for (const [targetKey, sourcePath] of Object.entries(step.inputMapping)) {
         const value = this.getValueByPath(context, sourcePath);

@@ -58,6 +58,8 @@ export interface WorkflowStepDefinition {
   domain: DomainName;
   /** Action to invoke on the domain */
   action: string;
+  /** Literal input values for this step only */
+  params?: Record<string, unknown>;
   /** Input mapping from context */
   inputMapping?: Record<string, string>;
   /** Output mapping to context */

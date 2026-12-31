@@ -8,6 +8,9 @@
 import * as fs from 'fs';
 import { DomainName, ALL_DOMAINS } from '../../shared/types/index.js';
 import type { WorkflowDefinition, WorkflowStepDefinition, WorkflowTrigger, ConditionOperator } from '../../coordination/workflow-orchestrator.js';
+import { isRecord, parseYAMLContent } from './yaml-content.js';
+
+export { parseYAMLContent };
 
 // ============================================================================
 // Pipeline YAML Types (ADR-041 format)
@@ -145,305 +148,6 @@ const CRON_PATTERNS = {
 };
 
 // ============================================================================
-// Simple YAML Parser (no external dependency)
-// ============================================================================
-
-/**
- * Security limits for YAML parsing to prevent DoS attacks
- */
-const YAML_MAX_LINES = 10000;
-const YAML_MAX_DEPTH = 20;
-const YAML_MAX_LINE_LENGTH = 10000;
-
-/**
- * Dangerous property names that could lead to prototype pollution
- * SEC-002: Guard against prototype pollution in parsed YAML
- */
-const DANGEROUS_KEYS = ['__proto__', 'constructor', 'prototype'];
-
-/**
- * Check if a key is safe from prototype pollution
- */
-function isSafeKey(key: string): boolean {
-  return !DANGEROUS_KEYS.includes(key);
-}
-
-/**
- * Simple YAML parser for pipeline files
- * Handles basic YAML structures without external dependencies
- * Specifically designed for the pipeline format per ADR-041
- * Security: Enforces size limits to prevent DoS attacks
- */
-export function parseYAMLContent(content: string): Record<string, unknown> {
-  const lines = content.split('\n');
-
-  // Security: Check line count limit
-  if (lines.length > YAML_MAX_LINES) {
-    throw new Error(`YAML content exceeds maximum allowed lines (${YAML_MAX_LINES}). File has ${lines.length} lines.`);
-  }
-
-  // Security: Check line length limit
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].length > YAML_MAX_LINE_LENGTH) {
-      throw new Error(`YAML line ${i + 1} exceeds maximum allowed length (${YAML_MAX_LINE_LENGTH} characters).`);
-    }
-  }
-
-  const result: Record<string, unknown> = {};
-
-  // First pass: parse top-level scalars
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (line.trim() === '' || line.trim().startsWith('#')) continue;
-
-    const indent = line.search(/\S/);
-    if (indent !== 0) continue; // Only top-level
-
-    const match = line.match(/^([\w_-]+):\s*(.+)$/);
-    if (match) {
-      const [, key, value] = match;
-      // SEC-002: Guard against prototype pollution
-      if (isSafeKey(key)) {
-        result[key] = parseYAMLValue(value);
-      }
-    }
-  }
-
-  // Second pass: parse arrays (tags, stages, triggers)
-  const arrayKeys = ['tags', 'stages', 'triggers'];
-  for (const arrayKey of arrayKeys) {
-    const startPattern = new RegExp(`^${arrayKey}:\\s*$`);
-    let arrayStartLine = -1;
-
-    // Find where this array starts
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-      if (line.trim() === '' || line.trim().startsWith('#')) continue;
-      if (startPattern.test(line.trim())) {
-        arrayStartLine = i;
-        break;
-      }
-    }
-
-    if (arrayStartLine === -1) continue;
-
-    const arr: unknown[] = [];
-    result[arrayKey] = arr;
-
-    const baseIndent = lines[arrayStartLine].search(/\S/);
-    let i = arrayStartLine + 1;
-
-    while (i < lines.length) {
-      const line = lines[i];
-
-      // Skip empty and comments
-      if (line.trim() === '' || line.trim().startsWith('#')) {
-        i++;
-        continue;
-      }
-
-      const indent = line.search(/\S/);
-      const trimmed = line.trim();
-
-      // Exit if we're at or before base indent (not counting array items)
-      if (indent <= baseIndent && !trimmed.startsWith('-')) {
-        break;
-      }
-
-      // Handle array items
-      if (trimmed.startsWith('- ')) {
-        const itemContent = trimmed.slice(2).trim();
-
-        // Simple value (for tags)
-        if (!itemContent.includes(':')) {
-          arr.push(parseYAMLValue(itemContent));
-          i++;
-          continue;
-        }
-
-        // Object item - parse all properties until next array item or outdent
-        const itemObj: Record<string, unknown> = {};
-        const firstMatch = itemContent.match(/^([\w_-]+):\s*(.*)$/);
-        if (firstMatch) {
-          const [, firstKey, firstValue] = firstMatch;
-          itemObj[firstKey] = parseYAMLValue(firstValue);
-        }
-
-        const itemIndent = indent;
-        i++;
-
-        // Parse object properties
-        while (i < lines.length) {
-          const propLine = lines[i];
-
-          if (propLine.trim() === '' || propLine.trim().startsWith('#')) {
-            i++;
-            continue;
-          }
-
-          const propIndent = propLine.search(/\S/);
-          const propTrimmed = propLine.trim();
-
-          // End of object if we're back to array item level or shallower
-          if (propIndent <= itemIndent) break;
-
-          // Handle property
-          const propMatch = propTrimmed.match(/^([\w_-]+):\s*(.*)$/);
-          if (propMatch) {
-            const [, propKey, propValue] = propMatch;
-
-            if (propValue === '') {
-              // Nested structure - could be object or array
-              // Security: Pass depth=1 for first nested level from main parser
-              const nestedResult = parseNestedStructure(lines, i + 1, propIndent, 1);
-              itemObj[propKey] = nestedResult.value;
-              i = nestedResult.nextLine;
-              continue;
-            } else {
-              itemObj[propKey] = parseYAMLValue(propValue);
-            }
-          }
-          i++;
-        }
-
-        arr.push(itemObj);
-      } else {
-        i++;
-      }
-    }
-  }
-
-  return result;
-}
-
-/**
- * Parse a nested structure (object or array) from YAML
- * Security: Enforces depth limit to prevent stack overflow
- */
-function parseNestedStructure(
-  lines: string[],
-  startLine: number,
-  parentIndent: number,
-  depth: number = 0
-): { value: unknown; nextLine: number } {
-  // Security: Check depth limit
-  if (depth > YAML_MAX_DEPTH) {
-    throw new Error(`YAML nesting exceeds maximum allowed depth (${YAML_MAX_DEPTH}).`);
-  }
-
-  const result: Record<string, unknown> = {};
-  let currentArray: unknown[] | null = null;
-  let currentArrayKey: string | null = null;
-  let i = startLine;
-
-  while (i < lines.length) {
-    const line = lines[i];
-
-    if (line.trim() === '' || line.trim().startsWith('#')) {
-      i++;
-      continue;
-    }
-
-    const indent = line.search(/\S/);
-    const trimmed = line.trim();
-
-    // Exit if we're back at or before parent level
-    if (indent <= parentIndent) break;
-
-    // Handle array items
-    if (trimmed.startsWith('- ')) {
-      const arrayVal = trimmed.slice(2).trim();
-
-      // The parent key owns this array
-      if (currentArrayKey && !Array.isArray(result[currentArrayKey])) {
-        result[currentArrayKey] = [];
-      }
-
-      if (currentArrayKey) {
-        (result[currentArrayKey] as unknown[]).push(parseYAMLValue(arrayVal));
-      } else {
-        // Array at root level of nested structure
-        if (!currentArray) {
-          currentArray = [];
-        }
-        currentArray.push(parseYAMLValue(arrayVal));
-      }
-      i++;
-      continue;
-    }
-
-    // Handle key-value
-    const kvMatch = trimmed.match(/^([\w_-]+):\s*(.*)$/);
-    if (kvMatch) {
-      const [, key, value] = kvMatch;
-
-      // SEC-002: Guard against prototype pollution
-      if (!isSafeKey(key)) {
-        i++;
-        continue;
-      }
-
-      if (value === '') {
-        // This key will own subsequent array items
-        currentArrayKey = key;
-        result[key] = [];
-      } else {
-        result[key] = parseYAMLValue(value);
-        currentArrayKey = null;
-      }
-    }
-
-    i++;
-  }
-
-  // If we only collected array items, return the array
-  if (currentArray && Object.keys(result).length === 0) {
-    return { value: currentArray, nextLine: i };
-  }
-
-  // If there's a single array key, return just the array
-  const keys = Object.keys(result);
-  if (keys.length === 1 && Array.isArray(result[keys[0]])) {
-    return { value: result[keys[0]], nextLine: i };
-  }
-
-  return { value: result, nextLine: i };
-}
-
-/**
- * Parse a YAML value to the appropriate type
- */
-function parseYAMLValue(value: string): unknown {
-  if (value === '') return '';
-
-  // Handle quoted strings
-  if ((value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'"))) {
-    return value.slice(1, -1);
-  }
-
-  // Handle booleans
-  if (value === 'true') return true;
-  if (value === 'false') return false;
-
-  // Handle null
-  if (value === 'null' || value === '~') return null;
-
-  // Handle numbers
-  const num = Number(value);
-  if (!isNaN(num) && value !== '') return num;
-
-  // Handle inline arrays [a, b, c]
-  if (value.startsWith('[') && value.endsWith(']')) {
-    const inner = value.slice(1, -1);
-    return inner.split(',').map(v => parseYAMLValue(v.trim()));
-  }
-
-  // Default to string
-  return value;
-}
-
-// ============================================================================
 // Pipeline Parser
 // ============================================================================
 
@@ -501,6 +205,15 @@ export function parsePipelineContent(content: string, sourcePath?: string): Pars
     errors.push('Pipeline must have a "stages" array');
   }
 
+  if (parsed.schedule != null && typeof parsed.schedule !== 'string') {
+    errors.push('Pipeline "schedule" must be a cron string');
+  }
+
+  if (parsed.triggers != null && !(Array.isArray(parsed.triggers) &&
+      parsed.triggers.every(trigger => isRecord(trigger) && typeof trigger.event === 'string'))) {
+    errors.push('Pipeline "triggers" must be a list of mappings with an "event" name');
+  }
+
   if (errors.length > 0) {
     return { success: false, errors };
   }
@@ -512,7 +225,7 @@ export function parsePipelineContent(content: string, sourcePath?: string): Pars
     version: (parsed.version as string) || '1.0.0',
     schedule: parsed.schedule as string | undefined,
     stages: (parsed.stages as unknown[]).map((stage, index) => {
-      const s = stage as Record<string, unknown>;
+      const s = (stage ?? {}) as Record<string, unknown>;
       return {
         name: (s.name as string) || `stage-${index}`,
         command: s.command as string,
@@ -534,6 +247,10 @@ export function parsePipelineContent(content: string, sourcePath?: string): Pars
     const stage = pipeline.stages[i];
     if (!stage.command) {
       errors.push(`Stage ${i + 1} (${stage.name}) must have a "command" field`);
+    }
+    if (stage.depends_on != null && !(Array.isArray(stage.depends_on) &&
+        stage.depends_on.every(dep => typeof dep === 'string'))) {
+      errors.push(`Stage ${i + 1} (${stage.name}) "depends_on" must be a list of stage names`);
     }
   }
 
@@ -565,23 +282,12 @@ export function convertToWorkflowDefinition(
     // Map command to domain action
     const domainAction = mapCommandToDomainAction(stage.command);
 
-    // Build input mapping from params
-    const inputMapping: Record<string, string> = {};
-    if (stage.params) {
-      for (const [key, value] of Object.entries(stage.params)) {
-        // SEC-002: Guard against prototype pollution
-        if (!isSafeKey(key)) continue;
-        // For direct values, we'll store them in input context
-        inputMapping[key] = `input.${key}`;
-      }
-    }
-
     const step: WorkflowStepDefinition = {
       id: `stage-${stage.name.replace(/\s+/g, '-').toLowerCase()}`,
       name: stage.name,
       domain: domainAction.domain,
       action: domainAction.action,
-      inputMapping: Object.keys(inputMapping).length > 0 ? inputMapping : undefined,
+      params: stage.params,
       dependsOn: stage.depends_on?.map(dep => `stage-${dep.replace(/\s+/g, '-').toLowerCase()}`),
       timeout: stage.timeout ? stage.timeout * 1000 : undefined,
       continueOnFailure: stage.continue_on_failure,
@@ -779,7 +485,7 @@ export function validatePipeline(pipeline: PipelineYAML): ValidationResult {
       }
 
       // Validate timeout
-      if (stage.timeout !== undefined && stage.timeout <= 0) {
+      if (stage.timeout != null && stage.timeout <= 0) {
         errors.push({
           path: `${stagePath}.timeout`,
           message: 'Timeout must be a positive number',
@@ -789,7 +495,7 @@ export function validatePipeline(pipeline: PipelineYAML): ValidationResult {
 
       // Validate retry
       if (stage.retry) {
-        if (stage.retry.max_attempts !== undefined && stage.retry.max_attempts < 1) {
+        if (stage.retry.max_attempts != null && stage.retry.max_attempts < 1) {
           errors.push({
             path: `${stagePath}.retry.max_attempts`,
             message: 'max_attempts must be at least 1',

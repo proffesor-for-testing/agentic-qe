@@ -238,6 +238,12 @@ quality_gate: { enforced: true, thresholds: { coverage: 0, quality: 0 } }
     expect(result.errors.length).toBeGreaterThan(0);
   });
 
+  it('rejects an unquoted negated glob instead of reading it as an empty string', () => {
+    const result = parseCIConfigContent('phases:\n  - name: A\n    type: custom\n    config:\n      exclude: !src/**/*.ts\n');
+    expect(result.success).toBe(false);
+    expect(result.errors.join('\n')).toMatch(/Unresolved tag: !src.*line 5/);
+  });
+
   it('does not share fallback phase objects between separate parsed configs', () => {
     const first = parseFile('name: first').config!;
     const second = parseFile('name: second').config!;
