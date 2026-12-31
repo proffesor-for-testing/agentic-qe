@@ -2,6 +2,10 @@
 
 Newest first. One `## <version> — <date>` heading per version, then `feat:`, `fix:`, `breaking:` and `chore:` bullets. Since 3.15.0 the plugin version tracks the `agentic-qe` npm package version (see [ADR-0001](docs/adrs/0001-agentic-qe-fleet-contract.md)). Built from git history.
 
+## 3.17.4 — 2026-12-31
+
+- chore: MCP server pin and mod version move to `agentic-qe@3.17.4` (interrupted visual baseline saves recover and unrunnable comparisons report not measured, nested pipeline stage params and a real YAML reader for pipelines, workflow runs no longer change their own definition, outbound URLs from tool callers are validated, dependency security updates; see the root CHANGELOG).
+
 ## 3.17.3 — 2026-12-30
 
 - chore: MCP server pin and mod version move to `agentic-qe@3.17.3` (real visual regression with screenshots and pixel diffs, baselines per `baselineDir`, per-agent `agent_metrics` and `agent_status`, quality daemon CI alerts across restarts, stable agent-testing verdicts; see the root CHANGELOG).

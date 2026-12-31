@@ -7,6 +7,124 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.17.4] - 2026-12-31
+
+Visual baselines recover from an interrupted save. A comparison that
+could not actually run is reported as not measured, never as a
+failure. Pipeline YAML keeps nested stage params and is read by a real
+YAML parser, and a workflow run can no longer change its own
+definition. Outbound URLs supplied by tool callers are validated.
+Thanks to @JustasMonkev for the pipeline fix ([#1767]).
+
+### Changed (may affect scripts)
+
+- **Visual comparisons that could not run are `not-measured`**
+  ([#1768]). A missing or unreadable reference image, a baseline ID with
+  no screenshot record, or a storage error no longer reports `failed`.
+  The result is `not-measured` with `diffPercentage: -1`,
+  `measured: false`, a `notMeasuredReason` and the `screenshotPath` of
+  the capture. It is left out of `failed` and of the average diff. A new
+  recommendation line says how many captures could not be compared. A
+  baseline whose image is gone stays not measured on every run and is
+  never quietly replaced.
+- **Pipeline YAML must be valid YAML** ([#1752]). `aqe workflow` now
+  reads pipelines with the same bounded YAML reader as `aqe ci`. A file
+  that is not valid YAML stops with an error that shows the line and
+  column, instead of being guessed at. Files that loaded before and now
+  need a change:
+  - a plain value containing `: `, such as
+    `description: Run tests: unit and integration` (put quotes around
+    it);
+  - an unquoted value that starts with `*`, `!`, `@` or a backtick, such
+    as `schedule: */15 * * * *` (quote it);
+  - an unquoted `{{VAR}}` template (quote it: `"{{VAR}}"`);
+  - a Windows path with backslashes in double quotes, such as
+    `"C:\Users\qe"` (use single quotes);
+  - tab indentation, duplicate keys and files with more than one
+    document;
+  - `__proto__`, `constructor` and `prototype` keys, and more than about
+    100 aliases;
+  - ` #` now starts a comment, so `name: QE Pipeline #1` becomes
+    `QE Pipeline` and the workflow ID changes with it. Quote the name to
+    keep it.
+- **Each pipeline stage gets its own params** ([#1752]). Before,
+  `aqe workflow run` merged the params of all stages, so two stages that
+  set the same key both got the last stage's value. `--params` works as
+  before, and a stage's own param wins over it.
+- **`aqe ci` config rejects unknown YAML tags** ([#1752]), and its YAML
+  error messages now include the line.
+- **Contract verification, QCSD website analysis and A2A webhooks no
+  longer use HTTP_PROXY/HTTPS_PROXY** ([#1776]). Node's fetch already
+  ignored them unless NODE_USE_ENV_PROXY=1 was set.
+- **Fake-IP proxy setups (198.18.0.0/15) and Tailscale/CGNAT addresses
+  (100.64.0.0/10) count as private** ([#1776]), so they need
+  `AQE_ALLOW_PRIVATE_OUTBOUND_URLS=1`.
+
+### Fixed
+
+- **Interrupted visual baseline saves** ([#1768]). If saving a baseline
+  was interrupted, every later identical capture reported failed, 100%
+  different, 0 changed pixels, and never recovered. The image is now
+  saved before the baseline is published, so an interrupted save leaves
+  the previous baseline or none. Baselines already left broken by
+  v3.17.3 work again without re-seeding. `VisualRegressionService` had
+  the same write-order bug and is fixed too, so a failed update keeps
+  the last usable baseline.
+- **Nested stage params in pipeline YAML** ([#1752]). Params such as
+  `viewports: [{width: 800, height: 600}]` reach the step as written
+  instead of being flattened and replaced by defaults. A stage whose only
+  param was a list keeps the param name.
+  Each step gets its own copy of its params, so a step that changes a
+  nested value no longer alters the saved workflow or later runs.
+  An unquoted `{{VAR}}` template is reported with its line and column
+  and a hint to quote it, and a field that must be text but isn't gives
+  a validation error instead of a crash.
+- **More pipeline YAML works** ([#1752]): comments, block strings,
+  anchors and merge keys, CRLF and BOM files, `depends_on: []`, and the
+  documented `schedule: "0 2 * * *"  # 2 AM daily` example.
+
+### Security
+
+- **Outbound URLs from tool callers are validated** ([#1776]). Contract
+  provider verification (`qe/contracts/validate` and the contract-testing
+  provider checks), QCSD website analysis (including URLs found in
+  `task_orchestrate` task text) and A2A push-notification webhooks now
+  contact only public addresses by default. Every resolved address is
+  checked, connections go only to the checked addresses, every redirect
+  hop is checked again, and requests have time and size limits.
+  - A contract provider you name directly as `http://localhost`, a
+    `127.x` address or `[::1]` still works for read requests
+    (GET/HEAD/OPTIONS) with no setup.
+  - Other loopback access (a redirect from another host, or a host name
+    that resolves to loopback), private networks, and requests that
+    change state (POST, PUT, PATCH, DELETE) to loopback need
+    `AQE_ALLOW_PRIVATE_OUTBOUND_URLS=1` in the server environment. A2A
+    webhooks use `WebhookServiceConfig.allowPrivateNetwork`.
+  - Link-local and cloud metadata addresses are always refused.
+  - A refused provider now fails contract verification instead of only
+    producing a warning.
+- **Dependency updates** ([#1764], [#1769]) for minimatch, glob 15,
+  js-yaml and ws. glob is bundled in the CLI. glob 15 needs Node 20 or
+  22 and later; AQE already requires Node 22.13 or later.
+
+### Known issues
+
+- **Installs with `--omit=optional` break the fleet MCP tools**
+  ([#1756]). Use a normal install until this is fixed.
+- Follow-ups for pipelines: [#1771] (what stage conditions read when
+  stages share a param key) and [#1772] (MCP `pipeline_load` ignores
+  step params, and other step-param hardening).
+
+[#1752]: https://github.com/proffesor-for-testing/agentic-qe/issues/1752
+[#1756]: https://github.com/proffesor-for-testing/agentic-qe/issues/1756
+[#1764]: https://github.com/proffesor-for-testing/agentic-qe/pull/1764
+[#1767]: https://github.com/proffesor-for-testing/agentic-qe/pull/1767
+[#1768]: https://github.com/proffesor-for-testing/agentic-qe/issues/1768
+[#1769]: https://github.com/proffesor-for-testing/agentic-qe/pull/1769
+[#1771]: https://github.com/proffesor-for-testing/agentic-qe/issues/1771
+[#1772]: https://github.com/proffesor-for-testing/agentic-qe/issues/1772
+[#1776]: https://github.com/proffesor-for-testing/agentic-qe/pull/1776
+
 ## [3.17.3] - 2026-12-30
 
 Visual regression is real. Explicit visual runs take real screenshots
