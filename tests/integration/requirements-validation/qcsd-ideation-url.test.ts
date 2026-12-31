@@ -14,6 +14,17 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+
+// The plugin fetches through the outbound URL guard (covered by
+// tests/unit/shared/security/outbound-url-guard.test.ts). These tests drive
+// the extraction with canned pages, so route the guard to the stubbed fetch.
+vi.mock('../../../src/shared/security/outbound-url-guard', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/shared/security/outbound-url-guard')>();
+  return {
+    ...actual,
+    guardedFetch: (url: string | URL, init?: RequestInit) => global.fetch(url, init),
+  };
+});
 import {
   QCSDIdeationPlugin,
   WebsiteExtractionResult,

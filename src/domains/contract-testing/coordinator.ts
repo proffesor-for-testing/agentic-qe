@@ -58,6 +58,7 @@ import {
   type BaseDomainCoordinatorConfig,
 } from '../base-domain-coordinator.js';
 import { safeJsonParse } from '../../shared/safe-json.js';
+import { privateOutboundUrlsAllowed } from '../../shared/security/outbound-url-guard.js';
 
 /**
  * Contract Testing Events
@@ -680,7 +681,18 @@ export class ContractTestingCoordinator
     warning?: string;
   }> {
     const timeout = 10000;
-    const requestOptions = { timeout, retries: 1, circuitBreaker: false };
+    // The provider URL comes from the caller or a pre-release event: send it
+    // through the outbound guard. Public destinations only; loopback named
+    // directly is allowed for reads (GET/HEAD/OPTIONS) but never for a
+    // state-changing method; private networks and other loopback need
+    // AQE_ALLOW_PRIVATE_OUTBOUND_URLS=1.
+    const isRead = method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
+    const requestOptions = {
+      timeout,
+      retries: 1,
+      circuitBreaker: false,
+      outboundGuard: { allowPrivateNetwork: privateOutboundUrlsAllowed(), allowExplicitLoopback: isRead },
+    };
 
     let result;
     switch (method) {
