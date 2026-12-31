@@ -774,7 +774,7 @@ export class WorkflowOrchestrator implements IWorkflowOrchestrator {
         return;
       }
 
-      const result = await domainAction(rollback.input || {}, context);
+      const result = await domainAction(structuredClone(rollback.input ?? {}), context);
       if (!result.success) console.error(`Rollback failed for ${rollback.domain}.${rollback.action}:`, result.error);
     } catch (error) {
       console.error(`Rollback failed for ${rollback.domain}.${rollback.action}:`, error);
@@ -786,7 +786,10 @@ export class WorkflowOrchestrator implements IWorkflowOrchestrator {
   // ============================================================================
 
   private buildStepInput(step: WorkflowStepDefinition, context: WorkflowContext): Record<string, unknown> {
-    const input: Record<string, unknown> = { ...step.params };
+    // #1772: each run gets its own copy, so an action mutating nested input cannot change the definition.
+    let input: Record<string, unknown>;
+    try { input = structuredClone(step.params ?? {}); }
+    catch (error) { throw new Error(`step_params_uncloneable: step '${step.id}': ${toErrorMessage(error)}`); }
     if (step.inputMapping) {
       for (const [targetKey, sourcePath] of Object.entries(step.inputMapping)) {
         const value = this.getValueByPath(context, sourcePath);

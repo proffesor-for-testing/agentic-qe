@@ -9,6 +9,7 @@ import * as fs from 'fs';
 import { DomainName, ALL_DOMAINS } from '../../shared/types/index.js';
 import type { WorkflowDefinition, WorkflowStepDefinition, WorkflowTrigger, ConditionOperator } from '../../coordination/workflow-orchestrator.js';
 import { isRecord, parseYAMLContent } from './yaml-content.js';
+import { pipelineFieldTypeErrors } from './pipeline-field-types.js';
 
 export { parseYAMLContent };
 
@@ -213,6 +214,8 @@ export function parsePipelineContent(content: string, sourcePath?: string): Pars
       parsed.triggers.every(trigger => isRecord(trigger) && typeof trigger.event === 'string'))) {
     errors.push('Pipeline "triggers" must be a list of mappings with an "event" name');
   }
+
+  errors.push(...pipelineFieldTypeErrors(parsed));
 
   if (errors.length > 0) {
     return { success: false, errors };

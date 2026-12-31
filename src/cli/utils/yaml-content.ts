@@ -2,7 +2,7 @@
  * Bounded YAML reader shared by the pipeline and CI config parsers.
  */
 
-import { isCollection, isScalar, parseDocument, visit } from 'yaml';
+import { isCollection, isMap, isScalar, LineCounter, parseDocument, visit } from 'yaml';
 
 const YAML_MAX_LINES = 10000;
 const YAML_MAX_LINE_LENGTH = 10000;
@@ -21,7 +21,24 @@ export function parseYAMLContent(content: string): Record<string, unknown> {
   if (lines.some(line => line.length > YAML_MAX_LINE_LENGTH)) {
     throw new Error(`YAML exceeds maximum line length (${YAML_MAX_LINE_LENGTH})`);
   }
-  const document = parseDocument(content, { merge: true });
+  const lineCounter = new LineCounter();
+  const document = parseDocument(content, { merge: true, lineCounter });
+  // An unquoted `{{VAR}}` parses as a flow map whose only key is another flow map with no value.
+  const templates: string[] = [];
+  visit(document, {
+    Pair: (_key, pair, ancestry) => {
+      const parent = ancestry[ancestry.length - 1];
+      if (!isMap(parent) || !parent.flow || !isMap(pair.key) || !pair.key.flow || pair.value !== null || !parent.range) return;
+      // Include text glued to the template (`{{BASE_URL}}/login`) so the hint quotes the whole value.
+      const glued = /^[^\s,\]#]*/.exec(content.slice(parent.range[1]))?.[0] ?? '';
+      let text = content.slice(parent.range[0], parent.range[1]).trim() + glued;
+      const count = (c: string) => text.split(c).length;
+      while (count('}') > count('{')) text = text.slice(0, -1);
+      const { line, col } = lineCounter.linePos(parent.range[0]);
+      templates.push(`Unquoted template value ${text} at line ${line}, column ${col}. Quote template values: "${text}"`);
+    },
+  });
+  if (templates.length > 0) throw new Error([...new Set(templates)].join('; '));
   const problem = document.errors[0] ?? document.warnings[0];
   if (problem) throw problem;
   const anchors = new Set<string>();
