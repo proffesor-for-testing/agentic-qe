@@ -341,9 +341,9 @@ export interface IVisualTestingService {
   captureElement(url: string, selector: string, options?: CaptureOptions): Promise<Result<Screenshot>>;
 
   /**
-   * Compare screenshot against baseline
+   * Compare screenshot against baseline: a stored baseline screenshot, or its ID (#1768)
    */
-  compare(screenshot: Screenshot, baselineId: string): Promise<Result<VisualDiff>>;
+  compare(screenshot: Screenshot, baseline: string | Screenshot): Promise<Result<VisualDiff>>;
 
   /**
    * Set screenshot as new baseline in a baseline scope (#1760: the

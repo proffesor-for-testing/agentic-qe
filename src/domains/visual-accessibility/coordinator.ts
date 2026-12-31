@@ -403,8 +403,8 @@ export class VisualAccessibilityCoordinator
               screenshot,
             });
           } else {
-            // Compare against baseline
-            const diffResult = await this.visualTester.compare(screenshot, baseline.id);
+            // Compare against baseline (#1768: the stored record itself, not a by-ID lookup)
+            const diffResult = await this.visualTester.compare(screenshot, baseline);
 
             if (diffResult.success) {
               const diff = diffResult.value;

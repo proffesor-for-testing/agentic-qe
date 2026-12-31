@@ -595,15 +595,15 @@ export class VisualRegressionService implements IVisualRegressionService {
         version: 1,
       };
 
+      // #1768: store the screenshot before publishing the baseline that names it
+      await this.storeScreenshot(screenshot);
+
       // Store baseline metadata
       await this.memory.set(
         `visual-regression:baseline:${key}`,
         metadata,
         { namespace: VISUAL_REGRESSION_NAMESPACE, persist: true }
       );
-
-      // Store screenshot for retrieval
-      await this.storeScreenshot(screenshot);
 
       // Index baseline by ID for direct lookup
       await this.memory.set(
@@ -660,6 +660,9 @@ export class VisualRegressionService implements IVisualRegressionService {
 
       const key = this.getBaselineKey(existing.url, existing.viewport);
 
+      // #1768: store the new screenshot first, so a failed update keeps the last usable baseline
+      await this.storeScreenshot(screenshot);
+
       // Update baseline metadata
       await this.memory.set(
         `visual-regression:baseline:${key}`,
@@ -673,9 +676,6 @@ export class VisualRegressionService implements IVisualRegressionService {
         updated,
         { namespace: VISUAL_REGRESSION_NAMESPACE, persist: true }
       );
-
-      // Store new screenshot
-      await this.storeScreenshot(screenshot);
 
       if (this.screenshotRepository) {
         await this.screenshotRepository.save(screenshot);

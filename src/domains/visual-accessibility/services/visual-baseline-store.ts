@@ -13,7 +13,9 @@
  * Identity: one versioned key built from the scope, the URL and the viewport
  * (size and scale), used by both read and write. The record stores the scope,
  * URL and viewport key; a read that finds a record for anything else (a hash
- * collision or a hand-edited record) returns no baseline.
+ * collision or a hand-edited record) returns no baseline. The record embeds
+ * the whole screenshot, so a comparison needs nothing else (#1768): a record
+ * written before #1768 whose by-ID entry is missing is still compared.
  *
  * Legacy policy: records under the pre-#1760 key (`visual-accessibility:
  * baseline:<url-hash>_<w>x<h>_<scale>`) carry no scope, and any baselineDir
@@ -86,8 +88,45 @@ export function baselineRecordKey(scope: string, url: string, viewport: Viewport
   return `visual-accessibility:baseline:v${RECORD_VERSION}:${sha(scope)}:${sha(url)}_${viewportKey(viewport)}`;
 }
 
-/** Store a screenshot as the baseline for its URL and viewport in one scope; returns the key. */
-export async function writeScopedBaseline(memory: MemoryBackend, scope: string, screenshot: Screenshot): Promise<string> {
+/** The by-ID entry of a screenshot (explicit lookup, e.g. VisualTesterService.compare by ID). */
+export function screenshotRecordKey(id: string): string {
+  return `visual-accessibility:screenshot:${id}`;
+}
+
+/** A screenshot by ID, or null when no entry exists. */
+export async function readScreenshotRecord(memory: MemoryBackend, id: string): Promise<Screenshot | null> {
+  return reviveScreenshot(await memory.get<Screenshot>(screenshotRecordKey(id), VISUAL_ACCESSIBILITY_READ));
+}
+
+const sameShot = (stored: Screenshot | null | undefined, screenshot: Screenshot): boolean =>
+  !!stored && stored.id === screenshot.id && stored.url === screenshot.url;
+
+/**
+ * Write one entry. A write that throws may still have been committed (a lost
+ * acknowledgement): the entry is read back, and the write counts as done only
+ * when the stored value is this screenshot's; otherwise the error is rethrown.
+ */
+async function setReconciled(memory: MemoryBackend, key: string, value: unknown, committed: () => Promise<boolean>): Promise<void> {
+  try {
+    await memory.set(key, value, { namespace: VISUAL_ACCESSIBILITY_NAMESPACE, persist: true });
+  } catch (error) {
+    let readable = false;
+    try { readable = await committed(); } catch { /* the readback failed too: not committed */ }
+    if (!readable) throw error;
+    logger.warn(`Write of ${key} reported an error but the entry was committed; continuing`);
+  }
+}
+
+/**
+ * #1768: store a screenshot as the baseline for its URL and viewport in one
+ * scope; returns the key. The by-ID entry is staged first and the scoped
+ * record, the only thing a comparison looks up, is published last: it is the
+ * commit point. A failure before it leaves the previous reference (or none)
+ * in place, never a published reference whose screenshot entry is missing.
+ */
+export async function commitScopedBaseline(memory: MemoryBackend, scope: string, screenshot: Screenshot): Promise<string> {
+  await setReconciled(memory, screenshotRecordKey(screenshot.id), screenshot,
+    async () => sameShot(await readScreenshotRecord(memory, screenshot.id), screenshot));
   const key = baselineRecordKey(scope, screenshot.url, screenshot.viewport);
   const record: StoredBaselineRecord = {
     version: RECORD_VERSION,
@@ -96,7 +135,8 @@ export async function writeScopedBaseline(memory: MemoryBackend, scope: string, 
     viewportKey: viewportKey(screenshot.viewport),
     screenshot,
   };
-  await memory.set(key, record, { namespace: VISUAL_ACCESSIBILITY_NAMESPACE, persist: true });
+  await setReconciled(memory, key, record,
+    async () => sameShot(await readScopedBaseline(memory, scope, screenshot.url, screenshot.viewport), screenshot));
   return key;
 }
 

@@ -7,9 +7,8 @@ import { LoggerFactory } from '../../../logging/index.js';
 import { Result, ok, err } from '../../../shared/types/index.js';
 import { FilePath } from '../../../shared/value-objects/index.js';
 import { MemoryBackend } from '../../../kernel/interfaces.js';
-import { VISUAL_ACCESSIBILITY_NAMESPACE, VISUAL_ACCESSIBILITY_READ } from '../memory-namespaces.js';
-import { reviveScreenshot } from '../stored-evidence.js';
-import { normalizeBaselineScope, readScopedBaseline, writeScopedBaseline } from './visual-baseline-store.js';
+import { VISUAL_ACCESSIBILITY_NAMESPACE } from '../memory-namespaces.js';
+import { commitScopedBaseline, normalizeBaselineScope, readScopedBaseline, readScreenshotRecord } from './visual-baseline-store.js';
 import type { HybridRouter } from '../../../shared/llm/index.js';
 import {
   IVisualTestingService,
@@ -30,6 +29,7 @@ import type { IBrowserClient } from '../../../integrations/browser/types.js';
 import { explicitRunLaunchesBrowser, openVisualCaptureRun, type VisualCaptureRun } from './visual-capture-session.js';
 import {
   ScreenshotNotCapturedError,
+  VisualDiffNotMeasuredError,
   compareCapturedImages,
   type CompareCapturedImagesOptions,
   imageEvidenceReason,
@@ -210,23 +210,39 @@ export class VisualTesterService implements IVisualTestingService {
    * pixel by pixel when the optional pixelmatch/pngjs packages are installed;
    * otherwise they are not measured. The old metadata diff (URL similarity,
    * timestamps, hash noise) is gone.
+   *
+   * #1768: the baseline is a stored screenshot (e.g. the scoped reference
+   * getBaseline returned) or an ID looked up by its by-ID entry. A missing
+   * entry or a storage error is not measured, never a generic error a caller
+   * could report as a 100% failure.
    */
   async compare(
     screenshot: Screenshot,
-    baselineId: string
+    baseline: string | Screenshot
   ): Promise<Result<VisualDiff, Error>> {
-    try {
-      const baseline = await this.getScreenshotById(baselineId);
-      if (!baseline) {
-        return err(new Error(`Baseline not found: ${baselineId}`));
-      }
+    return this.measure(baseline, (reference) => compareCapturedImages(reference, screenshot, this.pixelDiffOptions()));
+  }
 
-      const diffResult = await compareCapturedImages(baseline, screenshot, this.pixelDiffOptions());
-      if (diffResult.success) await this.storeDiffResult(diffResult.value);
-      return diffResult;
+  /** #1768: resolve the reference, run one measurement, keep its verdict if persisting the diff fails. */
+  private async measure(
+    baseline: string | Screenshot,
+    run: (reference: Screenshot) => Promise<Result<VisualDiff, Error>>
+  ): Promise<Result<VisualDiff, Error>> {
+    const notMeasured = (why: string) => err(new VisualDiffNotMeasuredError(`Visual diff not measured: ${why}; nothing was compared.`));
+    let diffResult: Result<VisualDiff, Error>;
+    try {
+      const reference = typeof baseline === 'string' ? await readScreenshotRecord(this.memory, baseline) : baseline;
+      if (!reference) return notMeasured(`Baseline not found: ${String(baseline)} has no stored screenshot record`);
+      diffResult = await run(reference);
     } catch (error) {
-      return err(toError(error));
+      return notMeasured(`the baseline could not be read or compared (${toError(error).message})`);
     }
+    if (diffResult.success) {
+      try { await this.storeDiffResult(diffResult.value); } catch (error) {
+        logger.warn(`Measured diff not persisted: ${toError(error).message}`);
+      }
+    }
+    return diffResult;
   }
 
   /** #1710: pixel-diff settings from this service's config. */
@@ -242,7 +258,7 @@ export class VisualTesterService implements IVisualTestingService {
    * measured (identical); anything else is not measured (#1696).
    *
    * @param screenshot - The current screenshot to compare
-   * @param baselineId - ID of the baseline screenshot to compare against
+   * @param baseline - the baseline screenshot, or its ID (#1768)
    * @param threshold - Optional diff threshold (0-100), defaults to config value
    * @returns Result containing VisualDiff or Error
    *
@@ -260,42 +276,20 @@ export class VisualTesterService implements IVisualTestingService {
    */
   async compareWithBrowser(
     screenshot: Screenshot,
-    baselineId: string,
+    baseline: string | Screenshot,
     threshold?: number
   ): Promise<Result<VisualDiff, Error>> {
-    try {
-      // Retrieve baseline
-      const baseline = await this.getScreenshotById(baselineId);
-      if (!baseline) {
-        return err(new Error(`Baseline not found: ${baselineId}`));
-      }
-
-      const effectiveThreshold = threshold ?? this.config.diffThreshold;
-
+    const effectiveThreshold = threshold ?? this.config.diffThreshold;
+    return this.measure(baseline, async (reference) => {
       // Try browser-based comparison if available
       if (this.vibiumClient && await this.isBrowserAvailable()) {
-        const browserResult = await this.executeBrowserComparison(
-          baseline,
-          screenshot,
-          effectiveThreshold
-        );
-
-        if (browserResult.success) {
-          // Store diff result
-          await this.storeDiffResult(browserResult.value);
-          return browserResult;
-        }
-
+        const browserResult = await this.executeBrowserComparison(reference, screenshot, effectiveThreshold);
+        if (browserResult.success) return browserResult;
         // #1696: no invented fallback diff; try the local byte check below
         logger.warn(`Browser comparison failed: ${browserResult.error.message}`);
       }
-
-      const diffResult = await compareCapturedImages(baseline, screenshot, this.pixelDiffOptions(effectiveThreshold));
-      if (diffResult.success) await this.storeDiffResult(diffResult.value);
-      return diffResult;
-    } catch (error) {
-      return err(toError(error));
-    }
+      return compareCapturedImages(reference, screenshot, this.pixelDiffOptions(effectiveThreshold));
+    });
   }
 
   /**
@@ -393,7 +387,8 @@ export class VisualTesterService implements IVisualTestingService {
    *
    * #1713: only a valid PNG/JPEG image becomes a baseline. An empty, missing,
    * non-image or truncated file is refused and nothing is stored, so an
-   * invalid capture can neither create nor overwrite a baseline.
+   * invalid capture can neither create nor overwrite a baseline. #1768: the
+   * scoped reference is published only after its screenshot entry is stored.
    */
   async setBaseline(screenshot: Screenshot, scope?: string): Promise<Result<string, Error>> {
     try {
@@ -403,16 +398,7 @@ export class VisualTesterService implements IVisualTestingService {
         return err(new ScreenshotNotCapturedError(`Baseline not recorded: ${invalidReason}.`));
       }
 
-      const baselineKey = await writeScopedBaseline(this.memory, baselineScope, screenshot);
-
-      // Also index by ID for direct lookup
-      await this.memory.set(
-        `visual-accessibility:screenshot:${screenshot.id}`,
-        screenshot,
-        { namespace: VISUAL_ACCESSIBILITY_NAMESPACE, persist: true }
-      );
-
-      return ok(baselineKey);
+      return ok(await commitScopedBaseline(this.memory, baselineScope, screenshot));
     } catch (error) {
       return err(toError(error));
     }
@@ -468,11 +454,8 @@ Provide:
     }
   }
 
-  private async getScreenshotById(id: string): Promise<Screenshot | null> {
-    return reviveScreenshot(await this.memory.get<Screenshot>(
-      `visual-accessibility:screenshot:${id}`,
-      VISUAL_ACCESSIBILITY_READ
-    ));
+  private getScreenshotById(id: string): Promise<Screenshot | null> {
+    return readScreenshotRecord(this.memory, id);
   }
 
   private async storeDiffResult(diff: VisualDiff): Promise<void> {
