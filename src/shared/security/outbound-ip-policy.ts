@@ -152,6 +152,21 @@ export function classifyAddress(address: string): AddressTier {
   return words ? classifyIPv6(words) : 'forbidden';
 }
 
+/**
+ * True for loopback addresses: 127.0.0.0/8, ::1 and IPv4-mapped 127.0.0.0/8.
+ * Not 0.0.0.0, ::, IPv4-compatible, NAT64 or 6to4 forms: those are not
+ * loopback addresses even when the kernel or a gateway may route them there.
+ */
+export function isLoopbackAddress(address: string): boolean {
+  const bare = address.replace(/^\[|\]$/g, '');
+  if (isIPv4(bare)) return bare.startsWith('127.');
+  const words = ipv6ToWords(bare);
+  if (!words) return false;
+  const firstFiveZero = words.slice(0, 5).every((word) => word === 0);
+  if (firstFiveZero && words[5] === 0 && words[6] === 0 && words[7] === 1) return true;
+  return firstFiveZero && words[5] === 0xffff && words[6] >> 8 === 127;
+}
+
 /** Whether a tier may be contacted under the given opt-in. */
 export function isTierAllowed(tier: AddressTier, allowPrivateNetwork: boolean): boolean {
   return tier === 'public' || (tier === 'private' && allowPrivateNetwork);

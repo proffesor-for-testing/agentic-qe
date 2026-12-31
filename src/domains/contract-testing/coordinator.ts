@@ -682,8 +682,8 @@ export class ContractTestingCoordinator
   }> {
     const timeout = 10000;
     // The provider URL comes from the caller or a pre-release event: send it
-    // through the outbound guard (public destinations only unless the
-    // AQE_ALLOW_PRIVATE_OUTBOUND_URLS operator opt-in is set).
+    // through the outbound guard (public destinations, or loopback named
+    // directly; private networks need AQE_ALLOW_PRIVATE_OUTBOUND_URLS=1).
     const requestOptions = {
       timeout,
       retries: 1,

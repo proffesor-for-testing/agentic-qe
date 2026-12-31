@@ -34,8 +34,8 @@ afterEach(() => {
 });
 
 describe('HttpClient outboundGuard', () => {
-  it('refuses a loopback URL without retrying', async () => {
-    const result = await new HttpClient().get(`http://127.0.0.1:${port}/`, {
+  it('refuses a private URL without retrying', async () => {
+    const result = await new HttpClient().get(`http://10.0.0.5:${port}/`, {
       retries: 2,
       retryDelay: 1,
       circuitBreaker: false,
@@ -46,6 +46,21 @@ describe('HttpClient outboundGuard', () => {
       expect(result.error.code).toBe('OUTBOUND_URL_BLOCKED');
       expect(result.error.timing?.retryCount).toBe(0);
     }
+  });
+
+  it('reaches explicitly named loopback by default', async () => {
+    const result = await new HttpClient().get(`http://127.0.0.1:${port}/`, { circuitBreaker: false, outboundGuard: {} });
+    expect(result.success && result.value.status).toBe(200);
+    expect(hits).toBe(1);
+  });
+
+  it('refuses loopback when explicit loopback is off', async () => {
+    const result = await new HttpClient().get(`http://127.0.0.1:${port}/`, {
+      retries: 0,
+      circuitBreaker: false,
+      outboundGuard: { allowExplicitLoopback: false },
+    });
+    expect(result.success).toBe(false);
     expect(hits).toBe(0);
   });
 
@@ -69,14 +84,19 @@ describe('QCSD website fetch', () => {
     fetchWebsiteContent(url: string): Promise<{ success: boolean; error?: Error; value?: string }>;
   };
 
-  it('refuses a loopback website URL by default', async () => {
-    const result = await plugin().fetchWebsiteContent(`http://127.0.0.1:${port}/`);
+  it('refuses a private website URL by default', async () => {
+    const result = await plugin().fetchWebsiteContent('http://10.0.0.5/');
     expect(result.success).toBe(false);
     expect(result.error?.message).toMatch(/Blocked destination/);
-    expect(hits).toBe(0);
   });
 
-  it('fetches a loopback website with AQE_ALLOW_PRIVATE_OUTBOUND_URLS=1', async () => {
+  it('fetches a localhost website named directly, without opt-in', async () => {
+    const result = await plugin().fetchWebsiteContent(`http://localhost:${port}/`);
+    expect(result.success).toBe(true);
+    expect(result.value).toContain('internal page');
+  });
+
+  it('fetches a private website with AQE_ALLOW_PRIVATE_OUTBOUND_URLS=1', async () => {
     vi.stubEnv('AQE_ALLOW_PRIVATE_OUTBOUND_URLS', '1');
     const result = await plugin().fetchWebsiteContent(`http://127.0.0.1:${port}/`);
     expect(result.success).toBe(true);

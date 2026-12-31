@@ -15,9 +15,17 @@
  * - follows redirects manually, re-validating every hop, up to a hop cap;
  * - bounds the request with a deadline and the response body with a size cap.
  *
- * Private networks (loopback, RFC 1918, CGNAT, ULA, ...) are blocked unless the
- * call site passes `allowPrivateNetwork: true`. Link-local and metadata
- * addresses stay blocked even then.
+ * Loopback is allowed by default only when the caller's URL names it
+ * literally: host `localhost` / `*.localhost` (resolved to 127.0.0.1 and ::1
+ * without DNS), a 127.0.0.0/8 literal, `[::1]` or an IPv4-mapped 127.x literal.
+ * A redirect into loopback from a non-loopback hop, and a DNS name that
+ * resolves to loopback, are refused. A loopback-to-loopback redirect is fine.
+ * Call sites whose URL comes from a remote party pass
+ * `allowExplicitLoopback: false`.
+ *
+ * Other private networks (RFC 1918, CGNAT, ULA, ...) and loopback reached any
+ * other way are blocked unless the call site passes `allowPrivateNetwork:
+ * true`. Link-local and metadata addresses stay blocked even then.
  *
  * Requests go through node:http / node:https rather than global fetch because
  * global fetch cannot be given a custom connect-time lookup without an extra
@@ -30,15 +38,21 @@ import * as http from 'node:http';
 import * as https from 'node:https';
 import { isIP, type LookupFunction } from 'node:net';
 import { lookup as dnsLookup } from 'dns/promises';
-import { classifyAddress, isTierAllowed, type AddressTier } from './outbound-ip-policy.js';
+import { classifyAddress, isLoopbackAddress, isTierAllowed, type AddressTier } from './outbound-ip-policy.js';
 
 export const DEFAULT_MAX_REDIRECTS = 5;
 export const DEFAULT_TIMEOUT_MS = 15_000;
 export const DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
 
 export interface OutboundGuardOptions {
-  /** Allow loopback / private / ULA / CGNAT targets. Default false. */
+  /** Allow loopback / private / ULA / CGNAT targets however reached. Default false. */
   allowPrivateNetwork?: boolean;
+  /**
+   * Allow loopback when the caller's URL names it literally (localhost,
+   * 127.0.0.0/8, [::1]). Redirects into loopback from another host and DNS
+   * answers pointing at loopback are still refused. Default true.
+   */
+  allowExplicitLoopback?: boolean;
 }
 
 export interface GuardedFetchOptions extends OutboundGuardOptions {
@@ -101,16 +115,31 @@ function isLocalhostName(host: string): boolean {
   return host === 'localhost' || host.endsWith('.localhost');
 }
 
+/** `localhost` names never go to DNS (RFC 6761): they mean these addresses. */
+const LOCALHOST_ADDRESSES: ResolvedAddress[] = [
+  { address: '127.0.0.1', family: 4 },
+  { address: '::1', family: 6 },
+];
+
+const LOOPBACK_REDIRECT_REASON =
+  'loopback is allowed only when the URL supplied by the caller names it, not through a redirect from another host';
+
 function describeBlock(target: string, tier: AddressTier): string {
   return tier === 'forbidden'
     ? `Blocked destination ${target}: link-local, metadata, multicast or reserved address`
     : `Blocked destination ${target}: private or non-public network address`;
 }
 
-type SyncCheck = { ok: true; url: URL; host: string; literal: boolean } | { ok: false; reason: string };
+type SyncCheck =
+  | { ok: true; url: URL; host: string; literal: boolean; loopback: boolean }
+  | { ok: false; reason: string };
 
-/** Checks that need no DNS: URL shape, scheme, IP literals and localhost. */
-function checkSync(input: string | URL, allowPrivate: boolean): SyncCheck {
+/**
+ * Checks that need no DNS: URL shape, scheme, IP literals and localhost.
+ * `loopbackOk` is true only while every URL so far named loopback itself.
+ * `loopback` in the result says whether this URL named loopback.
+ */
+function checkSync(input: string | URL, allowPrivate: boolean, loopbackOk: boolean, redirected: boolean): SyncCheck {
   let url: URL;
   try {
     url = input instanceof URL ? new URL(input.href) : new URL(input);
@@ -124,14 +153,19 @@ function checkSync(input: string | URL, allowPrivate: boolean): SyncCheck {
   if (!host) return { ok: false, reason: `URL has no host: ${url.href}` };
   if (isIP(host)) {
     const tier = classifyAddress(host);
-    return isTierAllowed(tier, allowPrivate)
-      ? { ok: true, url, host, literal: true }
-      : { ok: false, reason: describeBlock(host, tier) };
+    const loopback = isLoopbackAddress(host);
+    if (isTierAllowed(tier, allowPrivate) || (loopback && loopbackOk)) {
+      return { ok: true, url, host, literal: true, loopback };
+    }
+    if (loopback && redirected) return { ok: false, reason: `Blocked redirect to ${host}: ${LOOPBACK_REDIRECT_REASON}` };
+    return { ok: false, reason: describeBlock(host, tier) };
   }
-  if (isLocalhostName(host) && !allowPrivate) {
+  if (isLocalhostName(host)) {
+    if (allowPrivate || loopbackOk) return { ok: true, url, host, literal: false, loopback: true };
+    if (redirected) return { ok: false, reason: `Blocked redirect to ${host}: ${LOOPBACK_REDIRECT_REASON}` };
     return { ok: false, reason: describeBlock(host, 'private') };
   }
-  return { ok: true, url, host, literal: false };
+  return { ok: true, url, host, literal: false, loopback: false };
 }
 
 function checkResolved(host: string, records: ResolvedAddress[], allowPrivate: boolean): string | null {
@@ -184,10 +218,11 @@ export function createOutboundGuard(overrides: Partial<OutboundGuardDeps> = {}):
 
   async function check(url: string | URL, options: OutboundGuardOptions = {}): Promise<OutboundCheckResult> {
     const allowPrivate = options.allowPrivateNetwork === true;
-    const sync = checkSync(url, allowPrivate);
+    const sync = checkSync(url, allowPrivate, options.allowExplicitLoopback !== false, false);
     if (!sync.ok) return sync;
-    if (sync.literal || isLocalhostName(sync.host)) {
-      return { ok: true, url: sync.url, host: sync.host, addresses: sync.literal ? [sync.host] : [] };
+    if (sync.literal) return { ok: true, url: sync.url, host: sync.host, addresses: [sync.host] };
+    if (isLocalhostName(sync.host)) {
+      return { ok: true, url: sync.url, host: sync.host, addresses: LOCALHOST_ADDRESSES.map((r) => r.address) };
     }
     let records: ResolvedAddress[];
     try {
@@ -204,9 +239,13 @@ export function createOutboundGuard(overrides: Partial<OutboundGuardDeps> = {}):
   function pinnedLookup(allowPrivate: boolean): LookupFunction {
     return ((hostname: string, options: { all?: boolean }, callback: (...args: unknown[]) => void) => {
       const host = normaliseHostname(hostname);
-      deps.resolve(host).then(
+      // A localhost name only gets here after checkSync admitted it (explicit
+      // loopback or the private opt-in); it maps to fixed loopback addresses.
+      const localhost = isLocalhostName(host);
+      const answer = localhost ? Promise.resolve(LOCALHOST_ADDRESSES) : deps.resolve(host);
+      answer.then(
         (records) => {
-          const problem = checkResolved(host, records, allowPrivate);
+          const problem = localhost ? null : checkResolved(host, records, allowPrivate);
           if (problem) return callback(new OutboundUrlBlockedError(problem));
           const pinned = records.map((r) => ({ address: deps.connectAddress(r.address), family: r.family }));
           if (options?.all) return callback(null, pinned);
@@ -297,10 +336,13 @@ export function createOutboundGuard(overrides: Partial<OutboundGuardDeps> = {}):
     let headers = headersToRecord(init.headers);
     let body = bodyToBuffer(init.body);
     let current: string | URL = input;
+    // Explicit loopback holds only while every hop so far named loopback.
+    let loopbackOk = options.allowExplicitLoopback !== false;
 
     for (let hop = 0; ; hop++) {
-      const sync = checkSync(current, allowPrivate);
+      const sync = checkSync(current, allowPrivate, loopbackOk, hop > 0);
       if (!sync.ok) throw new OutboundUrlBlockedError(sync.reason);
+      if (!sync.loopback) loopbackOk = false;
       const reply = await requestOnce(sync.url, sync.host, method, headers, body, allowPrivate, maxBytes, signal);
       const location = new Headers(pairs(reply.rawHeaders)).get('location');
 
@@ -348,8 +390,9 @@ export const checkOutboundUrl = defaultGuard.check;
 export const guardedFetch = defaultGuard.fetch;
 
 /**
- * Operator opt-in for caller-supplied URLs on loopback / private networks
- * (contract provider verification, QCSD website extraction). It is an
+ * Operator opt-in for caller-supplied URLs on private networks, and for
+ * loopback reached other than by naming it (contract provider verification,
+ * QCSD website extraction). It is an
  * environment variable on purpose: the caller that supplies the URL must not
  * be able to lift the restriction itself.
  */

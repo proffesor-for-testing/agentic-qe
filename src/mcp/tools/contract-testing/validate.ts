@@ -502,7 +502,7 @@ export class ContractValidateTool extends MCPToolBase<ContractValidateParams, Co
       // Only a private-network block can be lifted by the operator opt-in.
       const hint = allowPrivateNetwork || !providerValidation.reason.includes('private or non-public')
         ? ''
-        : ` To verify a provider on localhost or a private network, start the server with ${ALLOW_PRIVATE_OUTBOUND_URLS_ENV}=1.`;
+        : ` To verify a provider on a private network, start the server with ${ALLOW_PRIVATE_OUTBOUND_URLS_ENV}=1 (a provider named as http://localhost or 127.0.0.1 needs no opt-in).`;
       return {
         provider: providerUrl,
         consumer: consumerName,
@@ -692,7 +692,7 @@ const CONTRACT_VALIDATE_SCHEMA: MCPToolSchema = {
     },
     providerUrl: {
       type: 'string',
-      description: `Provider base URL (http/https) to verify the contract against. It must resolve to public addresses only; redirects are re-checked. A provider on localhost or a private network (127/8, 10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7) needs the operator opt-in ${ALLOW_PRIVATE_OUTBOUND_URLS_ENV}=1 in the server environment; link-local and cloud metadata addresses are always refused.`,
+      description: `Provider base URL (http/https) to verify the contract against. A local provider named directly (http://localhost:3000, 127.0.0.0/8, [::1]) is allowed. Any other URL must resolve to public addresses only, and every redirect is re-checked: a redirect into loopback from another host, or a host name that resolves to loopback, is refused. Private networks (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7) and loopback reached any other way need the operator opt-in ${ALLOW_PRIVATE_OUTBOUND_URLS_ENV}=1 in the server environment; link-local and cloud metadata addresses are always refused.`,
     },
     consumerName: {
       type: 'string',

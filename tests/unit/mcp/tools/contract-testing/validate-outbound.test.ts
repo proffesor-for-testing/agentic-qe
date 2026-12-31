@@ -100,16 +100,7 @@ async function verify(tool: ContractValidateTool, providerUrl: string) {
 const pub = [{ address: PUBLIC_IP, family: 4 }];
 
 describe('ContractValidateTool provider verification: blocked by default', () => {
-  // Advisory PoC trigger 3: an accepted URL that 302-redirects to loopback.
-  it('does not follow a redirect from an accepted URL to loopback', async () => {
-    const { tool } = toolWith();
-    const target = encodeURIComponent(`http://127.0.0.1:${internal.port}/latest/meta-data`);
-    const verification = await verify(tool, `http://[::ffff:7f00:1]:${edge.port}/?to=${target}`);
-    expect(internalHits).toBe(0);
-    expect(verification.passed).toBe(false);
-    expect(JSON.stringify(verification)).not.toContain('INTERNAL_METADATA_REACHED');
-  });
-
+  // Advisory PoC trigger 3: an accepted (public) URL that 302-redirects to loopback.
   it('re-validates a redirect hop from a public provider', async () => {
     const { tool } = toolWith({ 'provider.test': pub });
     const target = encodeURIComponent(`http://127.0.0.1:${internal.port}/latest/meta-data`);
@@ -117,12 +108,19 @@ describe('ContractValidateTool provider verification: blocked by default', () =>
     expect(internalHits).toBe(0);
     expect(verification.passed).toBe(false);
     expect(verification.failures[0]).toMatchObject({ type: 'validation-error' });
-    expect(verification.failures[0].message).toMatch(/refused.*Blocked destination 127\.0\.0\.1/);
+    expect(verification.failures[0].message).toMatch(/refused.*Blocked redirect to 127\.0\.0\.1/);
+    expect(JSON.stringify(verification)).not.toContain('INTERNAL_METADATA_REACHED');
+  });
+
+  it.each(['localhost', '[::1]', '[::ffff:7f00:1]'])('refuses a public provider redirecting into %s', async (host) => {
+    const { tool } = toolWith({ 'provider.test': pub });
+    const target = encodeURIComponent(`http://${host}:${internal.port}/latest/meta-data`);
+    const verification = await verify(tool, `http://provider.test:${edge.port}/?to=${target}`);
+    expect(internalHits).toBe(0);
+    expect(verification.passed).toBe(false);
   });
 
   it.each([
-    ['trailing-dot localhost', () => `http://localhost.:${internal.port}`, true],
-    ['IPv4-mapped loopback', () => `http://[::ffff:7f00:1]:${internal.port}`, true],
     ['IPv4-mapped metadata', () => 'http://[::ffff:a9fe:a9fe]', false],
     ['IPv6 unspecified', () => `http://[::]:${internal.port}`, true],
     ['0.0.0.0/8 host', () => `http://0.0.0.0:${internal.port}`, true],
@@ -130,7 +128,7 @@ describe('ContractValidateTool provider verification: blocked by default', () =>
     ['CGNAT metadata', () => 'http://100.100.100.200/latest/meta-data', false],
     ['IPv6 ULA', () => 'http://[fd00::1]', true],
     ['IPv6 link-local', () => 'http://[fe80::1]', false],
-    ['decimal loopback', () => `http://2130706433:${internal.port}`, true],
+    ['RFC 1918 host', () => 'http://10.0.0.5', true],
   ])('refuses %s', async (_name, url, liftable) => {
     const { tool } = toolWith();
     const verification = await verify(tool, url());
@@ -139,6 +137,14 @@ describe('ContractValidateTool provider verification: blocked by default', () =>
     expect(verification.failures[0]).toMatchObject({ type: 'validation-error' });
     // The opt-in hint appears only where the opt-in would help.
     expect(verification.failures[0].message.includes('AQE_ALLOW_PRIVATE_OUTBOUND_URLS=1')).toBe(liftable);
+  });
+
+  it('refuses a hostname that resolves to 127.0.0.1 (only a literal loopback host counts)', async () => {
+    const { tool } = toolWith({ 'localtest.test': [{ address: '127.0.0.1', family: 4 }] });
+    const verification = await verify(tool, `http://localtest.test:${internal.port}`);
+    expect(internalHits).toBe(0);
+    expect(verification.passed).toBe(false);
+    expect(verification.failures[0].message).toContain('AQE_ALLOW_PRIVATE_OUTBOUND_URLS=1');
   });
 
   it('refuses a hostname that resolves to a private address', async () => {
@@ -189,12 +195,32 @@ describe('ContractValidateTool provider verification: allowed', () => {
     expect(verification).toMatchObject({ passed: true, failures: [], warnings: [] });
   });
 
-  it('verifies a localhost provider with AQE_ALLOW_PRIVATE_OUTBOUND_URLS=1', async () => {
-    vi.stubEnv('AQE_ALLOW_PRIVATE_OUTBOUND_URLS', '1');
+  it.each([
+    ['localhost', () => `http://localhost:${internal.port}`],
+    ['trailing-dot localhost', () => `http://localhost.:${internal.port}`],
+    ['127.0.0.1', () => `http://127.0.0.1:${internal.port}`],
+    ['decimal loopback', () => `http://2130706433:${internal.port}`],
+    ['IPv4-mapped loopback', () => `http://[::ffff:7f00:1]:${internal.port}`],
+  ])('verifies a provider named as %s by default (no opt-in)', async (_name, url) => {
     const { tool } = toolWith();
-    const verification = await verify(tool, `http://localhost:${internal.port}`);
+    const verification = await verify(tool, url());
     expect(verification).toMatchObject({ passed: true, failures: [], warnings: [] });
     expect(internalHits).toBe(1);
+  });
+
+  it('follows a loopback-to-loopback redirect', async () => {
+    const { tool } = toolWith();
+    const target = encodeURIComponent(`http://localhost:${internal.port}/data`);
+    const verification = await verify(tool, `http://127.0.0.1:${edge.port}/?to=${target}`);
+    expect(verification).toMatchObject({ passed: true, failures: [], warnings: [] });
+    expect(internalHits).toBe(1);
+  });
+
+  it('verifies a hostname resolving to loopback only with AQE_ALLOW_PRIVATE_OUTBOUND_URLS=1', async () => {
+    vi.stubEnv('AQE_ALLOW_PRIVATE_OUTBOUND_URLS', '1');
+    const { tool } = toolWith({ 'localtest.test': [{ address: '127.0.0.1', family: 4 }] });
+    const verification = await verify(tool, `http://localtest.test:${internal.port}`);
+    expect(verification).toMatchObject({ passed: true, failures: [], warnings: [] });
   });
 
   it('does not accept an opt-in from the tool input', async () => {
@@ -202,10 +228,9 @@ describe('ContractValidateTool provider verification: allowed', () => {
     const result = await tool.invoke({
       contractContent: CONTRACT,
       format: 'openapi',
-      providerUrl: `http://localhost:${internal.port}`,
+      providerUrl: 'http://10.0.0.5',
       allowPrivateNetwork: true,
     });
     expect(result.data?.verificationResult?.passed).toBe(false);
-    expect(internalHits).toBe(0);
   });
 });

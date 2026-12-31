@@ -146,8 +146,9 @@ export interface WebhookServiceConfig {
   enableMetrics?: boolean;
   /**
    * Allow webhook URLs on loopback or private networks. Default false: the
-   * URL comes from the remote client that registered the subscription.
-   * Only applies to the default HTTP client.
+   * URL comes from the remote client that registered the subscription, so
+   * even an explicit localhost URL is refused (unlike caller-named loopback
+   * in contract verification). Only applies to the default HTTP client.
    */
   allowPrivateNetwork?: boolean;
 }
@@ -263,6 +264,8 @@ function createDefaultHttpClient(allowPrivateNetwork: boolean): HttpClient {
       try {
         // The URL is registered by a remote client: send it through the
         // outbound guard (public only, DNS pinned, no redirects followed).
+        // A remote party naming localhost names OUR loopback, so explicit
+        // loopback is not allowed here unless the operator opts in.
         const response = await guardedFetch(url, {
           method: 'POST',
           headers: {
@@ -271,7 +274,7 @@ function createDefaultHttpClient(allowPrivateNetwork: boolean): HttpClient {
           },
           body,
           signal: controller.signal,
-        }, { allowPrivateNetwork, maxRedirects: 0, timeoutMs: timeout, maxResponseBytes: 1024 * 1024 });
+        }, { allowPrivateNetwork, allowExplicitLoopback: allowPrivateNetwork, maxRedirects: 0, timeoutMs: timeout, maxResponseBytes: 1024 * 1024 });
 
         // Convert headers to plain object
         const responseHeaders: Record<string, string> = {};

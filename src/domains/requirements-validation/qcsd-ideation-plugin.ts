@@ -396,7 +396,8 @@ export class QCSDIdeationPlugin {
   private async fetchWebsiteContent(url: string): Promise<Result<string, Error>> {
     try {
       // The URL comes from the workflow input: public destinations only
-      // (each redirect re-checked) unless AQE_ALLOW_PRIVATE_OUTBOUND_URLS=1.
+      // (each redirect re-checked) or a loopback URL named directly;
+      // private networks need AQE_ALLOW_PRIVATE_OUTBOUND_URLS=1.
       const response = await guardedFetch(url, {
         headers: {
           'User-Agent': 'AQE-QCSD-Ideation-Swarm/1.0 (Quality Assessment Bot)',

@@ -1,6 +1,7 @@
 /**
  * The default A2A webhook HTTP client sends through the outbound URL guard:
- * a webhook URL registered by a remote client cannot target loopback or a
+ * a webhook URL registered by a remote client cannot target loopback (even
+ * named as localhost: the remote party would be naming OUR loopback) or a
  * private network unless the operator sets allowPrivateNetwork.
  */
 
@@ -56,10 +57,11 @@ const payload: WebhookPayload = {
 describe('A2A webhook default client', () => {
   it.each([
     () => `http://127.0.0.1:${port}/hook`,
+    () => `http://localhost:${port}/hook`,
     () => `http://localhost.:${port}/hook`,
     () => `http://[::ffff:7f00:1]:${port}/hook`,
     () => 'http://169.254.169.254/latest/meta-data',
-  ])('refuses a private webhook URL (%#)', async (url) => {
+  ])('refuses a loopback or private webhook URL, even one named explicitly (%#)', async (url) => {
     service = createWebhookService({ retryQueueConfig: { enableAutoProcessing: false } });
     const result = await service.deliver(config(url()), payload);
     expect(result.success).toBe(false);
