@@ -81,7 +81,8 @@ export function createWorkflowCommand(
           for (const stage of parseResult.pipeline.stages) {
             if (stage.params) {
               for (const [key, value] of Object.entries(stage.params)) {
-                input[key] = value;
+                // #1772: the stored definition shares these values; give the run its own copy.
+                input[key] = structuredClone(value);
               }
             }
           }
