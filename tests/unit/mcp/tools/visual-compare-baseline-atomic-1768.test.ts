@@ -175,6 +175,22 @@ describe('qe/visual/compare after an interrupted baseline write (#1768)', () => 
     expectMeasured((await run(backend, 'A', 'black')).comparison, 'passed');
   });
 
+  it('two concurrent first writers leave one fully readable reference', async () => {
+    const { backend } = faultyBackend();
+    const writer = () => new VisualTesterService({ memory: backend }, { enableLLMAnalysis: false });
+    const black = newCapture('black', true);
+    const white = newCapture('white', true);
+    const results = await Promise.all([writer().setBaseline(black, 'A'), writer().setBaseline(white, 'A')]);
+    expect(results.every((r) => r.success)).toBe(true);
+
+    const record = await scopedRecord(backend, 'A');
+    expect([black.id, white.id]).toContain(record!.screenshot.id);
+    expect(await backend.get(`${SCREENSHOT_PREFIX}${record!.screenshot.id}`, NS)).toBeDefined();
+    const winner: Colour = record!.screenshot.id === black.id ? 'black' : 'white';
+    expectMeasured((await run(backend, 'A', winner)).comparison, 'passed');
+    expectMeasured((await run(backend, 'A', winner === 'black' ? 'white' : 'black')).comparison, 'failed');
+  });
+
   it('compares a pre-fix dangling reference (scoped record, no screenshot entry) against its embedded screenshot', async () => {
     const { backend } = faultyBackend();
     await run(backend, 'A', 'black');
