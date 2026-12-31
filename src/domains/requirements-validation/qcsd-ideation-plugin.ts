@@ -26,6 +26,7 @@ import { MemoryBackend } from '../../kernel/interfaces.js';
 import type { WorkflowOrchestrator, WorkflowContext } from '../../coordination/workflow-orchestrator.js';
 import { toErrorMessage, toError } from '../../shared/error-utils.js';
 import { secureRandom } from '../../shared/utils/crypto-random.js';
+import { guardedFetch, privateOutboundUrlsAllowed } from '../../shared/security/outbound-url-guard.js';
 
 // ============================================================================
 // Types
@@ -394,13 +395,18 @@ export class QCSDIdeationPlugin {
    */
   private async fetchWebsiteContent(url: string): Promise<Result<string, Error>> {
     try {
-      const response = await fetch(url, {
+      // The URL comes from the workflow input: public destinations only
+      // (each redirect re-checked) unless AQE_ALLOW_PRIVATE_OUTBOUND_URLS=1.
+      const response = await guardedFetch(url, {
         headers: {
           'User-Agent': 'AQE-QCSD-Ideation-Swarm/1.0 (Quality Assessment Bot)',
           'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
           'Accept-Language': 'en-US,en;q=0.5',
         },
-        signal: AbortSignal.timeout(30000), // 30 second timeout
+      }, {
+        allowPrivateNetwork: privateOutboundUrlsAllowed(),
+        timeoutMs: 30000, // 30 second timeout
+        maxResponseBytes: 10 * 1024 * 1024,
       });
 
       if (!response.ok) {

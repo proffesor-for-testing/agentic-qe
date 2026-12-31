@@ -13,6 +13,7 @@ export async function fetchWithResponseDeadline(
   timeoutError: () => Error,
   bodyDeadline: 'absolute' | 'idle' = 'absolute',
   maxDurationMs?: number,
+  fetchImpl: (url: string, init: RequestInit) => Promise<Response> = fetch,
 ): Promise<Response> {
   const abort = new AbortController();
   let expired = false;
@@ -40,7 +41,7 @@ export async function fetchWithResponseDeadline(
   timer.unref?.();
 
   try {
-    const response = await fetch(url, { ...options, signal: abort.signal });
+    const response = await fetchImpl(url, { ...options, signal: abort.signal });
     if (!response.body) {
       clearTimers();
       return response;

@@ -11,19 +11,8 @@
 
 import { isIP } from 'net';
 import { lookup } from 'dns/promises';
-
-const PRIVATE_RANGES = [
-  /^10\./,
-  /^172\.(1[6-9]|2\d|3[01])\./,
-  /^192\.168\./,
-  /^127\./,
-  /^0\./,
-  /^169\.254\./,
-  /^::1$/,
-  /^fc00:/,
-  /^fe80:/,
-  /^fd[0-9a-f]{2}:/i,
-];
+import { isNonPublicAddress } from '../../shared/security/outbound-ip-policy.js';
+import { normaliseHostname } from '../../shared/security/outbound-url-guard.js';
 
 export interface SsrfValidationResult {
   safe: boolean;
@@ -31,15 +20,18 @@ export interface SsrfValidationResult {
 }
 
 /**
- * Check if an IP address is in a private/reserved range.
+ * Check if an IP address is in a private/reserved/non-public range.
+ * Uses the shared outbound IP policy (IPv4-mapped/NAT64/6to4 IPv6 included).
+ * Non-IP input returns false.
  */
 export function isPrivateIp(ip: string): boolean {
-  return PRIVATE_RANGES.some(r => r.test(ip));
+  return isNonPublicAddress(ip);
 }
 
 /**
  * Validate a hook URL for SSRF safety.
- * Blocks private IPs both as direct addresses and via DNS resolution.
+ * Blocks non-public IPs as literals, `localhost` names and any DNS record that
+ * resolves to a non-public address (all records are checked; none = blocked).
  * Disabled via AQE_HOOKS_SSRF_DISABLED=true (dev mode only).
  */
 export async function validateHookUrl(url: string): Promise<SsrfValidationResult> {
@@ -53,9 +45,11 @@ export async function validateHookUrl(url: string): Promise<SsrfValidationResult
     return { safe: false, reason: `Invalid URL: ${url}` };
   }
 
-  // Strip IPv6 brackets — URL.hostname wraps IPv6 as "[::1]" but
-  // isIP() and our regex patterns expect the bare address "::1".
-  const hostname = parsed.hostname.replace(/^\[|\]$/g, '');
+  // URL.hostname wraps IPv6 as "[::1]" and keeps a trailing dot; normalise.
+  const hostname = normaliseHostname(parsed.hostname);
+  if (!hostname) {
+    return { safe: false, reason: `Invalid URL: ${url}` };
+  }
 
   // Direct IP check
   if (isIP(hostname)) {
@@ -65,11 +59,19 @@ export async function validateHookUrl(url: string): Promise<SsrfValidationResult
     return { safe: true };
   }
 
-  // DNS resolution check (prevents DNS rebinding)
+  if (hostname === 'localhost' || hostname.endsWith('.localhost')) {
+    return { safe: false, reason: `Private host blocked: ${hostname}` };
+  }
+
+  // DNS resolution check: every record must be public.
   try {
-    const resolved = await lookup(hostname);
-    if (isPrivateIp(resolved.address)) {
-      return { safe: false, reason: `DNS resolves to private IP: ${resolved.address}` };
+    const records = await lookup(hostname, { all: true, verbatim: true });
+    if (records.length === 0) {
+      return { safe: false, reason: `DNS returned no addresses for ${hostname}` };
+    }
+    const blocked = records.find((record) => isPrivateIp(record.address));
+    if (blocked) {
+      return { safe: false, reason: `DNS resolves to private IP: ${blocked.address}` };
     }
   } catch (err) {
     return { safe: false, reason: `DNS lookup failed for ${hostname}: ${(err as Error).message}` };

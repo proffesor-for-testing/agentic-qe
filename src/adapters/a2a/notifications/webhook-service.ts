@@ -28,6 +28,7 @@ import {
   type PendingDelivery,
   type DeliveryAttemptResult,
 } from './retry-queue.js';
+import { guardedFetch } from '../../../shared/security/outbound-url-guard.js';
 
 // ============================================================================
 // Types
@@ -143,6 +144,12 @@ export interface WebhookServiceConfig {
   httpClient?: HttpClient;
   /** Enable metrics collection */
   enableMetrics?: boolean;
+  /**
+   * Allow webhook URLs on loopback or private networks. Default false: the
+   * URL comes from the remote client that registered the subscription.
+   * Only applies to the default HTTP client.
+   */
+  allowPrivateNetwork?: boolean;
 }
 
 /**
@@ -211,6 +218,7 @@ export const DEFAULT_SERVICE_CONFIG: Required<Omit<WebhookServiceConfig, 'httpCl
   subscriptionStoreConfig: {},
   retryQueueConfig: {},
   enableMetrics: true,
+  allowPrivateNetwork: false,
 };
 
 // ============================================================================
@@ -241,7 +249,7 @@ export function statusToEvent(status: TaskStatus): WebhookEvent {
 /**
  * Create a default HTTP client using fetch
  */
-function createDefaultHttpClient(): HttpClient {
+function createDefaultHttpClient(allowPrivateNetwork: boolean): HttpClient {
   return {
     async post(
       url: string,
@@ -253,7 +261,9 @@ function createDefaultHttpClient(): HttpClient {
       const timeoutId = setTimeout(() => controller.abort(), timeout);
 
       try {
-        const response = await fetch(url, {
+        // The URL is registered by a remote client: send it through the
+        // outbound guard (public only, DNS pinned, no redirects followed).
+        const response = await guardedFetch(url, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -261,7 +271,7 @@ function createDefaultHttpClient(): HttpClient {
           },
           body,
           signal: controller.signal,
-        });
+        }, { allowPrivateNetwork, maxRedirects: 0, timeoutMs: timeout, maxResponseBytes: 1024 * 1024 });
 
         // Convert headers to plain object
         const responseHeaders: Record<string, string> = {};
@@ -314,7 +324,7 @@ export class WebhookService extends EventEmitter {
       ...config,
     };
 
-    this.httpClient = config.httpClient ?? createDefaultHttpClient();
+    this.httpClient = config.httpClient ?? createDefaultHttpClient(config.allowPrivateNetwork === true);
     this.subscriptionStore = createSubscriptionStore(this.config.subscriptionStoreConfig);
     this.retryQueue = createRetryQueue(this.config.retryQueueConfig);
 

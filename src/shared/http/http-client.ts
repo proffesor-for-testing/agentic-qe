@@ -6,6 +6,7 @@
 import { Result, ok, err } from '../types';
 import { toError } from '../error-utils.js';
 import { fetchWithResponseDeadline } from '../llm/providers/response-deadline.js';
+import { guardedFetch, type GuardedFetchOptions } from '../security/outbound-url-guard.js';
 
 // ============================================================================
 // Types and Interfaces
@@ -23,6 +24,12 @@ export interface RequestOptions {
   retryDelay?: number;
   headers?: Record<string, string>;
   circuitBreaker?: boolean;
+  /**
+   * Send the request through the outbound URL guard (public destinations
+   * only unless allowPrivateNetwork; DNS pinned; redirects re-validated).
+   * Use it whenever a caller, agent or contract controls the URL.
+   */
+  outboundGuard?: Omit<GuardedFetchOptions, 'timeoutMs'>;
 }
 
 export interface HttpError {
@@ -312,7 +319,8 @@ export class HttpClient {
           url,
           { ...fetchOptions, headers },
           timeout,
-          maxDurationMs
+          maxDurationMs,
+          options?.outboundGuard
         );
 
         timing.endTime = Date.now();
@@ -331,6 +339,9 @@ export class HttpClient {
         if (useCircuitBreaker) {
           this.circuitBreaker.recordFailure(url);
         }
+
+        // A refused destination is a policy decision, not a transient fault.
+        if (this.getErrorCode(lastError) === 'OUTBOUND_URL_BLOCKED') break;
 
         // Don't retry if it's the last attempt
         if (attempt < maxRetries) {
@@ -359,7 +370,8 @@ export class HttpClient {
     url: string,
     options: RequestInit,
     timeout: number,
-    maxDurationMs: number
+    maxDurationMs: number,
+    outboundGuard?: Omit<GuardedFetchOptions, 'timeoutMs'>
   ): Promise<Response> {
     // #980 bug class: the timer used to be cleared as soon as headers arrived,
     // so callers reading the body of a peer that stalls mid-body hung forever.
@@ -376,6 +388,9 @@ export class HttpClient {
       ),
       'idle',
       maxDurationMs,
+      outboundGuard
+        ? (target, init) => guardedFetch(target, init, { ...outboundGuard, timeoutMs: maxDurationMs })
+        : fetch,
     );
   }
 
@@ -394,6 +409,7 @@ export class HttpClient {
     while (typeof current === 'object' && current !== null && !visited.has(current)) {
       visited.add(current);
       const detail = current as { name?: unknown; message?: unknown; code?: unknown; cause?: unknown };
+      if (detail.code === 'OUTBOUND_URL_BLOCKED') return 'OUTBOUND_URL_BLOCKED';
       if (detail.name === 'AbortError' || detail.name === 'TimeoutError') return 'TIMEOUT';
       const message = typeof detail.message === 'string' ? detail.message : '';
       if (detail.code === 'ECONNREFUSED' || message.includes('ECONNREFUSED')) return 'CONNECTION_REFUSED';

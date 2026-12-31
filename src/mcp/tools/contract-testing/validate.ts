@@ -17,6 +17,13 @@ import { ContractValidatorService } from '../../../domains/contract-testing/serv
 import { ApiCompatibilityService } from '../../../domains/contract-testing/services/api-compatibility.js';
 import { toErrorMessage } from '../../../shared/error-utils.js';
 import {
+  createOutboundGuard,
+  OutboundUrlBlockedError,
+  privateOutboundUrlsAllowed,
+  ALLOW_PRIVATE_OUTBOUND_URLS_ENV,
+  type OutboundGuard,
+} from '../../../shared/security/outbound-url-guard.js';
+import {
   ApiContract,
   SchemaDefinition,
   BreakingChange as DomainBreakingChange,
@@ -102,46 +109,12 @@ export interface Deprecation {
 }
 
 // ============================================================================
-// Security Helpers
+// Outbound limits for provider verification
 // ============================================================================
 
-/**
- * Validate URL to prevent SSRF attacks
- * Only allows HTTP/HTTPS protocols and rejects potentially malicious patterns
- */
-function validateHttpUrl(urlString: string): { valid: boolean; error?: string } {
-  try {
-    const url = new URL(urlString);
-
-    // Only allow HTTP and HTTPS protocols (prevents javascript:, file:, etc.)
-    if (!['http:', 'https:'].includes(url.protocol)) {
-      return { valid: false, error: `Invalid protocol: ${url.protocol}. Only http/https allowed.` };
-    }
-
-    // Block localhost and private IP ranges (SSRF protection)
-    const hostname = url.hostname.toLowerCase();
-    const blockedPatterns = [
-      /^localhost$/i,
-      /^127\./,
-      /^10\./,
-      /^172\.(1[6-9]|2[0-9]|3[01])\./,
-      /^192\.168\./,
-      /^0\.0\.0\.0$/,
-      /^\[::1\]$/,
-      /^169\.254\./, // Link-local
-    ];
-
-    for (const pattern of blockedPatterns) {
-      if (pattern.test(hostname)) {
-        return { valid: false, error: `Blocked hostname: ${hostname}. Cannot access internal/private addresses.` };
-      }
-    }
-
-    return { valid: true };
-  } catch {
-    return { valid: false, error: `Invalid URL format: ${urlString}` };
-  }
-}
+const PROVIDER_REQUEST_TIMEOUT_MS = 15_000;
+const PROVIDER_MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
+const PROVIDER_MAX_REDIRECTS = 5;
 
 // ============================================================================
 // Tool Implementation
@@ -159,6 +132,13 @@ export class ContractValidateTool extends MCPToolBase<ContractValidateParams, Co
 
   private contractValidator: ContractValidatorService | null = null;
   private apiCompatibility: ApiCompatibilityService | null = null;
+  private readonly outboundGuard: OutboundGuard;
+
+  /** `outboundGuard` is a test seam; production uses the default guard. */
+  constructor(options: { outboundGuard?: OutboundGuard } = {}) {
+    super();
+    this.outboundGuard = options.outboundGuard ?? createOutboundGuard();
+  }
 
   private async getServices(context: MCPToolContext): Promise<{
     contractValidator: ContractValidatorService;
@@ -326,7 +306,8 @@ export class ContractValidateTool extends MCPToolBase<ContractValidateParams, Co
           consumerName || 'default',
           content,
           format,
-          contractValidator
+          contractValidator,
+          privateOutboundUrlsAllowed()
         );
       }
 
@@ -507,14 +488,21 @@ export class ContractValidateTool extends MCPToolBase<ContractValidateParams, Co
     consumerName: string,
     contractContent: string,
     format: string,
-    contractValidator: ContractValidatorService
+    contractValidator: ContractValidatorService,
+    allowPrivateNetwork: boolean
   ): Promise<VerificationResult> {
     const failures: ContractFailure[] = [];
     const warnings: ContractWarning[] = [];
 
-    // Validate provider URL first (SSRF protection)
-    const providerValidation = validateHttpUrl(providerUrl);
-    if (!providerValidation.valid) {
+    // Validate the provider URL up front for a clear error. The request itself
+    // re-validates at connect time and on every redirect hop.
+    const guardOptions = { allowPrivateNetwork };
+    const providerValidation = await this.outboundGuard.check(providerUrl, guardOptions);
+    if (!providerValidation.ok) {
+      // Only a private-network block can be lifted by the operator opt-in.
+      const hint = allowPrivateNetwork || !providerValidation.reason.includes('private or non-public')
+        ? ''
+        : ` To verify a provider on localhost or a private network, start the server with ${ALLOW_PRIVATE_OUTBOUND_URLS_ENV}=1.`;
       return {
         provider: providerUrl,
         consumer: consumerName,
@@ -522,9 +510,9 @@ export class ContractValidateTool extends MCPToolBase<ContractValidateParams, Co
         failures: [{
           endpoint: providerUrl,
           type: 'validation-error',
-          expected: 'Valid HTTP/HTTPS URL',
-          actual: providerValidation.error || 'Invalid URL',
-          message: `Provider URL validation failed: ${providerValidation.error}`,
+          expected: 'Public http(s) provider URL',
+          actual: providerValidation.reason,
+          message: `Provider URL validation failed: ${providerValidation.reason}.${hint}`,
         }],
         warnings: [],
       };
@@ -539,25 +527,19 @@ export class ContractValidateTool extends MCPToolBase<ContractValidateParams, Co
         // Construct the full URL
         const url = `${providerUrl}${endpoint.path}`;
 
-        // Validate constructed URL (prevents path traversal attacks)
-        const urlValidation = validateHttpUrl(url);
-        if (!urlValidation.valid) {
-          failures.push({
-            endpoint: `${endpoint.method} ${endpoint.path}`,
-            type: 'validation-error',
-            expected: 'Valid URL',
-            actual: urlValidation.error || 'Invalid URL',
-            message: `URL validation failed: ${urlValidation.error}`,
-          });
-          continue;
-        }
-
-        // Make a simple request to verify the endpoint exists
-        const response = await fetch(url, {
+        // Make a simple request to verify the endpoint exists. The guard
+        // validates the constructed URL, every DNS record at connect time and
+        // every redirect hop, and bounds time and response size.
+        const response = await this.outboundGuard.fetch(url, {
           method: endpoint.method === 'GET' ? 'GET' : 'OPTIONS',
           headers: {
             'Accept': 'application/json',
           },
+        }, {
+          ...guardOptions,
+          maxRedirects: PROVIDER_MAX_REDIRECTS,
+          timeoutMs: PROVIDER_REQUEST_TIMEOUT_MS,
+          maxResponseBytes: PROVIDER_MAX_RESPONSE_BYTES,
         });
 
         if (!response.ok && response.status !== 405) {
@@ -600,6 +582,18 @@ export class ContractValidateTool extends MCPToolBase<ContractValidateParams, Co
           }
         }
       } catch (error) {
+        // A refused destination (blocked address, redirect to one, too many
+        // hops) is a failed verification, not a passing one with a warning.
+        if (error instanceof OutboundUrlBlockedError) {
+          failures.push({
+            endpoint: `${endpoint.method} ${endpoint.path}`,
+            type: 'validation-error',
+            expected: 'Public http(s) provider URL',
+            actual: error.message,
+            message: `Provider request refused: ${error.message}`,
+          });
+          continue;
+        }
         // Network error or other issue
         warnings.push({
           endpoint: `${endpoint.method} ${endpoint.path}`,
@@ -698,7 +692,7 @@ const CONTRACT_VALIDATE_SCHEMA: MCPToolSchema = {
     },
     providerUrl: {
       type: 'string',
-      description: 'Provider URL for verification',
+      description: `Provider base URL (http/https) to verify the contract against. It must resolve to public addresses only; redirects are re-checked. A provider on localhost or a private network (127/8, 10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7) needs the operator opt-in ${ALLOW_PRIVATE_OUTBOUND_URLS_ENV}=1 in the server environment; link-local and cloud metadata addresses are always refused.`,
     },
     consumerName: {
       type: 'string',

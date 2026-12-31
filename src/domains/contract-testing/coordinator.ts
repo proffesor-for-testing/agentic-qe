@@ -58,6 +58,7 @@ import {
   type BaseDomainCoordinatorConfig,
 } from '../base-domain-coordinator.js';
 import { safeJsonParse } from '../../shared/safe-json.js';
+import { privateOutboundUrlsAllowed } from '../../shared/security/outbound-url-guard.js';
 
 /**
  * Contract Testing Events
@@ -680,7 +681,15 @@ export class ContractTestingCoordinator
     warning?: string;
   }> {
     const timeout = 10000;
-    const requestOptions = { timeout, retries: 1, circuitBreaker: false };
+    // The provider URL comes from the caller or a pre-release event: send it
+    // through the outbound guard (public destinations only unless the
+    // AQE_ALLOW_PRIVATE_OUTBOUND_URLS operator opt-in is set).
+    const requestOptions = {
+      timeout,
+      retries: 1,
+      circuitBreaker: false,
+      outboundGuard: { allowPrivateNetwork: privateOutboundUrlsAllowed() },
+    };
 
     let result;
     switch (method) {
