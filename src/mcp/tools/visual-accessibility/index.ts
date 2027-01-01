@@ -64,10 +64,10 @@ export interface VisualComparison {
   viewport: Viewport;
   /** 'not-measured' (#1681/#1768): no pixel comparison ran (no screenshot, no baseline recorded, or the reference could not be compared); never a pass or failure. */
   status: 'passed' | 'failed' | 'new' | 'not-measured';
-  /** 0-100 when measured; -1 when not measured (#1681). */
+  /** 0-100 when measured; -1 when not measured (#1681); placeholder 0 when 'new' (#1777). */
   diffPercentage: number;
   diffPixels: number;
-  /** False when no screenshot image was captured (#1681). */
+  /** False when no diff was measured: not-measured (#1681) and new rows (#1777). */
   measured?: boolean;
   notMeasuredReason?: string;
   screenshotPath?: string;
@@ -106,7 +106,9 @@ export interface VisualSummary {
   new: number;
   /** Comparisons with no captured screenshot (#1681); not counted as passed, failed or new. */
   notMeasured: number;
-  /** Mean over measured comparisons; -1 when none was measured (#1681). */
+  /** passed + failed: the rows that avgDiffPercentage is a mean over (#1777). */
+  compared: number;
+  /** Mean over compared rows; -1 when none was compared, as on an all-new run (#1681, #1777). */
   avgDiffPercentage: number;
 }
 
@@ -363,6 +365,7 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
               status: 'new',
               diffPercentage: 0,
               diffPixels: 0,
+              measured: false,
               screenshotPath: screenshot.path.value,
               ...(capture ? { capture } : {}),
             });
@@ -434,16 +437,18 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
         }
       }
 
-      const measured = comparisons.filter((c) => c.status !== 'not-measured');
+      // #1777: a new row holds a placeholder 0, not a measured diff.
+      const compared = comparisons.filter((c) => c.status === 'passed' || c.status === 'failed');
       const summary: VisualSummary = {
         total: comparisons.length,
         passed: comparisons.filter((c) => c.status === 'passed').length,
         failed: comparisons.filter((c) => c.status === 'failed').length,
         new: comparisons.filter((c) => c.status === 'new').length,
-        notMeasured: comparisons.length - measured.length,
+        notMeasured: comparisons.filter((c) => c.status === 'not-measured').length,
+        compared: compared.length,
         avgDiffPercentage:
-          measured.length > 0
-            ? measured.reduce((sum, c) => sum + c.diffPercentage, 0) / measured.length
+          compared.length > 0
+            ? compared.reduce((sum, c) => sum + c.diffPercentage, 0) / compared.length
             : -1,
       };
 
