@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **New visual baselines no longer lower the average diff** ([#1777]).
+  `avgDiffPercentage` is now the mean over `passed` and `failed` rows
+  only, and `-1` when there are none, so a run that only records new
+  baselines reports `-1` instead of `0`. The summary has a new `compared`
+  count, and `new` rows have `measured: false`.
+
 ## [3.17.4] - 2026-12-31
 
 Visual baselines recover from an interrupted save. A comparison that
@@ -120,6 +128,7 @@ Thanks to @JustasMonkev for the pipeline fix ([#1767]).
 [#1764]: https://github.com/proffesor-for-testing/agentic-qe/pull/1764
 [#1767]: https://github.com/proffesor-for-testing/agentic-qe/pull/1767
 [#1768]: https://github.com/proffesor-for-testing/agentic-qe/issues/1768
+[#1777]: https://github.com/proffesor-for-testing/agentic-qe/issues/1777
 [#1769]: https://github.com/proffesor-for-testing/agentic-qe/pull/1769
 [#1771]: https://github.com/proffesor-for-testing/agentic-qe/issues/1771
 [#1772]: https://github.com/proffesor-for-testing/agentic-qe/issues/1772

@@ -931,9 +931,9 @@ describe('VisualCompareTool', () => {
 
       const result = await tool.invoke({ urls: ['https://example.com'] });
 
-      expect(result.data?.comparisons[0]).toMatchObject({ status: 'new', screenshotPath: shot });
+      expect(result.data?.comparisons[0]).toMatchObject({ status: 'new', measured: false, screenshotPath: shot });
       expect(result.data?.newBaselines).toEqual([shot]);
-      expect(result.data?.summary).toMatchObject({ new: 1, notMeasured: 0, avgDiffPercentage: 0 });
+      expect(result.data?.summary).toMatchObject({ new: 1, notMeasured: 0, compared: 0, avgDiffPercentage: -1 });
       expect(service.setBaseline).toHaveBeenCalledTimes(1);
     } finally {
       rmSync(dir, { recursive: true, force: true });
