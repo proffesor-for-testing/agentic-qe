@@ -83,23 +83,11 @@ export async function startBackgroundWorkers(
     try {
       const { UnifiedMemoryManager } = await import('../kernel/unified-memory.js');
       const { PersistentWorkerMemory } = await import('../workers/quality-daemon/persistent-memory.js');
-      const { isPrivateIp } = await import('../hooks/security/ssrf-guard.js');
       const unifiedMemory = await UnifiedMemoryManager.getInstanceAsync();
       const persistentMemory = new PersistentWorkerMemory(unifiedMemory);
-      const qualityDaemon = daemon.getQualityDaemon({
-        notifications: {
-          // IMP-07 SSRF guard: block private IPs in webhook URLs (Finding 5)
-          urlValidator: (url: string) => {
-            try {
-              const parsed = new URL(url);
-              const hostname = parsed.hostname.replace(/^\[|\]$/g, '');
-              return !isPrivateIp(hostname);
-            } catch {
-              return false;
-            }
-          },
-        },
-      });
+      // #1781: webhook URLs are checked by NotificationService itself, through
+      // the shared outbound URL guard, the same as in the CLI daemon.
+      const qualityDaemon = daemon.getQualityDaemon();
       await qualityDaemon.start(persistentMemory);
       log(`[MCP] Quality daemon started\n`);
     } catch (qdError) {

@@ -307,6 +307,32 @@ AQE_DREAM_SCHEDULER_ENABLED=false
 AQE_DREAM_EXECUTION=disabled
 ```
 
+### Outbound URLs
+
+Requests to a URL that a tool caller, an agent, a contract or the daemon
+configuration supplies go through one outbound URL guard
+([GHSA-q33v-689r-jq7c](https://github.com/proffesor-for-testing/agentic-qe/security/advisories/GHSA-q33v-689r-jq7c)).
+It resolves every DNS record, connects only to the addresses it checked, and
+checks every redirect hop again.
+
+| Variable | Default | Effect |
+|----------|---------|--------|
+| `AQE_ALLOW_PRIVATE_OUTBOUND_URLS` | unset | `1` or `true` lets these requests reach loopback and private networks (RFC 1918, CGNAT, IPv6 ULA and similar), whether the URL names them or a DNS name or redirect leads there. Link-local and cloud metadata addresses (`169.254.0.0/16`, `fe80::/10`, `fd00:ec2::254`, ...) stay refused. The caller that supplies the URL cannot set it. |
+
+Without the variable:
+
+| Caller | Loopback named in the URL (`localhost`, `*.localhost`, `127.0.0.0/8`, `[::1]`) | Other private networks, or loopback through DNS or a redirect |
+|--------|------|------|
+| DAST (`security_scan_comprehensive` with `targetUrl`, the security-audit DAST phase) | allowed; DAST only sends GET and OPTIONS | refused, code `DAST_TARGET_BLOCKED` |
+| Chaos, load and performance probes (HTTP, metric and TCP probes, rollback and `/_chaos/*` endpoints, load test targets) | allowed, any method | refused |
+| Contract provider verification | allowed for GET, HEAD and OPTIONS | refused |
+| Quality daemon webhook (`aqe daemon start` and the MCP server's background workers alike) | refused | refused |
+
+```bash
+# Scan or load-test an app on the local network, not only on localhost
+AQE_ALLOW_PRIVATE_OUTBOUND_URLS=1
+```
+
 ## Per-Domain Configuration
 
 Configure individual domains:

@@ -15,6 +15,20 @@ import { registerSecurityHandlers } from '../../../src/coordination/handlers/sec
 import type { InstanceTaskHandler, TaskHandlerContext } from '../../../src/coordination/handlers/handler-types';
 import type { QueenTask } from '../../../src/coordination/queen-types';
 
+// The transport is the outbound guard's fetch (#1782). A test that needs a
+// reply a real server cannot produce (407, a broken Response, a TLS error)
+// swaps it here; every other test uses the real guard against loopback.
+const transport = vi.hoisted(() => ({ fetch: undefined as undefined | ((...args: unknown[]) => Promise<unknown>) }));
+vi.mock('../../../src/shared/security/outbound-url-guard', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/shared/security/outbound-url-guard')>();
+  return {
+    ...actual,
+    guardedFetch: (...args: Parameters<typeof actual.guardedFetch>) =>
+      (transport.fetch ? transport.fetch(...args) : actual.guardedFetch(...args)) as Promise<Response>,
+  };
+});
+const stubTransport = (fn: (...args: unknown[]) => Promise<unknown>) => { transport.fetch = fn; };
+
 const config: SecurityScannerConfig = {
   defaultRuleSets: ['owasp-top-10'], maxConcurrentScans: 4, timeout: 2000,
   enableFalsePositiveDetection: false, dastMaxDepth: 1, dastActiveScanning: false,
@@ -30,7 +44,7 @@ describe('DAST partial results and failure codes (#1135)', () => {
     ({ backend: memory } = await createMemoryBackend({ type: 'memory' }, true));
   });
   afterEach(async () => {
-    vi.unstubAllGlobals();
+    transport.fetch = undefined;
     server?.closeAllConnections();
     if (server) await new Promise<void>(resolve => server!.close(() => resolve()));
     server = undefined;
@@ -59,7 +73,7 @@ describe('DAST partial results and failure codes (#1135)', () => {
 
   it('fails an initial HTTP 407 as an authentication failure', async () => {
     // Node's fetch turns a 407 into a network error; other fetch implementations return it.
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('proxy auth', { status: 407 })));
+    stubTransport(vi.fn().mockResolvedValue(new Response('proxy auth', { status: 407 })));
     const result = await new DASTScanner(config, memory).scanUrl('http://127.0.0.1:9/');
     expect(result.success).toBe(false);
     if (!result.success) expect(result.error).toMatchObject({ code: 'DAST_AUTHENTICATION_FAILED' });
@@ -156,7 +170,7 @@ describe('DAST partial results and failure codes (#1135)', () => {
 
   it('labels an analysis bug DAST_ANALYSIS_FAILED, not a request failure', async () => {
     const headers = { get: () => { throw new TypeError('fixture analysis bug'); } };
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ status: 200, ok: true, body: null, headers }));
+    stubTransport(vi.fn().mockResolvedValue({ status: 200, ok: true, body: null, headers }));
     const result = await new DASTScanner(config, memory).scanUrl('http://127.0.0.1:9/');
     expect(result.success).toBe(false);
     if (!result.success) {
@@ -167,11 +181,11 @@ describe('DAST partial results and failure codes (#1135)', () => {
 
   it('tells a TLS failure apart from a closed port', async () => {
     const tlsCause = Object.assign(new Error('self-signed certificate'), { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' });
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('fetch failed', { cause: tlsCause })));
+    stubTransport(vi.fn().mockRejectedValue(new TypeError('fetch failed', { cause: tlsCause })));
     const tls = await new DASTScanner(config, memory).scanUrl('https://127.0.0.1:9/');
     expect(!tls.success && tls.error).toMatchObject({ code: 'DAST_TLS_FAILED', message: expect.stringContaining('DEPTH_ZERO_SELF_SIGNED_CERT') });
     const refusedCause = Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('fetch failed', { cause: refusedCause })));
+    stubTransport(vi.fn().mockRejectedValue(new TypeError('fetch failed', { cause: refusedCause })));
     const refused = await new DASTScanner(config, memory).scanUrl('http://127.0.0.1:9/');
     expect(!refused.success && refused.error).toMatchObject({ code: 'DAST_REQUEST_FAILED', message: expect.stringContaining('ECONNREFUSED') });
   });

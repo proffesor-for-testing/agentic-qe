@@ -13,6 +13,7 @@ import type {
 } from '../interfaces.js';
 import {
   assertScannableResponse,
+  dastFetch,
   dastRequestFailure,
   parseDastTarget,
   probe,
@@ -61,15 +62,15 @@ export async function performDASTScan(targetUrl: string): Promise<DASTResult> {
 
     let response: Response;
     try {
-      response = await fetch(targetUrl, {
+      // #1782: through the outbound guard; redirects are re-checked per hop.
+      response = await dastFetch(targetUrl, {
         method: 'GET',
         headers: {
           'User-Agent': 'AgenticQE-SecurityScanner/3.0',
           'Accept': 'text/html,application/json,*/*',
         },
         signal: controller.signal,
-        redirect: 'follow',
-      });
+      }, 30000);
       await response.body?.cancel().catch(() => undefined);
       // The headers of a 401/403/407/408/429/5xx page are not the target's.
       assertScannableResponse(response.status);

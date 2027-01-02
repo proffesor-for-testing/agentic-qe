@@ -6,6 +6,7 @@
 import { LoggerFactory } from '../../../logging/index.js';
 import { Result, ok, err } from '../../../shared/types';
 import { HttpClient } from '../../../shared/http';
+import { checkTcpTarget, loadTargetGuardOptions } from '../../../shared/security/outbound-target-policy.js';
 import {
   SystemMetricsCollector,
   getSystemMetricsCollector,
@@ -117,7 +118,8 @@ export class ChaosEngineerService implements IChaosEngineeringService {
     this.memory = dependencies.memory;
     this.llmRouter = dependencies.llmRouter;
     this.config = { ...DEFAULT_CONFIG, ...config };
-    this.httpClient = new HttpClient();
+    // #1782: probe and rollback URLs come from the experiment definition.
+    this.httpClient = new HttpClient({ outboundGuard: loadTargetGuardOptions });
     this.metricsCollector = getSystemMetricsCollector();
   }
 
@@ -602,18 +604,16 @@ Provide:
   }
 
   private async executeTcpProbe(probe: SteadyStateProbe): Promise<boolean> {
+    // #1782: same outbound policy as HTTP targets; connect to the checked
+    // address so the name cannot resolve somewhere else for the connection.
+    const target = await checkTcpTarget(probe.target);
+    if (!target.ok) {
+      logger.info(`TCP probe refused: ${probe.name} -> ${target.reason}`);
+      return false;
+    }
+    const { address: host, port } = target;
     return new Promise((resolve) => {
       try {
-        // Parse target as host:port
-        const [host, portStr] = probe.target.split(':');
-        const port = parseInt(portStr, 10);
-
-        if (!host || isNaN(port)) {
-          logger.info(`TCP probe invalid target: ${probe.target} (expected host:port)`);
-          resolve(false);
-          return;
-        }
-
         const timeout = probe.timeout ?? 5000;
         const socket = new net.Socket();
 

@@ -3,7 +3,11 @@
  *
  * Delivers notifications via:
  * - File-based: JSON files in `.agentic-qe/notifications/`
- * - Webhook: POST to configured URL (with IMP-07 SSRF protection)
+ * - Webhook: POST to configured URL through the shared outbound URL guard
+ *   (#1781): all DNS records checked and the connection pinned to them,
+ *   redirects re-checked on each hop, deadline and body cap. Loopback and
+ *   private receivers need AQE_ALLOW_PRIVATE_OUTBOUND_URLS=1; link-local and
+ *   metadata addresses are always refused.
  *
  * Notification types: gate_failure, coverage_drop, flaky_detected, suggestion_available,
  * ci_failure, ci_recovered, daemon_health
@@ -12,6 +16,11 @@
 import { writeFileSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from 'fs';
 import { join } from 'path';
 import { getProjectStorePath } from '../../kernel/project-root.js';
+import {
+  guardedFetch,
+  privateOutboundUrlsAllowed,
+  type OutboundGuard,
+} from '../../shared/security/outbound-url-guard.js';
 
 export type NotificationType =
   | 'gate_failure'
@@ -40,9 +49,13 @@ export interface NotificationServiceOptions {
   maxNotifications?: number;
   /** Webhook URL for push notifications (optional) */
   webhookUrl?: string;
-  /** URL validator function (IMP-07 SSRF guard) */
-  urlValidator?: (url: string) => boolean;
+  /** Test seam: the outbound guard to send webhooks through. */
+  outboundGuard?: Pick<OutboundGuard, 'fetch'>;
 }
+
+const WEBHOOK_TIMEOUT_MS = 5000;
+/** A webhook reply is only checked for its status; keep the body small. */
+const WEBHOOK_MAX_RESPONSE_BYTES = 64 * 1024;
 
 const DEFAULTS = {
   maxNotifications: 200,
@@ -52,14 +65,14 @@ export class NotificationService {
   private notificationsDir: string;
   private maxNotifications: number;
   private webhookUrl: string | undefined;
-  private urlValidator: ((url: string) => boolean) | undefined;
+  private readonly webhookFetch: OutboundGuard['fetch'];
   private _sentCount = 0;
 
   constructor(options?: NotificationServiceOptions) {
     this.notificationsDir = options?.notificationsDir ?? getProjectStorePath('notifications');
     this.maxNotifications = options?.maxNotifications ?? DEFAULTS.maxNotifications;
     this.webhookUrl = options?.webhookUrl;
-    this.urlValidator = options?.urlValidator;
+    this.webhookFetch = options?.outboundGuard?.fetch ?? guardedFetch;
   }
 
   get sentCount(): number {
@@ -192,22 +205,22 @@ export class NotificationService {
   private async sendWebhook(notification: Notification): Promise<void> {
     if (!this.webhookUrl) return;
 
-    // IMP-07 SSRF guard: validate URL before sending
-    if (this.urlValidator && !this.urlValidator(this.webhookUrl)) {
-      console.warn(
-        '[NotificationService] Webhook URL blocked by SSRF guard:',
-        this.webhookUrl
-      );
-      return;
-    }
-
     try {
-      const response = await fetch(this.webhookUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(notification),
-        signal: AbortSignal.timeout(5000),
-      });
+      // #1781: one guard for the CLI daemon and the MCP background worker.
+      // The opt-in is read per send, from the operator's environment.
+      const response = await this.webhookFetch(
+        this.webhookUrl,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(notification),
+        },
+        {
+          allowPrivateNetwork: privateOutboundUrlsAllowed(),
+          timeoutMs: WEBHOOK_TIMEOUT_MS,
+          maxResponseBytes: WEBHOOK_MAX_RESPONSE_BYTES,
+        },
+      );
 
       if (!response.ok) {
         console.debug(
@@ -215,6 +228,14 @@ export class NotificationService {
         );
       }
     } catch (err) {
+      if ((err as { code?: unknown })?.code === 'OUTBOUND_URL_BLOCKED') {
+        // The URL can carry a token; report the origin only.
+        console.warn(
+          `[NotificationService] Webhook to ${safeOrigin(this.webhookUrl)} refused: ${(err as Error).message}. ` +
+            'Set AQE_ALLOW_PRIVATE_OUTBOUND_URLS=1 to deliver to a loopback or private-network receiver.',
+        );
+        return;
+      }
       console.debug('[NotificationService] Webhook delivery failed:', err);
     }
   }
@@ -234,5 +255,13 @@ export class NotificationService {
     } catch {
       // best-effort pruning
     }
+  }
+}
+
+function safeOrigin(url: string): string {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return '(invalid url)';
   }
 }

@@ -7,6 +7,7 @@ import { LoggerFactory } from '../../../logging/index.js';
 import { v4 as uuidv4 } from 'uuid';
 import { Result, ok, err } from '../../../shared/types';
 import { HttpClient, createHttpClient } from '../../../shared/http';
+import { loadTargetGuardOptions } from '../../../shared/security/outbound-target-policy.js';
 import { MemoryBackend } from '../../../kernel/interfaces';
 import { toError } from '../../../shared/error-utils.js';
 import { secureRandom } from '../../../shared/utils/crypto-random.js';
@@ -63,7 +64,8 @@ export class PerformanceProfilerService implements IResilienceTestingService {
     config: Partial<PerformanceProfilerConfig> = {}
   ) {
     this.config = { ...DEFAULT_CONFIG, ...config };
-    this.httpClient = createHttpClient();
+    // #1782: service URLs come from the caller's resilience test.
+    this.httpClient = createHttpClient({ outboundGuard: loadTargetGuardOptions });
   }
 
   /**
