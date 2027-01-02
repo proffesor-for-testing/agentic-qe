@@ -46,6 +46,19 @@ export class InvalidBaselineScopeError extends Error {
   }
 }
 
+/** #1779: a baseline write the caller withdrew before its reference was published. */
+export class BaselineWriteCancelledError extends Error {
+  constructor(message = 'Baseline not recorded: the operation was cancelled before the reference was published') {
+    super(message);
+    this.name = 'BaselineWriteCancelledError';
+  }
+}
+
+/** #1779: a caller's cancellation, checked before a baseline write starts. */
+export interface BaselineWriteOptions {
+  readonly signal?: AbortSignal;
+}
+
 interface StoredBaselineRecord {
   readonly version: number;
   readonly scope: string;
@@ -124,7 +137,17 @@ async function setReconciled(memory: MemoryBackend, key: string, value: unknown,
  * commit point. A failure before it leaves the previous reference (or none)
  * in place, never a published reference whose screenshot entry is missing.
  */
-export async function commitScopedBaseline(memory: MemoryBackend, scope: string, screenshot: Screenshot): Promise<string> {
+/**
+ * #1779: cancellation is checked before staging and again immediately before
+ * the scoped write starts; a withdrawn call throws BaselineWriteCancelledError
+ * and publishes nothing (a staged by-ID entry is unreferenced and left as is).
+ * Once the scoped write has started it is reconciled as above, not undone.
+ */
+export async function commitScopedBaseline(
+  memory: MemoryBackend, scope: string, screenshot: Screenshot, options: BaselineWriteOptions = {}
+): Promise<string> {
+  const throwIfCancelled = () => { if (options.signal?.aborted) throw new BaselineWriteCancelledError(); };
+  throwIfCancelled();
   await setReconciled(memory, screenshotRecordKey(screenshot.id), screenshot,
     async () => sameShot(await readScreenshotRecord(memory, screenshot.id), screenshot));
   const key = baselineRecordKey(scope, screenshot.url, screenshot.viewport);
@@ -135,6 +158,7 @@ export async function commitScopedBaseline(memory: MemoryBackend, scope: string,
     viewportKey: viewportKey(screenshot.viewport),
     screenshot,
   };
+  throwIfCancelled();
   await setReconciled(memory, key, record,
     async () => sameShot(await readScopedBaseline(memory, scope, screenshot.url, screenshot.viewport), screenshot));
   return key;

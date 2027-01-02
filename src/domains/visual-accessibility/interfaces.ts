@@ -347,9 +347,10 @@ export interface IVisualTestingService {
 
   /**
    * Set screenshot as new baseline in a baseline scope (#1760: the
-   * normalized baselineDir; the default scope when omitted)
+   * normalized baselineDir; the default scope when omitted). #1779: once
+   * options.signal is aborted, a write not yet started publishes nothing.
    */
-  setBaseline(screenshot: Screenshot, scope?: string): Promise<Result<string>>;
+  setBaseline(screenshot: Screenshot, scope?: string, options?: { signal?: AbortSignal }): Promise<Result<string>>;
 
   /**
    * Get baseline for URL and viewport in a baseline scope (#1760); a

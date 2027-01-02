@@ -8,7 +8,9 @@ import { Result, ok, err } from '../../../shared/types/index.js';
 import { FilePath } from '../../../shared/value-objects/index.js';
 import { MemoryBackend } from '../../../kernel/interfaces.js';
 import { VISUAL_ACCESSIBILITY_NAMESPACE } from '../memory-namespaces.js';
-import { commitScopedBaseline, normalizeBaselineScope, readScopedBaseline, readScreenshotRecord } from './visual-baseline-store.js';
+import {
+  commitScopedBaseline, normalizeBaselineScope, readScopedBaseline, readScreenshotRecord, type BaselineWriteOptions,
+} from './visual-baseline-store.js';
 import type { HybridRouter } from '../../../shared/llm/index.js';
 import {
   IVisualTestingService,
@@ -111,29 +113,18 @@ export class VisualTesterService implements IVisualTestingService {
     this.config = { ...DEFAULT_CONFIG, ...config };
   }
 
-  /**
-   * Set the Vibium client for browser-based operations
-   * Enables real screenshot capture and pixel-perfect comparison
-   *
-   * @param client - The VibiumClient instance to use
-   */
+  /** Set the Vibium client for browser-based capture and pixel-perfect comparison */
   setVibiumClient(client: VibiumClient | null): void {
     this.vibiumClient = client;
     this.browserAvailable = null; // Reset availability cache
   }
 
-  /**
-   * Get the current Vibium client
-   * @returns The VibiumClient instance or null if not set
-   */
+  /** The current Vibium client, or null if not set */
   getVibiumClient(): VibiumClient | null {
     return this.vibiumClient;
   }
 
-  /**
-   * Check if browser-based comparison is available
-   * @returns Promise resolving to true if Vibium is available and working
-   */
+  /** Whether Vibium is available and working for browser-based comparison */
   async isBrowserAvailable(): Promise<boolean> {
     if (this.browserAvailable !== null) {
       return this.browserAvailable;
@@ -389,8 +380,9 @@ export class VisualTesterService implements IVisualTestingService {
    * non-image or truncated file is refused and nothing is stored, so an
    * invalid capture can neither create nor overwrite a baseline. #1768: the
    * scoped reference is published only after its screenshot entry is stored.
+   * #1779: a cancelled options.signal publishes nothing not yet started.
    */
-  async setBaseline(screenshot: Screenshot, scope?: string): Promise<Result<string, Error>> {
+  async setBaseline(screenshot: Screenshot, scope?: string, options?: BaselineWriteOptions): Promise<Result<string, Error>> {
     try {
       const baselineScope = normalizeBaselineScope(scope);
       const invalidReason = await imageEvidenceReason(screenshot.path?.value, `Screenshot ${screenshot.id}`);
@@ -398,7 +390,7 @@ export class VisualTesterService implements IVisualTestingService {
         return err(new ScreenshotNotCapturedError(`Baseline not recorded: ${invalidReason}.`));
       }
 
-      return ok(await commitScopedBaseline(this.memory, baselineScope, screenshot));
+      return ok(await commitScopedBaseline(this.memory, baselineScope, screenshot, options));
     } catch (error) {
       return err(toError(error));
     }
@@ -448,7 +440,7 @@ Provide:
         maxTokens: this.config.llmMaxTokens,
       });
       return response.content;
-    } catch (error) {
+    } catch {
       logger.warn('LLM analysis failed:');
       return null;
     }
