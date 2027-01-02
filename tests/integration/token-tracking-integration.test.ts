@@ -17,7 +17,6 @@ import {
   SessionTokenSummary,
 } from '../../src/learning/token-tracker.js';
 import { TokenUsageTool } from '../../src/mcp/tools/analysis/token-usage.js';
-import type { TaskMetric } from '../../src/mcp/metrics/metrics-collector.js';
 import type { QEPattern } from '../../src/learning/qe-patterns.js';
 
 describe('ADR-042: Token Tracking Integration', () => {
@@ -273,32 +272,7 @@ describe('ADR-042: Token Tracking Integration', () => {
   });
 
   describe('Interface Extensions Verification', () => {
-    it('TaskMetric should support token tracking fields', () => {
-      // Verify the TaskMetric interface has the new fields
-      const taskMetric: TaskMetric = {
-        taskId: 'task-1',
-        agentId: 'agent-1',
-        startTime: [0, 0],
-        success: true,
-        retries: 0,
-        // ADR-042 fields
-        tokenUsage: {
-          inputTokens: 500,
-          outputTokens: 200,
-          totalTokens: 700,
-        },
-        patternReused: true,
-        tokensSaved: 500,
-        domain: 'test-generation',
-      };
-
-      expect(taskMetric.tokenUsage).toBeDefined();
-      expect(taskMetric.tokenUsage?.totalTokens).toBe(700);
-      expect(taskMetric.patternReused).toBe(true);
-      expect(taskMetric.tokensSaved).toBe(500);
-      expect(taskMetric.domain).toBe('test-generation');
-    });
-
+    // #1763: TaskMetric was removed with MetricsCollector's unfed task tracking.
     it('QEPattern should support token tracking fields', () => {
       // Verify the QEPattern interface has the new fields
       const pattern: Partial<QEPattern> = {
