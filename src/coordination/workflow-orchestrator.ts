@@ -649,14 +649,15 @@ export class WorkflowOrchestrator implements IWorkflowOrchestrator {
     const result: StepExecutionResult = { stepId: step.id, status: 'pending', startedAt };
 
     try {
-      if (step.skipCondition && this.evaluateCondition(step.skipCondition, context)) {
+      const conditionContext = this.stepConditionContext(step, context);
+      if (step.skipCondition && this.evaluateCondition(step.skipCondition, conditionContext)) {
         result.status = 'skipped'; result.completedAt = new Date(); result.duration = result.completedAt.getTime() - startedAt.getTime();
         if (!deferOutput) execution.stepResults.set(step.id, result);
         await this.publishStepSkipped(execution, step);
         return result;
       }
 
-      if (step.condition && !this.evaluateCondition(step.condition, context)) {
+      if (step.condition && !this.evaluateCondition(step.condition, conditionContext)) {
         result.status = 'skipped'; result.completedAt = new Date(); result.duration = result.completedAt.getTime() - startedAt.getTime();
         if (!deferOutput) execution.stepResults.set(step.id, result);
         await this.publishStepSkipped(execution, step);
@@ -849,6 +850,15 @@ export class WorkflowOrchestrator implements IWorkflowOrchestrator {
   // ============================================================================
   // Private Methods - Condition Evaluation
   // ============================================================================
+
+  /**
+   * #1771: a step condition reads `input` as this step's own params layered over the
+   * workflow-level input, never params that other steps set. Read-only view.
+   */
+  private stepConditionContext(step: WorkflowStepDefinition, context: WorkflowContext): WorkflowContext {
+    if (!step.params) return context;
+    return { ...context, input: { ...context.input, ...step.params } };
+  }
 
   private evaluateCondition(condition: StepCondition, context: WorkflowContext): boolean {
     const value = this.getValueByPath(context, condition.path);

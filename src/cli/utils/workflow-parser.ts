@@ -8,7 +8,7 @@
 import * as fs from 'fs';
 import { DomainName, ALL_DOMAINS } from '../../shared/types/index.js';
 import type { WorkflowDefinition, WorkflowStepDefinition, WorkflowTrigger, ConditionOperator } from '../../coordination/workflow-orchestrator.js';
-import { isRecord, parseYAMLContent } from './yaml-content.js';
+import { isRecord, parseYAMLContent } from '../../shared/utils/yaml-content.js';
 import { pipelineFieldTypeErrors } from './pipeline-field-types.js';
 
 export { parseYAMLContent };

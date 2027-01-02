@@ -7,7 +7,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { isRecord, parseYAMLContent } from './yaml-content.js';
+import { isRecord, parseYAMLContent } from '../../shared/utils/yaml-content.js';
 
 // ============================================================================
 // CI Config Types

@@ -74,19 +74,9 @@ export function createWorkflowCommand(
           await cleanupAndExit(1);
         }
 
-        const additionalParams = parseJsonOption(options.params, 'params');
-        const input: Record<string, unknown> = { ...additionalParams };
-
-        if (parseResult.pipeline) {
-          for (const stage of parseResult.pipeline.stages) {
-            if (stage.params) {
-              for (const [key, value] of Object.entries(stage.params)) {
-                // #1772: the stored definition shares these values; give the run its own copy.
-                input[key] = structuredClone(value);
-              }
-            }
-          }
-        }
+        // #1771: workflow input is --params only. Each stage's params reach that stage
+        // (and its condition) through the step definition, never the other stages.
+        const input: Record<string, unknown> = { ...parseJsonOption(options.params, 'params') };
 
         const existingWorkflow = context.workflowOrchestrator!.getWorkflow(parseResult.workflow!.id);
         if (!existingWorkflow) {
