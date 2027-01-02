@@ -274,15 +274,18 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
         message: `Capturing ${urls.length} URLs across ${viewports.length} viewports`,
       });
 
-      if (this.isAborted(context)) {
-        return { success: false, error: 'Operation aborted' };
-      }
+      // #1779: cancellation is checked after every callback and awaited step,
+      // so a withdrawn run captures and publishes nothing more and never reports complete.
+      const aborted = () => this.isAborted(context);
+      const abortedResult: ToolResult<VisualCompareResult> = { success: false, error: 'Operation aborted' };
+      if (aborted()) return abortedResult;
 
       // Mark as real data - this tool always uses real services
       this.markAsRealData();
 
       const service = await this.getService(context);
       captureRun = await service.openCaptureRun({ explicit: true, launchBrowser });
+      if (aborted()) return abortedResult;
       const comparisons: VisualComparison[] = [];
       const push = (comparison: VisualComparison) => comparisons.push({ ...comparison, baselineDir: scope });
       const newBaselines: string[] = [];
@@ -293,6 +296,7 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
             status: 'comparing',
             message: `Comparing ${url} at ${viewport.width}x${viewport.height}`,
           });
+          if (aborted()) return abortedResult;
 
           // Convert viewport format
           const domainViewport = {
@@ -309,6 +313,7 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
             fullPage,
             ...(waitForSelector ? { waitForSelector } : {}),
           });
+          if (aborted()) return abortedResult;
 
           // #1681: only a screenshot image that exists is evidence. A failed
           // capture, or one that recorded metadata without an image, is not
@@ -318,6 +323,7 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
             : captureResult.error.name === 'ScreenshotNotCapturedError'
               ? captureResult.error.message // #1696: already says what was not captured and why
               : `Screenshot capture failed: ${captureResult.error.message}`;
+          if (aborted()) return abortedResult;
           if (notMeasuredReason || !captureResult.success) {
             push({
               url,
@@ -337,11 +343,13 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
           // Check for existing baseline
           // #1760: only a baseline recorded in this baselineDir is a reference
           const existingBaseline = await service.getBaseline(url, domainViewport, scope);
+          if (aborted()) return abortedResult;
 
           if (!existingBaseline) {
             // No baseline exists - set this as the new baseline.
             // #1713: setBaseline refuses an invalid image; then nothing is new.
-            const baselineResult = await service.setBaseline(screenshot, scope);
+            const baselineResult = await service.setBaseline(screenshot, scope, { signal: context.abortSignal });
+            if (aborted()) return abortedResult;
             if (!baselineResult.success) {
               push({
                 url,
@@ -387,6 +395,7 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
             // #1768: compare against the validated scoped record itself, not a
             // by-ID lookup that a split or interrupted write could have lost.
             const diffResult = await service.compare(screenshot, existingBaseline);
+            if (aborted()) return abortedResult;
 
             if (!diffResult.success) {
               // #1713/#1768: no pixel comparison ran (invalid or missing reference
@@ -434,6 +443,7 @@ export class VisualCompareTool extends MCPToolBase<VisualCompareParams, VisualCo
         }
       }
 
+      if (aborted()) return abortedResult;
       const measured = comparisons.filter((c) => c.status !== 'not-measured');
       const summary: VisualSummary = {
         total: comparisons.length,
