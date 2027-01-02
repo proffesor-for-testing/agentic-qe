@@ -6,6 +6,8 @@
 import { v4 as uuidv4 } from 'uuid';
 import { Result, ok, err } from '../../../shared/types';
 import { HttpClient, RequestOptions } from '../../../shared/http';
+import { loadTargetGuardOptions } from '../../../shared/security/outbound-target-policy.js';
+import { checkOutboundUrl } from '../../../shared/security/outbound-url-guard.js';
 import { MemoryBackend } from '../../../kernel/interfaces';
 import { toErrorMessage, toError } from '../../../shared/error-utils.js';
 import { secureRandom } from '../../../shared/utils/crypto-random.js';
@@ -101,7 +103,8 @@ export class LoadTesterService implements ILoadTestingService {
     config: Partial<LoadTesterConfig> = {}
   ) {
     this.config = { ...DEFAULT_CONFIG, ...config };
-    this.httpClient = new HttpClient();
+    // #1782: the target URL comes from the load test definition.
+    this.httpClient = new HttpClient({ outboundGuard: loadTargetGuardOptions });
   }
 
   /**
@@ -151,6 +154,14 @@ export class LoadTesterService implements ILoadTestingService {
             `Virtual users (${test.profile.virtualUsers.max}) exceeds maximum (${this.config.maxVirtualUsers})`
           )
         );
+      }
+
+      // #1782: refuse a blocked target once, up front, instead of sending a
+      // whole load profile of refused requests. Every request is still
+      // checked again at connect time and on each redirect.
+      const targetCheck = await checkOutboundUrl(test.target.url, loadTargetGuardOptions());
+      if (!targetCheck.ok) {
+        return err(new Error(`Load test target refused: ${targetCheck.reason}`));
       }
 
       // Create test execution

@@ -5,6 +5,19 @@
  */
 
 import type { DASTRequestFailure } from './scanner-types.js';
+import { guardedFetch } from '../../../../shared/security/outbound-url-guard.js';
+import { dastTargetGuardOptions } from '../../../../shared/security/outbound-target-policy.js';
+
+/**
+ * Every DAST request goes through the outbound URL guard (#1782): a loopback
+ * target named directly is scanned, other private networks need
+ * AQE_ALLOW_PRIVATE_OUTBOUND_URLS=1, link-local and metadata addresses are
+ * refused, and each redirect hop is checked again. DAST only reads, so
+ * explicit loopback stays limited to GET / HEAD / OPTIONS.
+ */
+export function dastFetch(url: string, init: RequestInit = {}, timeoutMs?: number): Promise<Response> {
+  return guardedFetch(url, init, { ...dastTargetGuardOptions(), ...(timeoutMs ? { timeoutMs } : {}) });
+}
 
 /** Error carrying a DAST failure code. */
 export type DASTError = Error & { code: string };
@@ -71,8 +84,22 @@ function isTimeout(error: unknown): boolean {
   return error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError' || /timeout|abort/i.test(error.message));
 }
 
+/** The outbound guard's refusal, if that is what the error (or a cause) is. */
+function blockedReason(error: unknown): string | undefined {
+  for (let current: unknown = error, depth = 0; current && depth < 5; depth++) {
+    if ((current as { code?: unknown }).code === 'OUTBOUND_URL_BLOCKED') {
+      const message = (current as { message?: unknown }).message;
+      return typeof message === 'string' ? message : 'destination refused by the outbound URL policy';
+    }
+    current = (current as { cause?: unknown }).cause;
+  }
+  return undefined;
+}
+
 /** Transport failure classification; TLS failures are told apart from a closed port (#1135). */
 export function classifyRequestError(error: unknown): { code: string; reason: string } {
+  const blocked = blockedReason(error);
+  if (blocked) return { code: 'DAST_TARGET_BLOCKED', reason: blocked };
   const cause = causeCode(error);
   if (isTimeout(error)) return { code: 'DAST_REQUEST_TIMEOUT', reason: cause ?? 'timeout' };
   if (cause && TLS_CODE.test(cause)) return { code: 'DAST_TLS_FAILED', reason: cause };
@@ -83,6 +110,10 @@ export function classifyRequestError(error: unknown): { code: string; reason: st
 export function dastRequestFailure(error: unknown): DASTError {
   if (isDastError(error)) return error;
   const { code, reason } = classifyRequestError(error);
+  if (code === 'DAST_TARGET_BLOCKED') {
+    return dastError(`DAST target refused by the outbound URL policy (${reason}); no dynamic analysis ran. ` +
+      'Set AQE_ALLOW_PRIVATE_OUTBOUND_URLS=1 to scan a private network target; link-local and metadata addresses are never scanned.', code, error);
+  }
   const what = code === 'DAST_REQUEST_TIMEOUT' ? 'request timeout'
     : code === 'DAST_TLS_FAILED' ? 'TLS handshake failed' : 'request failed';
   return dastError(`DAST target ${what} (${reason}); dynamic analysis is incomplete`, code, error);
@@ -123,7 +154,7 @@ export async function probe(
   options: ProbeOptions = {}
 ): Promise<ProbeResponse | null> {
   try {
-    const response = await fetch(url, init);
+    const response = await dastFetch(url, init);
     const unanswered = response.status >= 500 && options.analyzeServerErrors ? null : unansweredStatus(response.status);
     // 401/403 on a probed path is an answer: the path is protected.
     if (unanswered && response.status !== 401 && response.status !== 403) {

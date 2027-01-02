@@ -37,6 +37,7 @@ import {
 import {
   assertScannableResponse,
   dastError,
+  dastFetch,
   dastRequestFailure,
   isDastError,
   parseDastTarget,
@@ -264,6 +265,9 @@ export class DASTScanner {
         },
         deadlineMs,
         () => new Error(`DAST request timeout after ${deadlineMs}ms: ${targetUrl}`),
+        'absolute',
+        undefined,
+        (url, init) => dastFetch(url, init, deadlineMs),
       );
       if (unansweredStatus(response.status)) {
         await response.body?.cancel().catch(() => undefined);
@@ -343,6 +347,9 @@ export class DASTScanner {
         },
         deadlineMs,
         () => new Error(`DAST request timeout after ${deadlineMs}ms: ${targetUrl}`),
+        'absolute',
+        undefined,
+        (url, init) => dastFetch(url, init, deadlineMs),
       );
       await response.body?.cancel().catch(() => undefined);
       assertScannableResponse(response.status);

@@ -166,25 +166,6 @@ describe('NotificationService', () => {
     expect(list.length).toBeLessThanOrEqual(3);
   });
 
-  // -------------------------------------------------------------------------
-  // SSRF guard
-  // -------------------------------------------------------------------------
-
-  it('blocks webhook when URL validator rejects', async () => {
-    const guardedService = new NotificationService({
-      notificationsDir: testDir,
-      webhookUrl: 'http://169.254.169.254/metadata',
-      urlValidator: (url) => !url.includes('169.254'),
-    });
-    guardedService.initialize();
-
-    // Should not throw — webhook is silently blocked
-    const notif = await guardedService.send({
-      type: 'gate_failure',
-      title: 'Test',
-      message: 'msg',
-      severity: 'high',
-    });
-    expect(notif).toBeDefined();
-  });
+  // The webhook's outbound URL policy (#1781) is covered in
+  // notification-service-outbound-1781.test.ts.
 });

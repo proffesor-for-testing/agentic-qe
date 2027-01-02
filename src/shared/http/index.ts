@@ -7,6 +7,7 @@ export {
   getHttpClient,
   createHttpClient,
   type RequestOptions,
+  type HttpClientOptions,
   type HttpError,
   type RequestTiming,
   type CircuitBreakerState,

@@ -13,7 +13,6 @@ import { Command } from 'commander';
 import chalk from 'chalk';
 import { QualityDaemon, type QualityDaemonConfig, type QualityDaemonStatus } from '../../workers/quality-daemon';
 import { PersistentWorkerMemory } from '../../workers/quality-daemon/persistent-memory';
-import { isPrivateIp } from '../../hooks/security/ssrf-guard';
 import type { WorkerMemory, WorkerMemoryReadOptions } from '../../workers/interfaces';
 import { activateForegroundCommand } from '../foreground-command';
 import { isWorkersEnabled } from '../../workers/worker-env';
@@ -62,18 +61,8 @@ Examples:
       const config: QualityDaemonConfig = {
         tickIntervalMs: parseInt(options.tickInterval, 10),
         ciPollIntervalMs: parseInt(options.ciInterval, 10),
-        notifications: {
-          // IMP-07 SSRF guard for webhook URLs (Finding 5)
-          urlValidator: (url: string) => {
-            try {
-              const parsed = new URL(url);
-              const hostname = parsed.hostname.replace(/^\[|\]$/g, '');
-              return !isPrivateIp(hostname);
-            } catch {
-              return false;
-            }
-          },
-        },
+        // #1781: webhook URLs are checked by NotificationService itself, through
+        // the shared outbound URL guard, the same as in the MCP background worker.
       };
 
       activeDaemon = new QualityDaemon(config);

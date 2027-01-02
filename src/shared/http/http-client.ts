@@ -157,11 +157,23 @@ class CircuitBreaker {
 // HTTP Client Implementation
 // ============================================================================
 
+export interface HttpClientOptions {
+  /**
+   * Outbound guard applied to every request that does not pass its own
+   * `outboundGuard`. A function, so the options (and any env opt-in they
+   * read) are evaluated per request. Use it for clients whose URLs come
+   * from a caller, agent or test definition.
+   */
+  outboundGuard?: () => Omit<GuardedFetchOptions, 'timeoutMs'>;
+}
+
 export class HttpClient {
   private circuitBreaker: CircuitBreaker;
+  private readonly defaultOutboundGuard?: () => Omit<GuardedFetchOptions, 'timeoutMs'>;
 
-  constructor() {
+  constructor(clientOptions: HttpClientOptions = {}) {
     this.circuitBreaker = new CircuitBreaker();
+    this.defaultOutboundGuard = clientOptions.outboundGuard;
   }
 
   /**
@@ -321,7 +333,7 @@ export class HttpClient {
           { ...fetchOptions, headers },
           timeout,
           maxDurationMs,
-          options?.outboundGuard
+          options?.outboundGuard ?? this.defaultOutboundGuard?.()
         );
 
         timing.endTime = Date.now();
@@ -449,6 +461,6 @@ export function getHttpClient(): HttpClient {
 /**
  * Create a new HTTP client instance
  */
-export function createHttpClient(): HttpClient {
-  return new HttpClient();
+export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
+  return new HttpClient(options);
 }

@@ -19,8 +19,10 @@
  * `allowExplicitLoopback: true` (contract provider verification reads do) to
  * admit loopback that the caller's URL names literally: host `localhost` /
  * `*.localhost` (127.0.0.1 and ::1, no DNS), a 127.0.0.0/8 literal, `[::1]`
- * or an IPv4-mapped 127.x literal. It applies to GET, HEAD and OPTIONS only;
- * a state-changing method never gets it. Even then a redirect into loopback
+ * or an IPv4-mapped 127.x literal. It applies to GET, HEAD and OPTIONS only,
+ * unless the call site also passes `explicitLoopbackMethods: 'any'` (load and
+ * chaos targets, whose job is to send the configured request to the app under
+ * test). Even then a redirect into loopback
  * from a non-loopback hop, and a DNS name that resolves to loopback, are
  * refused; a loopback-to-loopback redirect is fine.
  *
@@ -59,6 +61,12 @@ export interface OutboundGuardOptions {
    * refused. Default false.
    */
   allowExplicitLoopback?: boolean;
+  /**
+   * Which methods explicit loopback admits: `'read'` (GET / HEAD / OPTIONS,
+   * the default) or `'any'`. Only for call sites whose purpose is to send a
+   * caller-named request to a local app (load and chaos targets).
+   */
+  explicitLoopbackMethods?: 'read' | 'any';
   /** Deadline for check()'s DNS resolution. Default DEFAULT_TIMEOUT_MS. */
   timeoutMs?: number;
 }
@@ -350,10 +358,11 @@ export function createOutboundGuard(overrides: Partial<OutboundGuardDeps> = {}):
     let headers = headersToRecord(init.headers);
     let body = bodyToBuffer(init.body);
     let current: string | URL = input;
-    // Explicit loopback: opt-in per call site, reads only, and it holds only
-    // while every hop so far named loopback. Checked per hop because a
-    // redirect may turn the method into GET; an initial POST never gets it.
-    let loopbackOk = options.allowExplicitLoopback === true && LOOPBACK_SAFE_METHODS.has(method);
+    // Explicit loopback: opt-in per call site, reads only unless the call site
+    // asks for any method, and it holds only while every hop so far named
+    // loopback. An initial POST never gets it under the default 'read'.
+    let loopbackOk = options.allowExplicitLoopback === true
+      && (options.explicitLoopbackMethods === 'any' || LOOPBACK_SAFE_METHODS.has(method));
 
     for (let hop = 0; ; hop++) {
       const sync = checkSync(current, allowPrivate, loopbackOk, hop > 0);

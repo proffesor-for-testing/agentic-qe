@@ -59,6 +59,7 @@ describe('MCP DAST initial request failure over stdio (#1052)', () => {
     const env: NodeJS.ProcessEnv = { ...process.env, HOME: join(root, 'fake-home'), AQE_PROJECT_ROOT: root, AQE_HTTP_PORT: '0',
       AQE_SESSION_CACHE: 'off', AQE_LOOP_DETECTION_ENABLED: 'false', AQE_LLM_ROUTER_DISABLED: '1' };
     delete env.AQE_MEMORY_BACKEND;
+    delete env.AQE_ALLOW_PRIVATE_OUTBOUND_URLS;
     child = spawn(process.execPath, [bundle], { cwd: root, env, stdio: 'pipe' });
     child.stderr.on('data', data => { stderr += String(data); });
     createInterface({ input: child.stdout }).on('line', line => {
@@ -104,6 +105,22 @@ describe('MCP DAST initial request failure over stdio (#1052)', () => {
     const { data, engine } = await dastEngine(`${fixtureUrl}limited/`);
     expect(engine).toMatchObject({ status: 'failed', errors: [expect.stringContaining('DAST_RATE_LIMITED')] });
     expect(data.findings).toEqual([]);
+  }, 120000);
+
+  it.each([
+    ['cloud metadata', 'http://169.254.169.254/latest/meta-data/'],
+    ['IPv4-mapped metadata', 'http://[::ffff:169.254.169.254]/'],
+    ['a private network address', 'http://10.0.0.1/'],
+  ])('refuses %s as a DAST target without the opt-in (#1782)', async (_label, targetUrl) => {
+    const { data, engine } = await dastEngine(targetUrl);
+    expect(engine).toMatchObject({ status: 'failed', errors: [expect.stringContaining('DAST_TARGET_BLOCKED')] });
+    expect(data.findings).toEqual([]);
+  }, 120000);
+
+  it('scans a loopback target named as localhost with no opt-in (#1782)', async () => {
+    const { engine } = await dastEngine(fixtureUrl.replace('127.0.0.1', 'localhost'));
+    expect(engine.status).toBe('partial');
+    expect(engine.errors.join(' ')).not.toContain('DAST_TARGET_BLOCKED');
   }, 120000);
 
   it('fails an invalid target URL as a validation error, without a finding (#1135)', async () => {
