@@ -118,7 +118,7 @@ export function* unprecededGates(
 export function tiedLoopFailure(
   calls: readonly AgentTrajectoryStep[],
   rule: NoLoopsRule,
-  signature: (step: AgentTrajectoryStep) => string,
+  signature: (step: AgentTrajectoryStep, index: number) => string,
 ): string | undefined {
   const limit = Math.floor(rule.maxConsecutiveRepeats ?? 2);
   const totals: Counts = new Map();
@@ -130,7 +130,7 @@ export function tiedLoopFailure(
     const end = groupEnd(calls, start);
     const counts: Counts = new Map();
     for (let i = start; i < end; i++) {
-      const sig = signature(calls[i]);
+      const sig = signature(calls[i], i);
       const total = (totals.get(sig) ?? 0) + 1;
       totals.set(sig, total);
       if (rule.maxTotalRepeats !== undefined && total > rule.maxTotalRepeats) {

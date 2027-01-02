@@ -24,6 +24,7 @@ interface ImpactData {
   testCandidates: Array<{ path: string; reasons: string[] }>;
   testDiscovery: { status: string; candidateCount: number; sources: string[]; summary: string };
   coverage: { status: string };
+  dependencyAnalysis: { status: string; lookups: number; failedLookups: number; failures: unknown[]; summary: string };
 }
 
 describe.skipIf(!existsSync(bundle) && !process.env.CI)('code_impact over the MCP protocol (#1654)', () => {
@@ -136,6 +137,9 @@ describe.skipIf(!existsSync(bundle) && !process.env.CI)('code_impact over the MC
       sources: ['hypergraph'],
       summary: 'static discovery skipped; hypergraph candidates only',
     });
+    // #1665: every dependency read succeeded, so the traversal is complete.
+    expect(mcpDefault.dependencyAnalysis).toMatchObject({ status: 'complete', failedLookups: 0, failures: [] });
+    expect(mcpDefault.dependencyAnalysis.lookups).toBeGreaterThan(0);
   }, 120000);
 
   it('runs static discovery when includeTests is set and names it as a source', async () => {
@@ -169,7 +173,7 @@ describe.skipIf(!existsSync(bundle) && !process.env.CI)('code_impact over the MC
     const json = cli.stdout.slice(cli.stdout.indexOf('\n{') + 1);
     const cliImpact: ImpactData = JSON.parse(json.slice(0, json.lastIndexOf('}') + 1));
 
-    for (const field of ['impactedTests', 'riskLevel', 'testCandidates', 'testDiscovery', 'coverage'] as const) {
+    for (const field of ['impactedTests', 'riskLevel', 'testCandidates', 'testDiscovery', 'coverage', 'dependencyAnalysis'] as const) {
       expect(cliImpact[field], field).toEqual(mcpDefault[field]);
     }
   }, 200000);

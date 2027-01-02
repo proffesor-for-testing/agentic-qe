@@ -16,6 +16,7 @@ import {
   type TraceSpanStatus,
 } from '../chaos-resilience/diagnosis/types.js';
 import { RuleInconclusiveError } from './rule-validation.js';
+import { toolInputText } from './tool-arguments.js';
 import type {
   AgentTrajectoryStep,
   AgentTrialTrajectory,
@@ -37,7 +38,7 @@ export function stableStringify(value: unknown): string {
 
 export function formatStepText(step: AgentTrajectoryStep): string {
   if (step.kind === 'tool_call') {
-    const argsStr = step.rawToolInput ?? (step.toolArgs ? stableStringify(step.toolArgs) : '');
+    const argsStr = toolInputText(step, stableStringify);
     return `${step.toolName ?? ''} ${argsStr}`.trim();
   }
   if (step.kind === 'tool_result') {

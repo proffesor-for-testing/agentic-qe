@@ -150,6 +150,51 @@ export interface ImpactAnalysis {
   testDiscovery?: TestDiscoveryStatus;
   /** #1630: coverage of the change, separate from the candidate list. */
   coverage?: ImpactCoverageStatus;
+  /**
+   * #1665: whether every dependency read succeeded, so a failed read is not
+   * reported as an empty graph. Records stored before #1665 lack it; their
+   * completeness is unknown.
+   */
+  dependencyAnalysis?: DependencyAnalysisStatus;
+}
+
+/** #1665: one dependency read that failed, so that file's dependents are unknown. */
+export interface DependencyLookupFailure {
+  /** File whose dependents could not be read. */
+  path: string;
+  /** 'direct': a changed file; 'transitive': a dependent found on the way. */
+  phase: 'direct' | 'transitive';
+  /** Distance of `path` from the changed files (0 for a changed file). */
+  distance: number;
+  /** Error message, on one line and at most 200 characters. */
+  error: string;
+}
+
+export interface DependencyAnalysisStatus {
+  /**
+   * complete: every dependency read succeeded (no dependents means none exist
+   * in the index); partial: some reads failed, so dependents may be missing;
+   * failed: no read succeeded, so "no dependents" says nothing.
+   */
+  status: 'complete' | 'partial' | 'failed';
+  /** Dependency reads attempted. */
+  lookups: number;
+  /** Dependency reads that failed. */
+  failedLookups: number;
+  /** The first 10 failed reads, in the order they ran, to retry them. */
+  failures: DependencyLookupFailure[];
+  /** Traversal depth requested. A cutoff at this depth is scope, not a failure. */
+  maxDepth: number;
+  /** Dependents found at the depth limit whose own dependents were not read. */
+  depthLimitedFiles: number;
+  /**
+   * Risk computed from the files that were read, when traversal was
+   * incomplete. `riskLevel` is then at least 'medium', because missing
+   * dependents can only add risk.
+   */
+  observedRiskLevel?: Severity;
+  /** One line naming the status, for display. */
+  summary: string;
 }
 
 /**
