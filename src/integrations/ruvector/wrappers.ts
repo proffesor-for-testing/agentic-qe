@@ -33,6 +33,11 @@ export {
 export {
   QEFlashAttention,
   createQEFlashAttention,
+  tryCreateQEFlashAttention,
+  getNativeAttentionStatus,
+  NativeAttentionUnavailableError,
+  type NativeAttentionStatus,
+  type NativeModuleStatus,
   getQEFlashAttentionConfig,
   getWorkloadTypes,
   batchComputeAttention,
@@ -91,6 +96,7 @@ export {
   getGetCompressionLevel,
   getInit,
   isGNNAvailable,
+  getNativeGnnStatus,
   type CompressionLevelConfig,
   type SearchResult,
 } from './gnn-wrapper.js';

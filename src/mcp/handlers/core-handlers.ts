@@ -39,6 +39,8 @@ import {
 import type { RequirementsValidationExtendedAPI } from '../../domains/requirements-validation/index.js';
 import type { VisualAccessibilityAPI } from '../../domains/visual-accessibility/index.js';
 import { toErrorMessage } from '../../shared/error-utils.js';
+import { getNativeAttentionStatus, type NativeModuleStatus } from '../../integrations/ruvector/attention-wrapper.js';
+import { getNativeGnnStatus } from '../../integrations/ruvector/gnn-wrapper.js';
 import { runDeferredStoreStartup } from '../store-startup.js';
 import {
   readStorageHealth,
@@ -646,6 +648,10 @@ export async function handleAQEHealth(): Promise<ToolResult<{
   rvf: RvfHealth;
   ghostPatterns?: PatternCoverage;
   loadedPatterns: number | null;
+  /** #1756: whether @ruvector/attention loaded; if not, attention features are off. */
+  nativeAttention: NativeModuleStatus;
+  /** #1756: whether @ruvector/gnn loaded; if not, GNN code-graph embeddings are off. */
+  nativeGnn: NativeModuleStatus;
   unknown?: Record<string, string>;
   uptimeMs: number;
   timestamp: string;
@@ -704,6 +710,8 @@ export async function handleAQEHealth(): Promise<ToolResult<{
         rvf: storage.rvf,
         ghostPatterns: storage.ghostPatterns ?? undefined,
         loadedPatterns: storage.loadedPatterns,
+        nativeAttention: getNativeAttentionStatus(),
+        nativeGnn: getNativeGnnStatus(),
         ...(storage.unknown ? { unknown: storage.unknown } : {}),
         uptimeMs: uptime,
         timestamp: new Date().toISOString(),

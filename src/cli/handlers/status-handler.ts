@@ -22,6 +22,8 @@ import { billingModeForType } from '../../shared/llm/billing-modes.js';
 import { RUFLO_PINNED_SPEC } from '../../shared/pinned-tools.js';
 import { registeredBillingDeclaration } from '../../shared/llm/provider-registry.js';
 import type { LLMProviderType } from '../../shared/llm/interfaces.js';
+import { getNativeAttentionStatus } from '../../integrations/ruvector/attention-wrapper.js';
+import { getNativeGnnStatus } from '../../integrations/ruvector/gnn-wrapper.js';
 
 // ============================================================================
 // Background worker daemon liveness (A18)
@@ -327,6 +329,8 @@ export class HealthHandler implements ICommandHandler {
             domains: domainSummary,
             issues: health.issues,
             daemon: checkDaemonLiveness(),
+            nativeAttention: getNativeAttentionStatus(),
+            nativeGnn: getNativeGnnStatus(),
           }), options.output);
         }
         await this.cleanupAndExit(0);
@@ -391,6 +395,24 @@ export class HealthHandler implements ICommandHandler {
           console.log(`  ${chalk.green('\u25CF')} Running (PID: ${daemon.pid})`);
         } else {
           console.log(`  ${chalk.red('\u25CF')} Not running (stale PID: ${daemon.pid ?? 'unknown'}) \u2014 learning/consolidation snapshots will not advance`);
+        }
+
+        // #1756: native attention is an optional dependency; say when it is off.
+        const attention = getNativeAttentionStatus();
+        console.log(chalk.blue('\n  Native Attention (@ruvector/attention):'));
+        if (attention.available) {
+          console.log(`  ${chalk.green('\u25CF')} Available`);
+        } else {
+          console.log(`  ${chalk.yellow('\u25CF')} Unavailable \u2014 attention-based similarity features are off`);
+          console.log(chalk.gray(`    Reason: ${attention.reason ?? 'native module not loaded'}`));
+        }
+        const gnn = getNativeGnnStatus();
+        console.log(chalk.blue('\n  Native GNN (@ruvector/gnn):'));
+        if (gnn.available) {
+          console.log(`  ${chalk.green('\u25CF')} Available`);
+        } else {
+          console.log(`  ${chalk.yellow('\u25CF')} Unavailable \u2014 GNN code-graph embeddings are off`);
+          console.log(chalk.gray(`    Reason: ${gnn.reason ?? 'native module not loaded'}`));
         }
 
         // ADR-123 (issue #557): make LLM billing visible so a paid API key is

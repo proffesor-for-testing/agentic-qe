@@ -66,7 +66,11 @@ import {
   visualReportStatus,
 } from './services/visual-capture-evidence.js';
 import { A2CAlgorithm } from '../../integrations/rl-suite/algorithms/a2c.js';
-import { QEFlashAttention, createQEFlashAttention } from '../../integrations/ruvector/wrappers.js';
+import {
+  QEFlashAttention,
+  tryCreateQEFlashAttention,
+  getNativeAttentionStatus,
+} from '../../integrations/ruvector/wrappers.js';
 import type { RLState, RLAction } from '../../integrations/rl-suite/interfaces.js';
 
 // V3 Integration: MinCut Awareness (ADR-047) - only import types needed beyond base
@@ -238,8 +242,14 @@ export class VisualAccessibilityCoordinator
     // Initialize Flash Attention if enabled
     if (this.config.enableFlashAttention) {
       try {
-        this.flashAttention = await createQEFlashAttention('test-similarity');
-        logger.info('QEFlashAttention initialized successfully');
+        // #1756: a missing native module disables attention-based similarity
+        // instead of failing the whole coordinator (and fleet init).
+        this.flashAttention = (await tryCreateQEFlashAttention('test-similarity')) ?? undefined;
+        if (this.flashAttention) {
+          logger.info('QEFlashAttention initialized successfully');
+        } else {
+          logger.warn(`QEFlashAttention unavailable, continuing without it: ${getNativeAttentionStatus().reason ?? 'native module not loaded'}`);
+        }
       } catch (error) {
         logger.error('Failed to initialize Flash Attention:', error instanceof Error ? error : undefined);
         throw new Error(`Flash Attention initialization failed: ${toErrorMessage(error)}`);

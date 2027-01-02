@@ -62,7 +62,8 @@ import type { RLState, RLAction, RLExperience } from '../../integrations/rl-suit
 // V3 Integration: @ruvector wrappers
 import {
   QEFlashAttention,
-  createQEFlashAttention,
+  tryCreateQEFlashAttention,
+  getNativeAttentionStatus,
   type QEWorkloadType,
 } from '../../integrations/ruvector/wrappers.js';
 
@@ -284,11 +285,16 @@ export class SecurityComplianceCoordinator
       // Initialize Flash Attention for vulnerability similarity
       if (this.config.enableFlashAttention) {
         const workloadType: QEWorkloadType = 'test-similarity';
-        this.flashAttention = await createQEFlashAttention(workloadType, {
+        // #1756: without the native module, skip attention-based
+        // vulnerability similarity instead of failing coordinator init.
+        this.flashAttention = (await tryCreateQEFlashAttention(workloadType, {
           dim: 384,
           strategy: 'flash',
           numHeads: 8,
-        });
+        })) ?? undefined;
+        if (!this.flashAttention) {
+          logger.warn(`QEFlashAttention unavailable, continuing without it: ${getNativeAttentionStatus().reason ?? 'native module not loaded'}`);
+        }
       }
 
       // V3 Integration: Initialize Multi-Model Consensus for security finding verification
