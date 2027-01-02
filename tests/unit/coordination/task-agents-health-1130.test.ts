@@ -41,16 +41,17 @@ function eventContext(coordinator: DefaultAgentCoordinator, agentId: string) {
 }
 
 describe('a finished caller-owned task releases its agent (#1130)', () => {
+  // #1763: the agent of a failed task ends `failed`, not `completed`.
   it.each([
-    ['TaskCompleted', handleTaskCompleted, { taskId: 't1', result: {} }],
-    ['TaskFailed', handleTaskFailed, { taskId: 't1', error: 'boom' }],
-  ] as const)('stops the agent on %s', async (type, handle, payload) => {
+    ['TaskCompleted', handleTaskCompleted, { taskId: 't1', result: {} }, 'completed'],
+    ['TaskFailed', handleTaskFailed, { taskId: 't1', error: 'boom' }, 'failed'],
+  ] as const)('stops the agent on %s', async (type, handle, payload, status) => {
     const coordinator = new DefaultAgentCoordinator();
     const agentId = await spawnAgent(coordinator);
 
     await handle(eventContext(coordinator, agentId), { type, payload } as unknown as DomainEvent);
 
-    expect(coordinator.listAgents().map(agent => agent.status)).toEqual(['completed']);
+    expect(coordinator.listAgents().map(agent => agent.status)).toEqual([status]);
     expect(coordinator.getActiveCount()).toBe(0);
   });
 });
@@ -163,7 +164,9 @@ describe('a failed agent keeps the fleet degraded (#1130)', () => {
     await bridge.dispose();
   });
 
-  it('a crashed task agent degrades the fleet although task agents are left out of the MinCut reading', async () => {
+  // #1763: a task agent ends `failed` whenever its task fails. The failure is
+  // the task's, so the agent is pruned instead of degrading the fleet.
+  it('a failed task agent is pruned and the fleet stays healthy', async () => {
     const coordinator = new DefaultAgentCoordinator();
     const { bridge, announce } = bridgeWithEvents(coordinator);
     await bridge.initialize();
@@ -174,8 +177,9 @@ describe('a failed agent keeps the fleet degraded (#1130)', () => {
     coordinator.markFailed(agentId);
     const health = bridge.extendQueenHealth(base);
 
-    expect(health.status).toBe('degraded');
-    expect(health.issues.map(issue => issue.message)).toContain(`Agent ${agentId} (booster) failed`);
+    expect(health.status).toBe('healthy');
+    expect(health.issues).toEqual([]);
+    expect(bridge.getGraph().hasVertex(`agent:${agentId}`)).toBe(false);
     await bridge.dispose();
   });
 });

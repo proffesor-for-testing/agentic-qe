@@ -9,7 +9,7 @@ import type {
   DomainEvent,
   AgentStatus,
 } from '../shared/types';
-import type { DomainHealth, AgentCoordinator } from '../kernel/interfaces';
+import type { DomainHealth, AgentCoordinator, AgentStopOutcome } from '../kernel/interfaces';
 import type { CrossDomainRouter } from './interfaces';
 
 // Cross-phase hooks
@@ -136,9 +136,13 @@ async function handleDomainEvent(
  * "running" after the task ended. A retried task spawns a new agent. Stopping
  * an agent that is already stopped is a no-op.
  */
-async function stopTaskAgents(ctx: QueenEventHandlerContext, execution: TaskExecution): Promise<void> {
+async function stopTaskAgents(
+  ctx: QueenEventHandlerContext,
+  execution: TaskExecution,
+  outcome: AgentStopOutcome,
+): Promise<void> {
   for (const agentId of execution.assignedAgents) {
-    await ctx.agentCoordinator.stop(agentId);
+    await ctx.agentCoordinator.stop(agentId, outcome);
   }
 }
 
@@ -158,7 +162,7 @@ export async function handleTaskCompleted(
   const execution = ctx.tasks.get(taskId);
 
   if (execution) {
-    await stopTaskAgents(ctx, execution);
+    await stopTaskAgents(ctx, execution, 'completed');
     // CC-002 FIX: Decrement the atomic counter when task completes
     if (execution.status === 'running' || execution.status === 'assigned') {
       ctx.runningTaskCounter = Math.max(0, ctx.runningTaskCounter - 1);
@@ -290,7 +294,8 @@ export async function handleTaskFailed(
   const execution = ctx.tasks.get(taskId);
 
   if (execution) {
-    await stopTaskAgents(ctx, execution);
+    // #1763: the agent that ran a failed attempt failed, even if a retry follows.
+    await stopTaskAgents(ctx, execution, 'failed');
     // CC-002 FIX: Decrement the atomic counter when task fails
     if (execution.status === 'running' || execution.status === 'assigned') {
       ctx.runningTaskCounter = Math.max(0, ctx.runningTaskCounter - 1);

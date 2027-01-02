@@ -1051,7 +1051,7 @@ export class MCPProtocolServer {
     this.registerTool({
       definition: {
         name: 'agent_metrics',
-        description: 'Get task counts for one agent (taskStats), fleet-wide agent counts (fleet), and the MCP server process CPU and memory (processResourceStats). Example: agent_metrics({ agentId: "agent-1" })',
+        description: 'Get task counts for one agent from the last hour (taskStats), fleet-wide agent counts (fleet), and the MCP server process CPU and memory (processResourceStats). Example: agent_metrics({ agentId: "agent-1" })',
         category: 'agent',
         isConcurrencySafe: true,
         isCacheable: false,
@@ -1065,7 +1065,7 @@ export class MCPProtocolServer {
     this.registerTool({
       definition: {
         name: 'agent_status',
-        description: 'Get agent status and performance from retained tasks. Success rate and average completion time (ms) are null when unmeasured. Example: agent_status({ agentId: "agent-1" })',
+        description: 'Get agent status and performance over tasks from the last hour. Success rate and average completion time (ms) are null when unmeasured. Example: agent_status({ agentId: "agent-1" })',
         category: 'agent',
         isConcurrencySafe: true,
         isCacheable: false,

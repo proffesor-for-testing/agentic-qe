@@ -174,6 +174,9 @@ export interface EventFilter {
 // Agent Coordinator Interface
 // ============================================================================
 
+/** How an agent's work ended when it is stopped (#1763). */
+export type AgentStopOutcome = 'completed' | 'failed';
+
 export interface AgentCoordinator extends Disposable {
   /** Spawn a new agent */
   spawn(config: AgentSpawnConfig): Promise<Result<string, Error>>;
@@ -184,8 +187,11 @@ export interface AgentCoordinator extends Disposable {
   /** List all agents */
   listAgents(filter?: AgentFilter): AgentInfo[];
 
-  /** Stop an agent */
-  stop(agentId: string): Promise<Result<void, Error>>;
+  /**
+   * Stop an agent. `outcome` is the result of the work it ran: 'failed'
+   * leaves it in status `failed`, otherwise it ends `completed` (#1763).
+   */
+  stop(agentId: string, outcome?: AgentStopOutcome): Promise<Result<void, Error>>;
 
   /** Get current agent count */
   getActiveCount(): number;

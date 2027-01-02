@@ -7,6 +7,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { AgentStatus, DomainName, Result, ok, err } from '../shared/types';
 import {
   AgentCoordinator,
+  AgentStopOutcome,
   AgentSpawnConfig,
   AgentFilter,
   AgentInfo,
@@ -147,7 +148,7 @@ export class DefaultAgentCoordinator implements AgentCoordinator {
     }));
   }
 
-  async stop(agentId: string): Promise<Result<void, Error>> {
+  async stop(agentId: string, outcome: AgentStopOutcome = 'completed'): Promise<Result<void, Error>> {
     const agent = this.agents.get(agentId);
     if (!agent) {
       return err(new Error(`Agent not found: ${agentId}`));
@@ -157,7 +158,8 @@ export class DefaultAgentCoordinator implements AgentCoordinator {
       return err(new Error(`Agent ${agentId} is not running (status: ${agent.status})`));
     }
 
-    agent.status = 'completed';
+    // #1763: an agent whose work failed must not report `completed`.
+    agent.status = outcome === 'failed' ? 'failed' : 'completed';
     agent.completedAt = new Date();
 
     return ok(undefined);

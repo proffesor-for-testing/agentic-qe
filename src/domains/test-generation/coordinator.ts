@@ -635,7 +635,7 @@ export class TestGenerationCoordinator
       }
 
       // Stop the agent
-      await this.agentCoordinator.stop(agentResult.value);
+      await this.agentCoordinator.stop(agentResult.value, result.success ? 'completed' : 'failed');
 
       return result;
     } catch (error) {
@@ -754,7 +754,7 @@ export class TestGenerationCoordinator
         this.failWorkflow(workflowId, result.error.message);
       }
 
-      await this.agentCoordinator.stop(agentResult.value);
+      await this.agentCoordinator.stop(agentResult.value, result.success ? 'completed' : 'failed');
 
       return result;
     } catch (error) {
@@ -790,7 +790,7 @@ export class TestGenerationCoordinator
         this.failWorkflow(workflowId, result.error.message);
       }
 
-      await this.agentCoordinator.stop(agentResult.value);
+      await this.agentCoordinator.stop(agentResult.value, result.success ? 'completed' : 'failed');
 
       return result;
     } catch (error) {

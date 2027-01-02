@@ -358,7 +358,7 @@ export class DefectIntelligenceCoordinator
       }
 
       // Stop the agent
-      await this.agentCoordinator.stop(agentResult.value);
+      await this.agentCoordinator.stop(agentResult.value, result.success ? 'completed' : 'failed');
 
       return result;
     } catch (error) {
@@ -487,7 +487,7 @@ export class DefectIntelligenceCoordinator
         this.failWorkflow(workflowId, result.error.message);
       }
 
-      await this.agentCoordinator.stop(agentResult.value);
+      await this.agentCoordinator.stop(agentResult.value, result.success ? 'completed' : 'failed');
 
       return result;
     } catch (error) {
@@ -579,7 +579,7 @@ export class DefectIntelligenceCoordinator
         this.failWorkflow(workflowId, result.error.message);
       }
 
-      await this.agentCoordinator.stop(agentResult.value);
+      await this.agentCoordinator.stop(agentResult.value, result.success ? 'completed' : 'failed');
 
       return result;
     } catch (error) {

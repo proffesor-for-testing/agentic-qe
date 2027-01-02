@@ -330,6 +330,11 @@ export async function assignTaskToDomain(
           completedAt: new Date(),
         });
         ctx.tasksFailed++;
+        // #1763: the plugin failed without reporting through onComplete, so
+        // its agent would otherwise stay `running`.
+        for (const agentId of agentIds) {
+          await ctx.agentCoordinator.stop(agentId, 'failed');
+        }
 
         ctx.auditLogger.logFail(task.id, agentIds[0], execResult.error.message);
         await ctx.publishEvent('TaskFailed', { taskId: task.id, domain, error: execResult.error.message });
@@ -459,9 +464,9 @@ async function handleTaskCompletionCallback(
     }
   }
 
-  // Stop assigned agents
+  // Stop assigned agents; #1763: agents of a failed task end `failed`.
   for (const agentId of execution.assignedAgents) {
-    await ctx.agentCoordinator.stop(agentId);
+    await ctx.agentCoordinator.stop(agentId, result.success ? 'completed' : 'failed');
   }
 
   await ctx.publishEvent(result.success ? 'TaskCompleted' : 'TaskFailed', {
