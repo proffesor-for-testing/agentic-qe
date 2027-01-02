@@ -43,8 +43,10 @@ All AQE MCP tool descriptions follow this pattern:
 |---|---|---|---|
 | `agent_list` | List all active agents, optionally filtered by domain. | 53 | Yes |
 | `agent_spawn` | Spawn a new QE agent in a specific domain. | 43 | Yes |
-| `agent_metrics` | Get task counts for one agent (taskStats), fleet-wide agent counts (fleet), and the MCP server process CPU and memory (processResourceStats). | 141 | Yes |
-| `agent_status` | Get agent status and performance from retained tasks. Success rate and average completion time (ms) are null when unmeasured. | 125 | Yes |
+| `agent_metrics` | Get task counts for one agent from the last hour (taskStats), fleet-wide agent counts (fleet), and the MCP server process CPU and memory (processResourceStats). | 160 | Yes |
+| `agent_status` | Get agent status and performance over tasks from the last hour. Success rate and average completion time (ms) are null when unmeasured. | 135 | Yes |
+
+`agent_status` `performance` and `agent_metrics` `taskStats` count only the tasks the Queen still keeps. A finished task is kept for 1 hour and swept every 5 minutes, so it drops out 60 to 65 minutes after it finishes; then `tasksCompleted` is 0 and `successRate` is `null` again.
 
 ### Domain Tools (12)
 

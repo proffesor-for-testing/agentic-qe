@@ -5,20 +5,16 @@
  * 100+10·i durations: per-test results come from the runner report or are
  * left out and named in `unmeasured`.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 // Load order as in production (domain-handlers → configs) to resolve the module cycle.
 import '../../../../src/mcp/handlers/domain-handlers';
 import { testExecuteConfig } from '../../../../src/mcp/handlers/domain-handler-configs';
-import { MetricsCollector } from '../../../../src/mcp/metrics';
 import { mergeTestCases, testCasesFromRunnerReport } from '../../../../src/domains/test-execution/services/runner-test-cases';
 
 const map = (data: Record<string, unknown>) =>
   testExecuteConfig.mapToResult('t', { total: 4, passed: 2, failed: 1, skipped: 1, ...data }, 40, [], {} as never);
 
 describe('#1110 test_execute_parallel output', () => {
-  beforeEach(() => MetricsCollector.reset());
-  afterEach(() => MetricsCollector.reset());
-
   it('omits worker and retry figures nothing measured, and lists them as unmeasured', () => {
     const result = map({});
 
@@ -72,16 +68,14 @@ describe('#1110 test_execute_parallel output', () => {
     expect(map({})).not.toHaveProperty('learning');
   });
 
-  it('reports collector figures once tasks were actually recorded', () => {
-    MetricsCollector.startTask('task-1', 'worker-a');
-    MetricsCollector.completeTask('task-1', true);
-    const result = map({});
+  // #1763: the collector that used to supply worker figures had no caller in
+  // the task path and was removed, so they are always unmeasured.
+  it('always lists the worker figures as unmeasured', () => {
+    const result = map({ testCases: [{ name: 'a', file: 'f', status: 'passed', duration: 2 }] });
 
-    expect(result.workerStats).toMatchObject({ workersUsed: 1, efficiency: 1, loadBalance: 1 });
-    // #1130: the collector's retry counters are process-wide, not this run's.
-    expect(result.retryStats).toBeUndefined();
-    expect(result.summary).toMatchObject({ parallelEfficiency: 1 });
-    expect(result.unmeasured).toEqual(['results', 'workerStats.avgExecutionTime', 'summary.avgDuration', 'retryStats']);
+    expect(result.workerStats).toEqual({ avgExecutionTime: 2 });
+    expect(result.summary).not.toHaveProperty('parallelEfficiency');
+    expect(result.unmeasured).toEqual(['workerStats.workersUsed', 'workerStats.efficiency', 'workerStats.loadBalance', 'retryStats']);
   });
   // #1130: retries ran but no worker task was recorded, so retryStats used to be unmeasured.
   it('reports the retries the domain ran as retryStats', () => {

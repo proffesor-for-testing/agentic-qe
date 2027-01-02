@@ -28,7 +28,6 @@ import {
   AccessibilityTestParams,
   ChaosTestParams,
 } from '../types';
-import { MetricsCollector } from '../metrics';
 import type { SecurityScanEvidence } from '../../domains/security-compliance/scan-evidence.js';
 import type { SecurityCoverage } from '../../domains/security-compliance/interfaces.js';
 import type { DependencyScanReport } from '../../domains/security-compliance/dependency-advisory-engine.js';
@@ -669,16 +668,13 @@ export const testExecuteConfig: DomainHandlerConfig<TestExecuteParams, TestExecu
     const workerStats: Record<string, unknown> = avgTestDuration !== undefined
       ? { avgExecutionTime: avgTestDuration }
       : {};
-    const noWorkerData = 'No worker tasks were recorded by the metrics collector for this process.';
-    const workersUsed = MetricsCollector.getWorkersUsed();
-    if (workersUsed > 0) workerStats.workersUsed = workersUsed;
-    else markUnmeasured('workerStats.workersUsed', noWorkerData);
-    const efficiency = MetricsCollector.getWorkerEfficiency();
-    if (efficiency !== null) workerStats.efficiency = efficiency;
-    else markUnmeasured('workerStats.efficiency', noWorkerData);
-    const loadBalance = MetricsCollector.getLoadBalanceScore();
-    if (loadBalance !== null) workerStats.loadBalance = loadBalance;
-    else markUnmeasured('workerStats.loadBalance', noWorkerData);
+    // #1763: no worker count, efficiency or load balance is measured for a
+    // run. The metrics collector that used to supply them had no caller in
+    // the task path, so they are always unmeasured.
+    const noWorkerData = 'Worker count, efficiency and load balance are not measured for a test run.';
+    markUnmeasured('workerStats.workersUsed', noWorkerData);
+    markUnmeasured('workerStats.efficiency', noWorkerData);
+    markUnmeasured('workerStats.loadBalance', noWorkerData);
 
     // #1130: retryStats is this run's retry outcome as the domain measured
     // it, in one shape. The metrics collector's retry counters cover every
@@ -704,7 +700,6 @@ export const testExecuteConfig: DomainHandlerConfig<TestExecuteParams, TestExecu
         passRate: total > 0 ? (passed / total) * 100 : 0,
         ...(flaky !== undefined ? { flaky } : {}),
         ...(avgTestDuration !== undefined ? { avgDuration: avgTestDuration } : {}),
-        ...(efficiency !== null ? { parallelEfficiency: efficiency } : {}),
       },
       ...(unmeasured.length > 0 ? { unmeasured, unmeasuredReasons } : {}),
       // V3 fields

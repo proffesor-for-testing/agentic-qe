@@ -618,7 +618,7 @@ export class CodeIntelligenceCoordinator
       if (result.success && result.value.filesIndexed === 0 && request.paths.length > 0) {
         const failure = nothingIndexedError(request.paths.length, result.value.skipped ?? [], result.value.errors);
         this.failWorkflow(workflowId, failure.message);
-        await this.agentCoordinator.stop(agentResult.value);
+        await this.agentCoordinator.stop(agentResult.value, 'failed');
         return err(failure);
       }
 
@@ -680,7 +680,7 @@ export class CodeIntelligenceCoordinator
       }
 
       // Stop the agent
-      await this.agentCoordinator.stop(agentResult.value);
+      await this.agentCoordinator.stop(agentResult.value, result.success ? 'completed' : 'failed');
 
       return result;
     } catch (error) {
@@ -730,7 +730,7 @@ export class CodeIntelligenceCoordinator
 
       // Stop agent if spawned
       if (agentResult.success) {
-        await this.agentCoordinator.stop(agentResult.value);
+        await this.agentCoordinator.stop(agentResult.value, result.success ? 'completed' : 'failed');
       }
 
       return result;
@@ -807,7 +807,7 @@ export class CodeIntelligenceCoordinator
       }
 
       // Stop the agent
-      await this.agentCoordinator.stop(agentResult.value);
+      await this.agentCoordinator.stop(agentResult.value, result.success ? 'completed' : 'failed');
 
       return result;
     } catch (error) {

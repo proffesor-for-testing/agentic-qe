@@ -549,9 +549,13 @@ export class QueenMinCutBridge {
    * #1130: nothing publishes QueenAgentTerminated, so a finished task agent
    * stayed in the topology and kept the fleet degraded after its run. Drop the
    * vertex of every tracked agent that completed normally or that the
-   * coordinator no longer lists. A failed agent keeps its vertex (see
-   * failedAgentIssues), so a crash never makes the fleet look healthier.
-   * Returns the tracked agents that failed.
+   * coordinator no longer lists. A failed long-lived agent keeps its vertex
+   * (see failedAgentIssues), so a crash never makes the fleet look healthier.
+   * #1763: a task agent ends `failed` when its task failed. That failure is
+   * the task's, reported in the task counts and the domain circuit breaker,
+   * so the agent is dropped like a completed one instead of degrading the
+   * fleet for the life of the server.
+   * Returns the tracked long-lived agents that failed.
    */
   private pruneCompletedAgents(): AgentInfo[] {
     if (this.spawnedAgentIds.size === 0) return [];
@@ -559,11 +563,13 @@ export class QueenMinCutBridge {
     const failed: AgentInfo[] = [];
     for (const agentId of this.spawnedAgentIds) {
       const agent = byId.get(agentId);
-      if (agent?.status === 'failed') {
+      const taskAgent = this.taskAgentIds.has(agentId);
+      if (agent?.status === 'failed' && !taskAgent) {
         failed.push(agent);
         continue;
       }
-      if (agent && agent.status !== 'completed') continue;
+      const finished = agent?.status === 'completed' || agent?.status === 'failed';
+      if (agent && !finished) continue;
       this.graph.removeVertex(`agent:${agentId}`);
       this.spawnedAgentIds.delete(agentId);
       this.taskAgentIds.delete(agentId);
@@ -571,7 +577,7 @@ export class QueenMinCutBridge {
     return failed;
   }
 
-  /** #1130: one issue per failed agent, task-scoped or long-lived. */
+  /** #1130: one issue per failed long-lived agent (#1763: task agents are pruned). */
   private failedAgentIssues(failed: AgentInfo[]): HealthIssue[] {
     return failed.map(agent => ({
       severity: 'high' as const,

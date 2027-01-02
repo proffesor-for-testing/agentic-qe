@@ -405,7 +405,7 @@ export class QualityAssessmentCoordinator
 
       // Stop agent
       if (agentResult.success) {
-        await this.agentCoordinator.stop(agentResult.value);
+        await this.agentCoordinator.stop(agentResult.value, result.success ? 'completed' : 'failed');
       }
 
       if (!result.success) {
@@ -588,7 +588,7 @@ export class QualityAssessmentCoordinator
 
       // Stop agent
       if (agentResult.success) {
-        await this.agentCoordinator.stop(agentResult.value);
+        await this.agentCoordinator.stop(agentResult.value, result.success ? 'completed' : 'failed');
       }
 
       if (!result.success) {
@@ -689,7 +689,7 @@ export class QualityAssessmentCoordinator
 
       // Stop agent
       if (agentResult.success) {
-        await this.agentCoordinator.stop(agentResult.value);
+        await this.agentCoordinator.stop(agentResult.value, result.success ? 'completed' : 'failed');
       }
 
       if (!result.success) {
@@ -773,7 +773,7 @@ export class QualityAssessmentCoordinator
 
       // Stop agent
       if (agentResult.success) {
-        await this.agentCoordinator.stop(agentResult.value);
+        await this.agentCoordinator.stop(agentResult.value, result.success ? 'completed' : 'failed');
       }
 
       if (!result.success) {

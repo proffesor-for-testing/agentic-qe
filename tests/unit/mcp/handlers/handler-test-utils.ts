@@ -502,12 +502,6 @@ export function createMockTaskRouter(): MockTaskRouter {
 
 export interface MockMetricsCollector {
   getProcessResourceStats: ReturnType<typeof vi.fn>;
-  getAgentTaskStats: ReturnType<typeof vi.fn>;
-  getRetryStats: ReturnType<typeof vi.fn>;
-  getWorkersUsed: ReturnType<typeof vi.fn>;
-  getWorkerEfficiency: ReturnType<typeof vi.fn>;
-  getLoadBalanceScore: ReturnType<typeof vi.fn>;
-  getRecordedTaskCount: ReturnType<typeof vi.fn>;
 }
 
 export function createMockMetricsCollector(): MockMetricsCollector {
@@ -516,23 +510,6 @@ export function createMockMetricsCollector(): MockMetricsCollector {
       cpu: 0.25,
       memory: 0.40,
     })),
-
-    getAgentTaskStats: vi.fn((agentId: string) => ({
-      tasksCompleted: 10,
-      averageTime: 150,
-      successRate: 0.95,
-    })),
-
-    getRetryStats: vi.fn(() => ({
-      totalRetries: 5,
-      successfulRetries: 4,
-      maxRetriesReached: 1,
-    })),
-
-    getWorkersUsed: vi.fn(() => 4),
-    getWorkerEfficiency: vi.fn(() => 0.85),
-    getLoadBalanceScore: vi.fn(() => 0.90),
-    getRecordedTaskCount: vi.fn(() => 10),
   };
 }
 

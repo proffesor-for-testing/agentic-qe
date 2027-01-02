@@ -423,7 +423,7 @@ export class SecurityComplianceCoordinator
       }
 
       // Stop agent
-      await this.agentCoordinator.stop(agentResult.value);
+      await this.agentCoordinator.stop(agentResult.value, result.success ? 'completed' : 'failed');
 
       return result;
     } catch (error) {

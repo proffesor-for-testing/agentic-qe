@@ -285,8 +285,8 @@ export async function handleAgentMetrics(
     const result: AgentMetrics = { agentId: params.agentId };
 
     // #1748: per-agent task figures come from the Queen's task records for
-    // this agent. MetricsCollector.getAgentTaskStats() is not used: nothing in
-    // the task path feeds it, so it would report zeros for every agent.
+    // this agent. The Queen keeps a finished task for 1 h and sweeps every
+    // 5 min, so these cover tasks from the last hour (#1763).
     if (!params.metric || params.metric === 'all' || params.metric === 'tasks') {
       result.taskStats = agentTaskStats(queen!.listTasks(), params.agentId);
     }
