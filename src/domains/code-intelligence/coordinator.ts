@@ -68,6 +68,7 @@ import {
   QEGNNEmbeddingIndex,
   QEGNNIndexFactory,
   initGNN,
+  isGNNAvailable,
 } from '../../integrations/ruvector/wrappers';
 
 // Embeddings types
@@ -478,7 +479,11 @@ export class CodeIntelligenceCoordinator
   private async initializeRLIntegrations(): Promise<void> {
     try {
       // Initialize GNN for code graph embeddings
-      if (this.config.enableGNN) {
+      if (this.config.enableGNN && !isGNNAvailable()) {
+        // #1756: @ruvector/gnn is an optional native dependency. Without it,
+        // GNN code-graph embeddings are off; the coordinator still starts.
+        logger.warn('@ruvector/gnn native module unavailable, continuing without GNN code-graph embeddings');
+      } else if (this.config.enableGNN) {
         initGNN(); // Initialize @ruvector/gnn
         this.gnnIndex = QEGNNIndexFactory.getInstance('code-intelligence', {
           M: 16,

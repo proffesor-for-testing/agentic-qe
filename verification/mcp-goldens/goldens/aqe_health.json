@@ -45,6 +45,14 @@
               "sampleGhostIds": []
             },
             "loadedPatterns": 2,
+            "nativeAttention": {
+              "available": true,
+              "reason": null
+            },
+            "nativeGnn": {
+              "available": true,
+              "reason": null
+            },
             "uptimeMs": "<duration>",
             "timestamp": "<time>"
           },

@@ -18,6 +18,7 @@ import { safeJsonParse } from '../../shared/safe-json.js';
 import { isDeterministicDitherEnabled } from './feature-flags.js';
 import { applyDither } from './dither-adapter.js';
 import type { DitheredResult, DitherOptions } from './dither-adapter.js';
+import type { NativeModuleStatus } from './attention-wrapper.js';
 
 // Lazy-load @ruvector/gnn native bindings (may not be available on all platforms)
 // Follows the pattern in kernel/unified-memory-hnsw.ts (lines 22-35)
@@ -28,6 +29,7 @@ let _hierarchicalForward: any = null;
 let _getCompressionLevel: any = null;
 let _init: any = null;
 let _gnnAvailable = false;
+let _gnnLoadError: string | null = null;
 
 try {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -39,13 +41,21 @@ try {
   _getCompressionLevel = gnn.getCompressionLevel;
   _init = gnn.init;
   _gnnAvailable = true;
-} catch {
-  // @ruvector/gnn not available — wrapper methods will throw clear errors
+} catch (error) {
+  // @ruvector/gnn not available — wrapper methods will throw clear errors.
+  // Keep the first line of the reason for health reports (#1756).
+  const msg = error instanceof Error ? error.message : String(error);
+  _gnnLoadError = (msg.split('\n')[0] || 'unknown error').slice(0, 300);
 }
 
 /** Check if native GNN module is available */
 export function isGNNAvailable(): boolean {
   return _gnnAvailable;
+}
+
+/** Native GNN availability plus the load failure reason, for health reports. */
+export function getNativeGnnStatus(): NativeModuleStatus {
+  return { available: _gnnAvailable, reason: _gnnAvailable ? null : _gnnLoadError };
 }
 
 function requireGNN(): void {

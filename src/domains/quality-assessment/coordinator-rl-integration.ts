@@ -17,7 +17,8 @@ import { ActorCriticAlgorithm } from '../../integrations/rl-suite/algorithms/act
 import { PersistentSONAEngine, createPersistentSONAEngine } from '../../integrations/ruvector/sona-persistence.js';
 import {
   QEFlashAttention,
-  createQEFlashAttention,
+  tryCreateQEFlashAttention,
+  getNativeAttentionStatus,
 } from '../../integrations/ruvector/wrappers';
 import type {
   GateEvaluationRequest,
@@ -138,15 +139,24 @@ export async function initializeQESONA(): Promise<PersistentSONAEngine | undefin
 }
 
 /**
- * Initialize QEFlashAttention for similarity computations
+ * Initialize QEFlashAttention for similarity computations.
+ * Returns undefined when the native @ruvector/attention module is not
+ * installed (#1756, e.g. `npm install --omit=optional`); similarity
+ * enhancement is then skipped. Other initialization errors still throw.
  */
-export async function initializeFlashAttention(): Promise<QEFlashAttention> {
+export async function initializeFlashAttention(): Promise<QEFlashAttention | undefined> {
   try {
-    return await createQEFlashAttention('pattern-adaptation', {
+    const instance = await tryCreateQEFlashAttention('pattern-adaptation', {
       dim: 384,
       strategy: 'flash',
       blockSize: 32,
     });
+    if (!instance) {
+      const { reason } = getNativeAttentionStatus();
+      logger.warn(`QEFlashAttention unavailable, continuing without similarity enhancement: ${reason ?? 'native module not loaded'}`);
+      return undefined;
+    }
+    return instance;
   } catch (error) {
     throw new Error(`Failed to initialize QEFlashAttention: ${toErrorMessage(error)}`);
   }

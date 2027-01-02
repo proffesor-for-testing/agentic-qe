@@ -128,6 +128,7 @@ export class PatternLearnerService implements IPatternLearnerService {
   private readonly embedder: IEmbeddingProvider;
   private flashAttention: QEFlashAttention | null = null;
   private flashAttentionAvailable: boolean = false;
+  private flashAttentionUnavailableReason: string | null = null;
 
   /** Maximum number of patterns to cache (LRU eviction) */
   private readonly MAX_CACHED_PATTERNS = 5000;
@@ -142,20 +143,29 @@ export class PatternLearnerService implements IPatternLearnerService {
 
     // Initialize Flash Attention if enabled
     if (this.config.enableFlashAttention) {
-      this.initializeFlashAttention();
+      // Fire-and-forget warm-up; failures are logged, never an unhandled rejection (#1756).
+      this.initializeFlashAttention().catch((error: unknown) => {
+        logger.warn(`Flash Attention warm-up failed: ${error instanceof Error ? error.message : String(error)}`);
+      });
     }
   }
 
   /**
    * Initialize Flash Attention for faster similarity computations.
-   * Throws if @ruvector/attention is not available.
+   * Leaves flashAttention null when @ruvector/attention is not installed
+   * (#1756); semantic clustering then reports the module as unavailable.
    */
   private async initializeFlashAttention(): Promise<void> {
-    const { createQEFlashAttention } = await import('../../../integrations/ruvector/wrappers.js');
-    this.flashAttention = await createQEFlashAttention(
+    const { tryCreateQEFlashAttention, getNativeAttentionStatus } = await import('../../../integrations/ruvector/wrappers.js');
+    const instance = await tryCreateQEFlashAttention(
       'defect-matching',
       this.config.flashAttentionConfig
     );
+    if (!instance) {
+      this.flashAttentionUnavailableReason = getNativeAttentionStatus().reason ?? 'native module not loaded';
+      return;
+    }
+    this.flashAttention = instance;
     this.flashAttentionAvailable = true;
     logger.info('Flash Attention initialized for defect matching');
   }
@@ -601,7 +611,9 @@ export class PatternLearnerService implements IPatternLearnerService {
     if (!this.flashAttention) {
       throw new Error(
         '[PatternLearnerService] Flash Attention not initialized. ' +
-        'Call ensureFlashAttentionInitialized() first.'
+        (this.flashAttentionUnavailableReason
+          ? `Semantic clustering needs the @ruvector/attention native module, which is unavailable: ${this.flashAttentionUnavailableReason}`
+          : 'Call ensureFlashAttentionInitialized() first.')
       );
     }
     return this.computeFlashAttentionSimilarity(a, b);

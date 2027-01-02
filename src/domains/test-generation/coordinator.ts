@@ -17,7 +17,7 @@ import {
   err,
   DomainEvent,
 } from '../../shared/types';
-import { toError } from '../../shared/error-utils.js';
+import { toError, toErrorMessage } from '../../shared/error-utils.js';
 // Opt-in free-tier local test generation (cross-pollination plan 06, D7-wire/D8/D9).
 import {
   type FreeTierEscalatingExecutor,
@@ -107,7 +107,8 @@ import {
 
 import {
   QEFlashAttention,
-  createQEFlashAttention,
+  tryCreateQEFlashAttention,
+  getNativeAttentionStatus,
   type QEWorkloadType,
   type QEFlashAttentionMetrics,
 } from '../../integrations/ruvector/wrappers.js';
@@ -373,14 +374,18 @@ export class TestGenerationCoordinator
     // Initialize Flash Attention for test similarity detection
     if (this.config.enableFlashAttention) {
       try {
-        this.flashAttention = await createQEFlashAttention(
+        this.flashAttention = await tryCreateQEFlashAttention(
           this.config.flashAttentionWorkload,
           { dim: 384, strategy: 'flash', blockSize: 64 }
         );
-        logger.info('QEFlashAttention initialized for test-similarity');
+        if (this.flashAttention) {
+          logger.info('QEFlashAttention initialized for test-similarity');
+        } else {
+          logger.warn(`QEFlashAttention unavailable (optional native module), continuing without it: ${getNativeAttentionStatus().reason ?? 'native module not loaded'}`);
+        }
       } catch (error) {
-        // Graceful degradation: native module may not be available on all platforms
-        logger.warn('QEFlashAttention unavailable (optional native module), continuing without it');
+        // Graceful degradation: attention is an enhancement, not required
+        logger.warn(`QEFlashAttention failed to initialize, continuing without it: ${toErrorMessage(error)}`);
         this.flashAttention = null;
       }
     }

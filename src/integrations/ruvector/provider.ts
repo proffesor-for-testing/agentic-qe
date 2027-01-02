@@ -14,7 +14,7 @@ import {
   createDomainQESONA,
   type QESONAConfig,
   QEFlashAttention,
-  createQEFlashAttention,
+  tryCreateQEFlashAttention,
   type QEFlashAttentionConfig,
   type QEWorkloadType,
   QEGNNEmbeddingIndex,
@@ -394,7 +394,12 @@ export class RuVectorServiceProvider {
         ...this.config.defaultFlashAttentionConfig,
         ...config,
       };
-      const instance = await createQEFlashAttention(effectiveWorkload, mergedConfig);
+      // #1756: null when the native module is not installed (optional dependency).
+      const instance = await tryCreateQEFlashAttention(effectiveWorkload, mergedConfig);
+      if (!instance) {
+        this.logMetric('flash_attention_unavailable', { workload: effectiveWorkload });
+        return null;
+      }
       this.globalFlashAttention.set(effectiveWorkload, instance);
       this.logMetric('flash_attention_created', { workload: effectiveWorkload, config: mergedConfig });
     }

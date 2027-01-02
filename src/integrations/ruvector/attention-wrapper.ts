@@ -20,19 +20,47 @@ let _HyperbolicAttention: any = null;
 let _LinearAttention: any = null;
 let _MoEAttention: any = null;
 let _attentionAvailable = false;
+let _attentionLoadError: string | null = null;
 
-try {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const attn = require('@ruvector/attention');
-  _FlashAttention = attn.FlashAttention;
-  _DotProductAttention = attn.DotProductAttention;
-  _MultiHeadAttention = attn.MultiHeadAttention;
-  _HyperbolicAttention = attn.HyperbolicAttention;
-  _LinearAttention = attn.LinearAttention;
-  _MoEAttention = attn.MoEAttention;
-  _attentionAvailable = true;
-} catch {
-  // @ruvector/attention not available — wrapper methods will throw clear errors
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const defaultAttentionLoader = (): unknown => require('@ruvector/attention');
+
+/**
+ * Load the native bindings. Records why loading failed so health reports can
+ * say so (#1756): with `npm install --omit=optional` the platform binary
+ * package is absent and require() throws.
+ */
+function loadNativeAttention(loader: () => unknown): void {
+  _FlashAttention = _DotProductAttention = _MultiHeadAttention = null;
+  _HyperbolicAttention = _LinearAttention = _MoEAttention = null;
+  _attentionAvailable = false;
+  _attentionLoadError = null;
+  try {
+    const attn = loader() as Record<string, unknown>;
+    _FlashAttention = attn.FlashAttention;
+    _DotProductAttention = attn.DotProductAttention;
+    _MultiHeadAttention = attn.MultiHeadAttention;
+    _HyperbolicAttention = attn.HyperbolicAttention;
+    _LinearAttention = attn.LinearAttention;
+    _MoEAttention = attn.MoEAttention;
+    if (typeof _FlashAttention !== 'function') {
+      throw new Error('@ruvector/attention loaded but does not export FlashAttention');
+    }
+    _attentionAvailable = true;
+  } catch (error) {
+    // @ruvector/attention not available — wrapper methods throw NativeAttentionUnavailableError
+    _attentionLoadError = (toErrorMessage(error).split('\n')[0] || 'unknown error').slice(0, 300);
+  }
+}
+
+loadNativeAttention(defaultAttentionLoader);
+
+/**
+ * Test hook: re-run the native load with a custom loader (or the real one).
+ * @internal
+ */
+export function __reloadNativeAttentionForTests(loader?: () => unknown): void {
+  loadNativeAttention(loader ?? defaultAttentionLoader);
 }
 
 /** Check if native attention module is available */
@@ -40,13 +68,35 @@ export function isAttentionAvailable(): boolean {
   return _attentionAvailable;
 }
 
-function requireAttention(): void {
-  if (!_attentionAvailable) {
-    throw new Error(
+/** Native module availability plus the load failure reason, for health reports. */
+export interface NativeModuleStatus {
+  available: boolean;
+  /** Why the native module could not be loaded; null when available. */
+  reason: string | null;
+}
+export type NativeAttentionStatus = NativeModuleStatus;
+
+export function getNativeAttentionStatus(): NativeAttentionStatus {
+  return { available: _attentionAvailable, reason: _attentionAvailable ? null : _attentionLoadError };
+}
+
+/** Thrown when an attention feature is used but the native module is not loaded. */
+export class NativeAttentionUnavailableError extends Error {
+  readonly code = 'NATIVE_ATTENTION_UNAVAILABLE';
+  constructor(readonly reason: string | null) {
+    super(
       '@ruvector/attention native module is not available on this platform. ' +
       'Install the appropriate optional dependency for your platform, ' +
-      'or use a platform where pre-built binaries are available.'
+      'or use a platform where pre-built binaries are available.' +
+      (reason ? ` (load error: ${reason})` : '')
     );
+    this.name = 'NativeAttentionUnavailableError';
+  }
+}
+
+function requireAttention(): void {
+  if (!_attentionAvailable) {
+    throw new NativeAttentionUnavailableError(_attentionLoadError);
   }
 }
 
@@ -777,6 +827,25 @@ export async function createQEFlashAttention(
   const flashAttn = new QEFlashAttention(workload, customConfig);
   await flashAttn.initialize();
   return flashAttn;
+}
+
+/**
+ * Create QE Flash Attention, or return null when the native module is not
+ * installed (#1756). Only the "native module unavailable" case degrades to
+ * null; any other initialization error still throws. Callers must treat null
+ * as "attention feature unavailable" and skip it, never fake its output.
+ */
+export async function tryCreateQEFlashAttention(
+  workload: QEWorkloadType,
+  customConfig?: Partial<QEFlashAttentionConfig>
+): Promise<QEFlashAttention | null> {
+  if (!_attentionAvailable) return null;
+  try {
+    return await createQEFlashAttention(workload, customConfig);
+  } catch (error) {
+    if (error instanceof NativeAttentionUnavailableError) return null;
+    throw error;
+  }
 }
 
 /**
