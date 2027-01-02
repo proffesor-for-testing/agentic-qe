@@ -131,7 +131,7 @@ stages:
     ['a key that could pollute prototypes', pipeline('      a:\n        __proto__: { x: 1 }'), /Unsafe YAML key: __proto__/],
     ['an unsafe key behind an alias', pipeline('      a: &k __proto__\n      *k : { x: 1 }'), /Unsafe YAML key: __proto__/],
     ['an unquoted glob, saying how to fix it', pipeline('      pattern: **/*.ts'), /alias "\*\*\/\*\.ts"\. Put quotes/],
-    ['an unsafe key inside a typed collection', pipeline('      a: !!omap [{ __proto__: 1 }]'), /Unsafe YAML key: __proto__/],
+    ['an unsafe key inside a typed collection', pipeline('      a: !!pairs [{ __proto__: 1 }]'), /Unsafe YAML key: __proto__/],
     ['an unquoted negated glob instead of blanking it', pipeline('      exclude: !src/**/*.ts'), /Unresolved tag: !src.*line 6/],
     ['triggers that are not a list', 'name: p\ntriggers:\n  push:\n    branches: [main]\nstages:\n  - command: aqe test execute\n', /"triggers" must be a list/],
     ['a trigger with an empty event', 'name: p\ntriggers:\n  - event:\nstages:\n  - command: aqe test execute\n', /"triggers" must be a list/],

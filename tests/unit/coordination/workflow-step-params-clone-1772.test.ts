@@ -180,7 +180,7 @@ describe('step params are isolated per execution (#1772)', () => {
     expect(vp).not.toBeInstanceOf(Viewport);
   });
 
-  it('keeps a CLI `workflow run` definition unchanged across runs, through input and context.input', async () => {
+  it('keeps a CLI `workflow run` definition unchanged across runs, and out of context.input', async () => {
     const o = await makeOrchestrator();
     const dir = mkdtempSync(join(tmpdir(), 'aqe-1772-'));
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -214,7 +214,8 @@ stages:
       await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(2));
 
       expect(seen).toEqual([original(), original()]);
-      expect(contexts).toEqual([original(), original()]);
+      // #1771: stage params are not copied into the workflow input any more.
+      expect(contexts).toEqual([{}, {}]);
       expect(o.getWorkflow('pipeline-visual')!.steps[0].params).toEqual(original());
     } finally {
       log.mockRestore();
