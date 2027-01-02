@@ -25,6 +25,12 @@ import { VisualAccessibilityCoordinator } from '../../../../src/domains/visual-a
 import { RuVectorServiceProvider } from '../../../../src/integrations/ruvector/provider';
 import { handleAQEHealth } from '../../../../src/mcp/handlers/core-handlers';
 import { PatternLearnerService } from '../../../../src/domains/defect-intelligence/services/pattern-learner';
+import { CodeIntelligenceCoordinator } from '../../../../src/domains/code-intelligence/coordinator';
+import {
+  __reloadNativeGnnForTests,
+  getNativeGnnStatus,
+  isGNNAvailable,
+} from '../../../../src/integrations/ruvector/gnn-wrapper';
 import { createCoordinatorTestContext, resetTestContext } from '../../domains/coordinator-test-utils';
 
 const MISSING_BINARY = "Cannot find module '@ruvector/attention-linux-x64-gnu'";
@@ -35,8 +41,11 @@ function simulateOmitOptional(): void {
   });
 }
 
+const MISSING_GNN = "Cannot find module '@ruvector/gnn-linux-x64-gnu'";
+
 afterEach(() => {
-  __reloadNativeAttentionForTests(); // real loader
+  __reloadNativeAttentionForTests(); // real loaders
+  __reloadNativeGnnForTests();
 });
 
 describe('#1756 native attention status', () => {
@@ -160,13 +169,49 @@ describe('#1756 defect pattern learner without native attention', () => {
   });
 });
 
+describe('#1756 code-intelligence without native GNN', () => {
+  it('uses native GNN on a normal install', () => {
+    expect(isGNNAvailable()).toBe(true);
+    expect(getNativeGnnStatus()).toEqual({ available: true, reason: null });
+  });
+
+  it('initializes with GNN enabled and reports GNN unavailable with the reason', async () => {
+    __reloadNativeGnnForTests(() => {
+      throw new Error(`${MISSING_GNN}\nRequire stack:\n- x`);
+    });
+    expect(getNativeGnnStatus()).toEqual({ available: false, reason: MISSING_GNN });
+    const ctx = createCoordinatorTestContext();
+    const coord = new CodeIntelligenceCoordinator(ctx.eventBus, ctx.memory, ctx.agentCoordinator, {
+      enableLearning: false,
+      publishEvents: false,
+      enableSONA: false,
+      enableHypergraph: false,
+      enableMinCutAwareness: false,
+      enableConsensus: false,
+      enableMetricCollector: false,
+      enableGNN: true,
+    } as never);
+    await expect(coord.initialize()).resolves.toBeUndefined();
+    await coord.dispose();
+    resetTestContext(ctx);
+  });
+});
+
 describe('#1756 aqe_health reports native module status', () => {
   it('states that native attention is unavailable, with the reason', async () => {
     simulateOmitOptional();
     const result = await handleAQEHealth();
     expect(result.success).toBe(true);
     expect(result.data?.nativeAttention).toEqual({ available: false, reason: MISSING_BINARY });
-    expect(result.data?.nativeGnn).toHaveProperty('available');
+    expect(result.data?.nativeGnn).toEqual({ available: true, reason: null });
+  });
+
+  it('states that native GNN is unavailable, with the reason', async () => {
+    __reloadNativeGnnForTests(() => {
+      throw new Error(MISSING_GNN);
+    });
+    const result = await handleAQEHealth();
+    expect(result.data?.nativeGnn).toEqual({ available: false, reason: MISSING_GNN });
   });
 
   it('states that native attention is available on a normal install', async () => {

@@ -31,21 +31,39 @@ let _init: any = null;
 let _gnnAvailable = false;
 let _gnnLoadError: string | null = null;
 
-try {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const gnn = require('@ruvector/gnn');
-  _RuvectorLayer = gnn.RuvectorLayer;
-  _TensorCompress = gnn.TensorCompress;
-  _differentiableSearch = gnn.differentiableSearch;
-  _hierarchicalForward = gnn.hierarchicalForward;
-  _getCompressionLevel = gnn.getCompressionLevel;
-  _init = gnn.init;
-  _gnnAvailable = true;
-} catch (error) {
-  // @ruvector/gnn not available — wrapper methods will throw clear errors.
-  // Keep the first line of the reason for health reports (#1756).
-  const msg = error instanceof Error ? error.message : String(error);
-  _gnnLoadError = (msg.split('\n')[0] || 'unknown error').slice(0, 300);
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const defaultGnnLoader = (): any => require('@ruvector/gnn');
+
+function loadNativeGnn(loader: () => any): void {
+  _RuvectorLayer = _TensorCompress = _differentiableSearch = null;
+  _hierarchicalForward = _getCompressionLevel = _init = null;
+  _gnnAvailable = false;
+  _gnnLoadError = null;
+  try {
+    const gnn = loader();
+    _RuvectorLayer = gnn.RuvectorLayer;
+    _TensorCompress = gnn.TensorCompress;
+    _differentiableSearch = gnn.differentiableSearch;
+    _hierarchicalForward = gnn.hierarchicalForward;
+    _getCompressionLevel = gnn.getCompressionLevel;
+    _init = gnn.init;
+    _gnnAvailable = true;
+  } catch (error) {
+    // @ruvector/gnn not available — wrapper methods will throw clear errors.
+    // Keep the first line of the reason for health reports (#1756).
+    const msg = error instanceof Error ? error.message : String(error);
+    _gnnLoadError = (msg.split('\n')[0] || 'unknown error').slice(0, 300);
+  }
+}
+
+loadNativeGnn(defaultGnnLoader);
+
+/**
+ * Test hook: re-run the native load with a custom loader (or the real one).
+ * @internal
+ */
+export function __reloadNativeGnnForTests(loader?: () => unknown): void {
+  loadNativeGnn((loader as () => any) ?? defaultGnnLoader);
 }
 
 /** Check if native GNN module is available */
