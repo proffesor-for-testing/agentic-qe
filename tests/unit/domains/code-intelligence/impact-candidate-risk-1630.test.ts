@@ -227,7 +227,9 @@ describe('#1630 discovery status', () => {
     expect(analysis.testDiscovery?.status).toBe('partial');
     expect(analysis.testDiscovery?.candidateCount).toBe(1);
     expect(analysis.impactedTests).toEqual([UNRELATED_SAME_NAME]);
-    expect(analysis.recommendations[0]).toMatch(/^Test discovery was incomplete/);
+    // #1665: the failed dependency read is reported first, then the discovery status.
+    expect(analysis.dependencyAnalysis?.status).toBe('failed');
+    expect(analysis.recommendations[1]).toMatch(/^Test discovery was incomplete/);
   });
 
   it('reports skipped discovery when tests are not requested', async () => {

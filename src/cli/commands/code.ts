@@ -14,7 +14,7 @@ import { complexityNoSourcesDocument } from '../utils/no-data-documents.js';
 import type { C4DiagramResult } from '../../shared/c4-model';
 import { expandImpactTarget } from '../../domains/code-intelligence/impact-target.js';
 import { describeTestDiscovery } from '../../domains/code-intelligence/services/impact-test-discovery.js';
-import type { TestDiscoveryStatus } from '../../domains/code-intelligence/interfaces.js';
+import type { DependencyAnalysisStatus, TestDiscoveryStatus } from '../../domains/code-intelligence/interfaces.js';
 
 export function createCodeCommand(
   context: CLIContext,
@@ -236,13 +236,26 @@ Examples:
               testCandidates?: Array<{ path: string; reasons: string[] }>;
               testDiscovery?: TestDiscoveryStatus;
               coverage?: { status: string; reason: string };
+              dependencyAnalysis?: DependencyAnalysisStatus;
             };
 
             if (format === 'json') {
               out.emit(toJSON(impact), options.output);
             } else {
               const riskColor = impact.riskLevel === 'high' ? chalk.red : impact.riskLevel === 'medium' ? chalk.yellow : chalk.green;
-              console.log(`  Risk Level: ${riskColor(impact.riskLevel)}\n`);
+              // #1665: an incomplete traversal makes the impact lists and risk provisional.
+              const traversal = impact.dependencyAnalysis;
+              const incomplete = traversal !== undefined && traversal.status !== 'complete';
+              console.log(`  Risk Level: ${riskColor(impact.riskLevel)}${incomplete
+                ? chalk.yellow(` (provisional; observed ${traversal.observedRiskLevel ?? 'unknown'})`) : ''}`);
+              if (traversal) {
+                const color = incomplete ? chalk.yellow : chalk.cyan;
+                console.log(color(`  Dependency Traversal: ${traversal.summary}`));
+                for (const failure of traversal.failures.slice(0, 3)) {
+                  console.log(chalk.gray(`    ${failure.phase} read failed: ${failure.path.replace(process.cwd() + '/', '')}: ${failure.error}`));
+                }
+              }
+              console.log('');
 
               console.log(chalk.cyan(`  Direct Impact (${impact.directImpact.length} files):`));
               for (const file of impact.directImpact.slice(0, 5)) {

@@ -15,6 +15,7 @@ import { KnowledgeGraphService } from '../../../domains/code-intelligence/servic
 import { SemanticAnalyzerService } from '../../../domains/code-intelligence/services/semantic-analyzer';
 import { ImpactAnalyzerService } from '../../../domains/code-intelligence/services/impact-analyzer';
 import type {
+  DependencyAnalysisStatus,
   ImpactCoverageStatus,
   TestCandidate,
   TestDiscoveryStatus,
@@ -82,6 +83,8 @@ export interface ImpactResult {
   testDiscovery?: TestDiscoveryStatus;
   /** #1630: coverage of the change, separate from the candidate list. */
   coverage?: ImpactCoverageStatus;
+  /** #1665: complete, partial or failed dependency traversal, with the reads that failed. */
+  dependencyAnalysis?: DependencyAnalysisStatus;
 }
 
 const UNKNOWN_IMPACT_COVERAGE: ImpactCoverageStatus = {
@@ -89,16 +92,29 @@ const UNKNOWN_IMPACT_COVERAGE: ImpactCoverageStatus = {
   reason: 'Impact analysis did not complete, so no coverage information is available.',
 };
 
-function failedImpactResult(message: string): ImpactResult {
+/**
+ * Nothing was read, so the result claims no low risk (#1665): the risk is
+ * 'medium', as for any traversal that could not read the dependents.
+ */
+function failedImpactResult(message: string, depth: number): ImpactResult {
   return {
     directImpact: [],
     transitiveImpact: [],
     impactedTests: [],
-    riskLevel: 'low',
+    riskLevel: 'medium',
     recommendations: [message],
     testCandidates: [],
     testDiscovery: { status: 'failed', candidateCount: 0, errors: [message] },
     coverage: UNKNOWN_IMPACT_COVERAGE,
+    dependencyAnalysis: {
+      status: 'failed',
+      lookups: 0,
+      failedLookups: 0,
+      failures: [],
+      maxDepth: depth,
+      depthLimitedFiles: 0,
+      summary: 'failed: impact analysis did not complete; dependents are unknown',
+    },
   };
 }
 
@@ -482,7 +498,8 @@ export class CodeAnalyzeTool extends MCPToolBase<CodeAnalyzeParams, CodeAnalyzeR
       // If impact analysis failed, return error - don't silently fall back
       if (!result.success) {
         return failedImpactResult(
-          `Impact analysis failed: ${result.error?.message || 'Unknown error'}. Ensure the code index is built first using action: 'index'.`
+          `Impact analysis failed: ${result.error?.message || 'Unknown error'}. Ensure the code index is built first using action: 'index'.`,
+          depth
         );
       }
 
@@ -501,11 +518,13 @@ export class CodeAnalyzeTool extends MCPToolBase<CodeAnalyzeParams, CodeAnalyzeR
         testCandidates: impact.testCandidates,
         testDiscovery: impact.testDiscovery,
         coverage: impact.coverage,
+        ...(impact.dependencyAnalysis ? { dependencyAnalysis: impact.dependencyAnalysis } : {}),
       };
     } catch (error) {
       // On error, return error info in recommendations - don't silently fall back
       return failedImpactResult(
-        `Impact analysis error: ${error instanceof Error ? error.message : 'Unknown error'}. Check that files exist and index is built.`
+        `Impact analysis error: ${error instanceof Error ? error.message : 'Unknown error'}. Check that files exist and index is built.`,
+        depth
       );
     }
   }

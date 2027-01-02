@@ -242,7 +242,7 @@ describe('ImpactAnalyzerService', () => {
       );
     });
 
-    it('should handle analysis errors gracefully', async () => {
+    it('should report a thrown graph read as a failed traversal, not an empty graph (#1665)', async () => {
       const errorKG = createMockKnowledgeGraph(new Map());
       errorKG.mapDependencies = vi.fn().mockRejectedValue(new Error('Graph error'));
 
@@ -251,7 +251,13 @@ describe('ImpactAnalyzerService', () => {
         changedFiles: ['src/error.ts'],
       });
 
-      expect(result.success).toBe(false);
+      expect(result.success).toBe(true);
+      if (!result.success) return;
+      expect(result.value.dependencyAnalysis).toMatchObject({
+        status: 'failed',
+        failures: [{ path: 'src/error.ts', phase: 'direct', distance: 0, error: 'Graph error' }],
+      });
+      expect(result.value.riskLevel).toBe('medium');
     });
   });
 

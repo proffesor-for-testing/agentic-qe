@@ -20,6 +20,7 @@ import {
   KnowledgeGraphService,
 } from './knowledge-graph';
 import { ImpactTestDiscovery, withDiscoverySources } from './impact-test-discovery';
+import { qualifyRisk, traversalRecommendation, traverseDependents } from './impact-dependency-traversal';
 
 /**
  * #1630: no test execution evidence is wired into impact analysis, so coverage
@@ -145,18 +146,21 @@ export class ImpactAnalyzerService implements IImpactAnalyzerService {
             includeTests ? ['static'] : []
           ),
           coverage: UNKNOWN_COVERAGE,
+          dependencyAnalysis: {
+            status: 'complete', lookups: 0, failedLookups: 0, failures: [],
+            maxDepth: depth, depthLimitedFiles: 0, summary: 'complete (no changed files)',
+          },
         });
       }
 
-      // Get direct dependencies
-      const directImpact = await this.analyzeDirectImpact(changedFiles);
-
-      // Get transitive dependencies
-      const transitiveImpact = await this.analyzeTransitiveImpact(
-        changedFiles,
-        directImpact,
-        depth
-      );
+      // Direct, then transitive dependents; failed reads are recorded (#1665)
+      const traversal = await traverseDependents(this.knowledgeGraph, changedFiles, depth, {
+        riskScore: (file, inDegree, outDegree, distance) =>
+          this.calculateFileRiskScore(file, inDegree, outDegree, distance),
+        fileName: (file) => this.getFileName(file),
+        deduplicate: (files) => this.deduplicateImpact(files),
+      });
+      const { directImpact, transitiveImpact } = traversal;
 
       // Find candidate tests, keeping why each was proposed (#1630)
       let testCandidates: TestCandidate[] = [];
@@ -180,10 +184,16 @@ export class ImpactAnalyzerService implements IImpactAnalyzerService {
         testCandidates,
         testDiscovery,
         coverage: UNKNOWN_COVERAGE,
+        dependencyAnalysis: traversal.status,
       };
 
-      // Calculate risk level
-      analysis.riskLevel = this.calculateRiskLevel(analysis);
+      // Calculate risk level. Missing dependents can only add risk, so an
+      // incomplete traversal never reports less than 'medium' (#1665).
+      const observedRisk = this.calculateRiskLevel(analysis);
+      analysis.riskLevel = qualifyRisk(observedRisk, traversal.status);
+      if (traversal.status.status !== 'complete') {
+        analysis.dependencyAnalysis = { ...traversal.status, observedRiskLevel: observedRisk };
+      }
 
       // Generate recommendations
       analysis.recommendations = this.getRecommendations(analysis);
@@ -260,6 +270,10 @@ export class ImpactAnalyzerService implements IImpactAnalyzerService {
    */
   getRecommendations(impact: ImpactAnalysis): string[] {
     const recommendations: string[] = [];
+
+    // #1665: an incomplete dependency traversal comes first
+    const traversal = impact.dependencyAnalysis && traversalRecommendation(impact.dependencyAnalysis);
+    if (traversal) recommendations.push(traversal);
 
     // Risk-based recommendations
     if (impact.riskLevel === 'critical' || impact.riskLevel === 'high') {
@@ -359,103 +373,6 @@ export class ImpactAnalyzerService implements IImpactAnalyzerService {
     }
 
     return 'Test coverage of the change is unknown - candidate tests come from static discovery, not execution evidence';
-  }
-
-  private async analyzeDirectImpact(changedFiles: string[]): Promise<ImpactedFile[]> {
-    const directImpact: ImpactedFile[] = [];
-
-    for (const changedFile of changedFiles) {
-      // Get files that directly depend on the changed file
-      const dependencyResult = await this.knowledgeGraph.mapDependencies({
-        files: [changedFile],
-        direction: 'incoming',
-        depth: 1,
-      });
-
-      if (dependencyResult.success) {
-        const { nodes, edges } = dependencyResult.value;
-
-        for (const node of nodes) {
-          // Skip the changed file itself
-          if (node.path === changedFile) continue;
-
-          // Find the edge that connects to this node
-          const edge = edges.find(
-            (e) => e.target === node.id || e.source === node.id
-          );
-
-          const riskScore = this.calculateFileRiskScore(
-            node.path,
-            node.inDegree,
-            node.outDegree
-          );
-
-          directImpact.push({
-            file: node.path,
-            reason: `Directly ${edge?.type || 'depends on'} ${this.getFileName(changedFile)}`,
-            distance: 1,
-            riskScore,
-          });
-        }
-      }
-    }
-
-    return this.deduplicateImpact(directImpact);
-  }
-
-  private async analyzeTransitiveImpact(
-    changedFiles: string[],
-    directImpact: ImpactedFile[],
-    depth: number
-  ): Promise<ImpactedFile[]> {
-    const transitiveImpact: ImpactedFile[] = [];
-    const visited = new Set<string>([
-      ...changedFiles,
-      ...directImpact.map((d) => d.file),
-    ]);
-
-    const queue: Array<{ file: string; distance: number }> = directImpact.map(
-      (d) => ({ file: d.file, distance: 1 })
-    );
-
-    while (queue.length > 0) {
-      const current = queue.shift()!;
-
-      if (current.distance >= depth) continue;
-
-      const dependencyResult = await this.knowledgeGraph.mapDependencies({
-        files: [current.file],
-        direction: 'incoming',
-        depth: 1,
-      });
-
-      if (dependencyResult.success) {
-        for (const node of dependencyResult.value.nodes) {
-          if (visited.has(node.path)) continue;
-          if (node.path === current.file) continue;
-
-          visited.add(node.path);
-
-          const riskScore = this.calculateFileRiskScore(
-            node.path,
-            node.inDegree,
-            node.outDegree,
-            current.distance + 1
-          );
-
-          transitiveImpact.push({
-            file: node.path,
-            reason: `Transitively depends via ${this.getFileName(current.file)}`,
-            distance: current.distance + 1,
-            riskScore,
-          });
-
-          queue.push({ file: node.path, distance: current.distance + 1 });
-        }
-      }
-    }
-
-    return this.deduplicateImpact(transitiveImpact);
   }
 
   private calculateFileRiskScore(

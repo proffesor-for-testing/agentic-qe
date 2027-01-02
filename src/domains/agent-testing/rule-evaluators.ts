@@ -5,7 +5,7 @@
  */
 
 import { matchesTiedToolOrder, tiedLoopFailure, unprecededGates } from './tied-tool-order.js';
-import { toolCallIdentity } from './tool-arguments.js';
+import { toolArgumentsOf, toolCallIdentity } from './tool-arguments.js';
 import { stableStringify } from './fault-bridge.js';
 import { compileRegex, RuleInconclusiveError } from './rule-validation.js';
 import type {
@@ -150,12 +150,12 @@ export function evalToolRequired(
   }
   if (rule.argMatchers && rule.argMatchers.length > 0) {
     const anyMatching = calls.some((call) =>
-      rule.argMatchers!.every((m) => matchesArgConstraint(call.toolArgs, m, rule.id) === null),
+      rule.argMatchers!.every((m) => matchesArgConstraint(toolArgumentsOf(call), m, rule.id) === null),
     );
     if (!anyMatching) {
       const reasons = calls.map((call) => {
         const errs = rule.argMatchers!
-          .map((m) => matchesArgConstraint(call.toolArgs, m, rule.id))
+          .map((m) => matchesArgConstraint(toolArgumentsOf(call), m, rule.id))
           .filter((e): e is string => e !== null);
         return `step ${call.index}: ${errs.join('; ')}`;
       });
@@ -317,7 +317,7 @@ export function evalNoLoops(
   if (calls.some((call, i) =>
     call.startOrderGroup !== undefined && call.startOrderGroup === calls[i - 1]?.startOrderGroup
   )) {
-    const detail = tiedLoopFailure(calls, rule, toolCallIdentity);
+    const detail = tiedLoopFailure(calls, rule, (step, i) => toolCallIdentity(step, calls[i - 1]));
     return detail ? [{ ruleId: rule.id, ruleKind: rule.kind, severity, detail }] : [];
   }
 
@@ -326,8 +326,9 @@ export function evalNoLoops(
   let prevSig: string | null = null;
   let streak = 0;
 
-  for (const step of calls) {
-    const sig = toolCallIdentity(step);
+  for (const [i, step] of calls.entries()) {
+    // A repeat of the previous input reuses its parse (#1761).
+    const sig = toolCallIdentity(step, calls[i - 1]);
     streak = sig === prevSig ? streak + 1 : 1;
     prevSig = sig;
 
